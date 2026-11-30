@@ -67,10 +67,11 @@ export function renderHandoff(ctx, panel) {
         h('div', {}, h('button', { type: 'button', class: 'btn btn-primary', text: '產生同步金鑰', onclick: () => makeKey(false) })),
       ];
 
-    const pa = installPrompt({ downloadUrl: downloadUrl() });
-    const pb = key ? makePrompt({ name, syncUrl: getSyncUrl(), key }) : '';
-    const pbShown = key ? makePrompt({ name, syncUrl: getSyncUrl(), key: showKey ? key : maskKey(key) }) : '';
-    const pc = resumePrompt({ name });
+    const dl = downloadUrl();
+    const pa = installPrompt({ downloadUrl: dl });
+    const pb = key ? makePrompt({ name, syncUrl: getSyncUrl(), key, downloadUrl: dl }) : '';
+    const pbShown = key ? makePrompt({ name, syncUrl: getSyncUrl(), key: showKey ? key : maskKey(key), downloadUrl: dl }) : '';
+    const pc = resumePrompt({ name, downloadUrl: dl });
 
     const bBtn = copyBtn('複製製作提示詞（B）', '已複製，請貼給 AI', () => pb);
     bBtn.className = 'btn btn-primary btn-big';
@@ -92,8 +93,8 @@ export function renderHandoff(ctx, panel) {
         h('div', { class: 'warn', text: '製作提示詞內含同步金鑰，只能下載照片、不能修改或刪除，但請只傳給製作者本人，不要貼到公開的群組。' })),
       h('section', { class: 'stack', 'aria-label': '提示詞預覽' },
         h('h2', { class: 'h3', text: '提示詞預覽' }),
-        preview('A　安裝提示詞（第一次使用，製作者電腦還沒裝 MV Studio）', pa),
-        preview(`B　製作提示詞${key ? '' : '（需先產生同步金鑰）'}`, key ? pbShown : makePrompt({ name, syncUrl: getSyncUrl(), key: '（尚未產生）' })),
+        preview('A　安裝／更新提示詞（第一次使用，或手動更新 MV Studio）', pa),
+        preview(`B　製作提示詞${key ? '' : '（需先產生同步金鑰）'}`, key ? pbShown : makePrompt({ name, syncUrl: getSyncUrl(), key: '（尚未產生）', downloadUrl: dl })),
         preview('C　接續提示詞（做到一半，繼續下一步）', pc)));
   }
 

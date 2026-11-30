@@ -9,7 +9,7 @@
 | `/u/<上傳碼>` | 攝影師、家長 | 上傳照片（可加到手機主畫面） |
 | `/download/` | MV 製作者 | 安裝包、SHA-256、安裝提示詞 |
 
-API 規格見 `docs/API.md`；設計上的假設見 `docs/ASSUMPTIONS.md`。
+API 規格見 `docs/API.md`；設計上的假設見 `docs/ASSUMPTIONS.md`；正式版完整部署清單、維運 SOP 與優化建議見 `docs/DEPLOYMENT.md`。
 
 ## 第一次部署
 
