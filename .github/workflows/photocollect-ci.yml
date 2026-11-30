@@ -1,0 +1,127 @@
+# photoCollect CI：靜態檢查、Wrangler dry-run、本機 E2E 全套測試，以及手動觸發 Worker 部署
+name: photoCollect CI
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "photoCollect/**"
+      - ".github/workflows/photocollect-ci.yml"
+  pull_request:
+    paths:
+      - "photoCollect/**"
+      - ".github/workflows/photocollect-ci.yml"
+  workflow_dispatch:
+    inputs:
+      deploy_env:
+        description: "Optional Worker deploy after tests pass"
+        required: true
+        default: "none"
+        type: choice
+        options:
+          - "none"
+          - "staging"
+          - "production"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: photoCollect
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: photoCollect/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Static assets & SW cache consistency check
+        run: npm run test:static
+
+      - name: Wrangler dry-run bundle check (production & staging)
+        run: |
+          npx wrangler deploy --dry-run --outdir /tmp/wrangler-prod
+          npx wrangler deploy --env staging --dry-run --outdir /tmp/wrangler-staging
+          rm -rf /tmp/wrangler-prod /tmp/wrangler-staging
+
+      - name: Prepare local .dev.vars for E2E
+        run: cp .dev.vars.example .dev.vars
+
+      - name: Run local Worker E2E suite
+        run: |
+          set -euo pipefail
+          LOG=/tmp/wrangler-dev.log
+          npx wrangler dev --local --port 8787 --test-scheduled >"$LOG" 2>&1 &
+          WPID=$!
+          trap 'kill "$WPID" 2>/dev/null || true; wait "$WPID" 2>/dev/null || true' EXIT
+
+          READY=0
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8787/api/health >/dev/null 2>&1; then
+              READY=1
+              break
+            fi
+            if ! kill -0 "$WPID" 2>/dev/null; then
+              echo "::error::wrangler dev exited unexpectedly"
+              cat "$LOG"
+              exit 1
+            fi
+            sleep 1
+          done
+          if [ "$READY" -ne 1 ]; then
+            echo "::error::wrangler dev did not become ready within 60s"
+            cat "$LOG"
+            exit 1
+          fi
+
+          BASE_URL=http://127.0.0.1:8787 npm test
+
+  deploy:
+    needs: test
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_env != 'none'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: photoCollect
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: photoCollect/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Deploy Worker (${{ inputs.deploy_env }})
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          ENV_FLAG=""
+          if [ "${{ inputs.deploy_env }}" = "staging" ]; then
+            ENV_FLAG="--env staging"
+          fi
+          LOG=/tmp/wrangler-deploy.log
+          npx wrangler deploy $ENV_FLAG | tee "$LOG"
+          URL=$(grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' "$LOG" | tail -n 1 || true)
+          if [ -n "$URL" ]; then
+            curl -fsS "$URL/api/health"
+            echo
+          fi

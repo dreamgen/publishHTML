@@ -23,7 +23,7 @@
 | A10 | 自動刪除：每天 03:17 UTC 排程，刪除「截止時間＋保存天數」已過的活動照片；未設截止時間不自動刪 | 未設截止＝永久保存 | 預設截止＝活動日後 14 天 |
 | A11 | 速率限制只在單一 Worker 實例記憶體內計數（每 IP 每分鐘 120 次），屬於軟性防護 | 分散攻擊擋不住；搭配單活動上限 5,000 張 | 改用 Cloudflare Rate Limiting 規則 |
 | A12 | 前端不使用框架與建置流程（原生 JS 模組），QR Code 用 MIT 授權的 qrcode-generator | 好維護、免建置 | — |
-| A13 | 告知文字預設「照片只用於製作本活動回顧 MV，將於 {delete_date} 自動刪除。上傳的照片只有主辦者看得到。」 | 需主辦單位確認 | 管理頁可改 |
+| A13 | 告知文字預設「照片與影片只用於製作本活動回顧 MV；雲端照片將於 {delete_date} 自動刪除（影片留存於主辦單位共用雲端硬碟，需另行清理）。上傳的內容只有主辦者看得到。」 | 需主辦單位確認 | 管理頁可改 |
 | A14 | 安裝包下載頁放在同一個 Worker 的 `/download`；提示詞 A 指向它 | 安裝包更新要重新部署 | 改放 GitHub Releases |
 | A15 | Windows 預設安裝到 `C:\MVStudio`，Mac/Linux 為 `~/MVStudio` | 避開 OneDrive 同步資料夾 | `MV_HOME` 環境變數可改 |
 
@@ -42,14 +42,14 @@
 | B10 | 雲端排除的照片在本地移到 `_excluded/`，不刪除；已排進 MV 的需重跑 scan → manifest | — | — |
 | B11 | 拍攝清單在管理頁只能改既有項目（由流程表自動產生），不能新增手動項目 | — | 加「新增項目」 |
 | B12 | 「從活動手冊匯入」在雲端管理頁只支援貼上文字；Word／PDF 檔解析在本地 MV Studio | — | — |
-| B13 | 管理頁流程表預覽的解析規則與後端有細微差異（emoji 去除、截字），以後端儲存結果為準 | 只影響預覽 | 對齊 `admin-common.js` |
+| B13 | 管理頁與後端的流程表解析已抽至前後端共用純邏輯模組 `public/shared/schedule.js`（統一 Unicode 標點與換行處理，消除過去預覽與儲存差異） | 已消除差異 | 共用模組 `public/shared/schedule.js` |
 | B14 | 非 Safari 瀏覽器遇到 HEIC：傳原檔、無縮圖、拍攝時間改用檔案修改時間 | 該張環節可能歸錯 | 加 HEIC EXIF 解析 |
 
 ## 分享預覽卡追加的假設（C 系列）
 | # | 假設 | 影響 | 要改的話 |
 |---|---|---|---|
 | C1 | `og:title` 只放預覽標題（不加「｜照片募集」），只有 `<title>` 加後綴 | LINE 卡片標題較乾淨；圖上與 `og:site_name` 已有「活動照片募集」 | `src/og.js` 的 `pageMeta` |
-| C2 | 自動邀請文字的「開放至 M/D」固定以台灣時間（UTC+8）換算；日期以 `YYYY/MM/DD` 顯示 | 管理頁送出的是 UTC ISO，用台灣日期才不會差一天；非台灣時區的活動會偏差 | `taipeiMD`（後端 `config.js`、前端 `admin-common.js` 兩處需同步） |
+| C2 | 自動邀請文字的「開放至 M/D」固定以台灣時間（UTC+8）換算；日期以 `YYYY/MM/DD` 顯示 | 管理頁送出的是 UTC ISO，用台灣日期才不會差一天；非台灣時區的活動會偏差 | `taipeiMD`（已抽至前後端共用 `public/shared/schedule.js`） |
 | C3 | 自動文字不裁切到 120 字（名稱 60 字＋日期地點時可能超過）；自訂文字才限 120 字 | meta description 偶爾較長，LINE 自己會截斷 | `inviteAuto` 加 clip |
 | C4 | 預覽圖上限 1.5MB；瀏覽器合成的 PNG 超過約 1MB 就改存 JPEG（品質 0.9→0.7） | 帶照片的卡片可能是 JPEG，LINE 對大圖較不穩定，所以刻意壓在約 1MB | `admin-card.js` 的 `MAX_PNG` |
 | C5 | 伺服器不強制圖片尺寸是 1200×630，只檢查 MIME 與檔頭魔術字串 | 直接呼叫 API 的人可傳任意尺寸（只影響自己的活動預覽） | `putOgCard` 解析 IHDR/SOF |
@@ -187,5 +187,15 @@
 | K6 | 拍攝時間：相簿的 takenAt（UTC）換成 UTC+8；雲端硬碟用 imageMediaMetadata.time（EXIF 當地時間）；沒有就空白 | 海外活動時間會差（可用 IMPORT_TZ_OFFSET_MIN 調整） | 依活動時區設定 |
 | K7 | 去重：照片 metadata 記 `src`（gp:{uid}／gd:{檔案 id}），同來源再匯入回 duplicate；另外 sha256 相同也算重複；清單上已匯入的顯示「已匯入」不能勾 | — | — |
 | K8 | 每活動每天最多匯入 1500 張（`upload.import_daily`，0–5000），主辦可在「上傳設定」關閉連結匯入（`upload.import_enabled`） | 超過回 429 import_daily_limit | — |
-| K9 | 清單存在 R2 `events/{id}/imports/{aid}.json` 一天；匯入只能抓清單裡的項目，且只連 Google 網域（每次轉址都檢查），避免被當成代理抓任意網址 | 清單過期要重貼連結 | — |
+| K9 | 清單存在 R2 `events/{id}/imports/{aid}.json` 一天；匯入只能抓清單裡的項目，且只連 Google 網域（每次轉址都檢查），避免被當成代理抓任意網址 | 清單過期要重貼連結；讀取過期、手動封存或排程清理時會刪除 R2 `imports/` 物件 | — |
 | K10 | 匯入入口：快速上傳頁一顆「照片已在 Google 相簿或雲端硬碟？貼連結匯入」，分批模式在選照片下方（套用該批小隊、環節）；可一次貼多個連結；匯入進度沿用上傳畫面（快速模式一樣可順手補小隊） | 匯入不支援斷線續傳（關掉頁面要重貼連結，已匯入的會自動略過） | — |
+
+---
+
+## 全站 Google 雲端硬碟影片儲存與生命週期（L 系列）
+
+| 編號 | 假設內容 | 影響 / 風險 | 程式位置 |
+|---|---|---|---|
+| L1 | 全站影片共用單一 Google 雲端硬碟（`site/gdrive.json`）；僅全站管理員（`SITE_ADMIN_EMAILS` 比對目前登入 Google Email，或帶合法 `X-Create-Secret`）可連結、修改目標資料夾或中斷連結；一般活動 `manager` / `owner` 僅能檢視狀態（`can_manage: false`），寫入回 `403 site_admin_required` | 避免單一活動協作者誤改或中斷全站影片儲存空間 | `src/gdrive.js` / `src/account.js` |
+| L2 | 手動封存（`/purge`）與每日排程（`runPurge`）皆會刪除 R2 `votes/`、`imports/` 並呼叫 `onEventPurged` 與 `onDriveEventPurged`，但**不會**刪除 Google 相簿與 Google 雲端硬碟上的實體檔案（影片留存於主辦單位共用雲端硬碟，需另行清理） | 活動到期後雲端硬碟影片仍保留於資料夾，預設告知文字已如實說明 | `src/admin.js` / `src/schedule.js` / `src/config.js` |
+| L3 | 支援透過 `GOOGLE_DRIVE_CLIENT_ID` / `GOOGLE_DRIVE_CLIENT_SECRET` 將 `drive` Restricted scope 切換至獨立 OAuth Client（callback `/oauth/gdrive/callback`）；未設定時向後相容共用 `GOOGLE_CLIENT_ID` | 為正式通過 Google OAuth 驗證保留零改動切換介面 | `src/oauth-common.js` / `src/index.js` |

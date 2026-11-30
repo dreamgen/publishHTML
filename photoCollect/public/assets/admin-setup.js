@@ -2,6 +2,7 @@
 import {
   h, mount, STAGES, parseSchedule, isoToLocalInput, localInputToIso, fmtDateTime,
   copyText, flashLabel, toast, autoInvite, dateRangeText, groupByDay,
+  getCreateSecret, setCreateSecret,
 } from './admin-common.js';
 import { generateCard } from './admin-card.js';
 import { edRotation } from './admin-rotation.js';
@@ -377,49 +378,86 @@ export function renderSetup(ctx, panel) {
     // ---- 全站影片 Google 雲端硬碟設定（跨活動共用） ----
     const gdBox = h('div', { class: 'card stack', style: 'background:var(--c-bg);padding:14px;gap:10px' },
       h('div', { class: 'small muted', text: '讀取全站雲端硬碟設定中…' }));
+    let siteSecret = getCreateSecret();
+    const gdApi = (sub = '', opts = {}) => ctx.api(`/gdrive${sub}`, {
+      ...opts,
+      headers: { ...(siteSecret ? { 'X-Create-Secret': siteSecret } : {}), ...(opts.headers || {}) },
+    });
     const drawGdrive = (st, errText) => {
       if (errText) { mount(gdBox, h('div', { class: 'warn', text: `無法讀取雲端硬碟設定：${errText}` })); return; }
+      const canManage = !!ctx.canWrite && !!st.can_manage;
       const tag = st.connected
         ? h('span', { class: 'tag tag-ok', text: '已連結' })
         : h('span', { class: 'tag tag-warn', text: st.need_reconnect ? '需重新連結' : '尚未連結' });
-      const folderInp = input('text', st.root_folder_id || '', { placeholder: '貼上資料夾連結或 ID', 'aria-label': '全站目標雲端硬碟資料夾 ID' });
+      const folderInp = input('text', st.root_folder_id || '', { placeholder: '貼上資料夾連結或 ID', 'aria-label': '全站目標雲端硬碟資料夾 ID', disabled: !canManage });
       folderInp.addEventListener('input', (e) => e.stopPropagation());
       const saveFolderBtn = h('button', {
         type: 'button', class: 'btn', text: '套用資料夾',
-        disabled: !ctx.canWrite,
+        disabled: !canManage,
         onclick: async () => {
           const val = folderInp.value.trim();
           if (!val) { toast('請輸入資料夾 ID 或連結', 'err'); return; }
           saveFolderBtn.disabled = true;
           try {
-            const next = await ctx.api('/gdrive', { method: 'PATCH', body: { root_folder_id: val } });
+            const next = await gdApi('', { method: 'PATCH', body: { root_folder_id: val } });
             toast('已更新目標雲端硬碟資料夾');
             drawGdrive(next);
-          } catch (e) { toast(`設定失敗：${e.message}`, 'err'); saveFolderBtn.disabled = !ctx.canWrite; }
+          } catch (e) { toast(`設定失敗：${e.message}`, 'err'); saveFolderBtn.disabled = !canManage; }
         },
       });
       const connectBtn = h('button', {
         type: 'button', class: 'btn btn-primary', text: st.connected ? '更換／重新連結帳號' : '連結 Google 雲端硬碟',
-        disabled: !ctx.canWrite || !st.enabled,
+        disabled: !canManage || !st.enabled,
         onclick: async () => {
           connectBtn.disabled = true;
           try {
-            const r = await ctx.api('/gdrive/connect', { method: 'POST' });
+            const r = await gdApi('/connect', { method: 'POST' });
             try { sessionStorage.setItem('mv.gp.return', location.hash); } catch { /* 私密模式 */ }
             location.href = r.auth_url;
-          } catch (e) { toast(`無法開始連結：${e.message}`, 'err'); connectBtn.disabled = !ctx.canWrite; }
+          } catch (e) { toast(`無法開始連結：${e.message}`, 'err'); connectBtn.disabled = !canManage; }
         },
       });
       const discBtn = st.connected ? h('button', {
         type: 'button', class: 'btn', text: '中斷連結',
-        disabled: !ctx.canWrite,
+        disabled: !canManage,
         onclick: async () => {
           const ok = await ctx.ask({ title: '中斷全站影片雲端硬碟連結', body: '中斷後，所有活動的上傳頁將暫時不提供上傳影片，已存入雲端硬碟的影片不會被刪除。', okLabel: '中斷連結', danger: true });
           if (!ok) return;
-          try { const next = await ctx.api('/gdrive/disconnect', { method: 'POST' }); toast('已中斷連結'); drawGdrive(next); }
+          try { const next = await gdApi('/disconnect', { method: 'POST' }); toast('已中斷連結'); drawGdrive(next); }
           catch (e) { toast(`操作失敗：${e.message}`, 'err'); }
         },
       }) : null;
+      let unlockRow = null;
+      if (ctx.canWrite && !st.can_manage) {
+        const secInp = input('password', '', { placeholder: '輸入全站建立密碼以解鎖修改', 'aria-label': '全站建立密碼', autocomplete: 'off' });
+        secInp.addEventListener('input', (e) => e.stopPropagation());
+        const unlockBtn = h('button', {
+          type: 'button', class: 'btn', text: '解鎖管理',
+          onclick: async () => {
+            const v = secInp.value;
+            if (!v) { toast('請輸入建立密碼', 'err'); return; }
+            unlockBtn.disabled = true;
+            siteSecret = v;
+            try {
+              const next = await gdApi('');
+              if (next.can_manage) {
+                setCreateSecret(v);
+                toast('已解鎖全站雲端硬碟管理');
+              } else {
+                siteSecret = '';
+                toast('建立密碼不正確或無全站管理權限', 'err');
+              }
+              drawGdrive(next);
+            } catch (e) {
+              toast(`驗證失敗：${e.message}`, 'err');
+              unlockBtn.disabled = false;
+            }
+          },
+        });
+        unlockRow = h('div', { class: 'stack', style: 'gap:6px' },
+          h('div', { class: 'warn', text: '此設定影響全站所有活動，僅限全站管理員（SITE_ADMIN_EMAILS）或輸入建立密碼後修改。' }),
+          h('div', { class: 'row' }, secInp, unlockBtn));
+      }
       mount(gdBox,
         h('div', { class: 'row', style: 'justify-content:space-between;align-items:center' },
           h('b', { text: '全站影片雲端硬碟（共用雲端硬碟）' }), tag),
@@ -431,11 +469,12 @@ export function renderSetup(ctx, panel) {
             : h('span', { text: st.root_folder_id || '尚未指定' })),
         st.event_folder_url ? h('div', { class: 'small muted' }, '本活動影片子資料夾：',
           h('a', { href: st.event_folder_url, target: '_blank', rel: 'noopener', text: '在 Google 雲端硬碟開啟' })) : null,
+        unlockRow,
         h('div', { class: 'row' }, folderInp, saveFolderBtn),
         h('div', { class: 'row' }, connectBtn, discBtn),
         !st.enabled ? h('div', { class: 'small muted', text: '伺服器尚未設定 GOOGLE_CLIENT_SECRET，無法進行 OAuth 授權。' }) : null);
     };
-    ctx.api('/gdrive').then((st) => drawGdrive(st)).catch((e) => drawGdrive(null, e.message));
+    gdApi('').then((st) => drawGdrive(st)).catch((e) => drawGdrive(null, e.message));
 
     const info = h('div', { class: 'note' });
     const d = ctx.data;

@@ -2,6 +2,9 @@ name = "mv-photo-collect"
 main = "src/index.js"
 compatibility_date = "2025-09-01"
 
+[observability]
+enabled = true
+
 # 靜態頁（PWA、管理頁、下載頁）由同一個 Worker 提供；Worker 先處理請求，再轉給 ASSETS
 [assets]
 directory = "./public"
@@ -30,4 +33,36 @@ GOOGLE_DRIVE_FOLDER_ID = "1JVE139tWgdCi7jBb5NV3tIW5CSTxoERr"
 GOOGLE_CLIENT_ID = "57605620293-dk5a015dsc3aqgada7l90vkuji3d4e0t.apps.googleusercontent.com"
 # 免建立密碼就能建立活動的 Email 或網域，逗號分隔，例如 "a@example.com,@mycompany.com"；留空 = 沒有這份名單
 CREATOR_EMAILS = ""
+# 可修改「全站影片雲端硬碟（site/gdrive.json）」的全站管理員 Email 或網域（逗號分隔）；未列入者需輸入 CREATE_SECRET
+SITE_ADMIN_EMAILS = ""
+# 第三階段預留：獨立影片 Google Drive OAuth Client ID（留空則沿用 GOOGLE_CLIENT_ID 與 /oauth/gphotos/callback；
+# 設定後需同步設定 Secret GOOGLE_DRIVE_CLIENT_SECRET，並在 GCP 登記 /oauth/gdrive/callback）
+GOOGLE_DRIVE_CLIENT_ID = ""
 # CREATE_SECRET 用 `npx wrangler secret put CREATE_SECRET` 設定；本機測試放在 .dev.vars
+
+# ---- Staging 隔離環境（npx wrangler deploy --env staging / npm run deploy:staging）----
+[env.staging]
+name = "mv-photo-collect-staging"
+
+[env.staging.observability]
+enabled = true
+
+[env.staging.assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+
+[[env.staging.r2_buckets]]
+binding = "PHOTOS"
+bucket_name = "mv-photo-collect-staging"
+
+[env.staging.triggers]
+crons = []
+
+[env.staging.vars]
+APP_VERSION = "1.7.1"
+GOOGLE_DRIVE_FOLDER_ID = ""
+GOOGLE_CLIENT_ID = ""
+CREATOR_EMAILS = ""
+SITE_ADMIN_EMAILS = ""
+GOOGLE_DRIVE_CLIENT_ID = ""

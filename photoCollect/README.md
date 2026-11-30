@@ -9,17 +9,19 @@
 | `/u/<上傳碼>` | 攝影師、家長 | 上傳照片（可加到手機主畫面） |
 | `/download/` | MV 製作者 | 安裝包、SHA-256、安裝提示詞 |
 
-API 規格見 `docs/API.md`；設計上的假設見 `docs/ASSUMPTIONS.md`；正式版完整部署清單、維運 SOP 與優化建議見 `docs/DEPLOYMENT.md`。
+API 規格見 `docs/API.md`；設計上的假設見 `docs/ASSUMPTIONS.md`；正式版完整部署清單、維運 SOP 與新功能 Definition of Done 見 `docs/DEPLOYMENT.md`；長期架構規劃見 `docs/PLAN-phase3-architecture.md`。
 
 ## 第一次部署
 
 需要 Node.js 18 以上與一個 Cloudflare 帳號（免費方案即可，啟用 R2 時 Cloudflare 可能要求登記付款方式）。
 
 ```bash
-cd cloud
+cd photoCollect
 npm install
 npx wrangler login          # 會開瀏覽器登入 Cloudflare
-bash scripts/deploy.sh      # 建立 R2 bucket、設定建立密碼、部署
+bash scripts/deploy.sh      # 建立 R2 bucket、設定建立密碼、靜態資源預檢、部署與 smoke test
+# 或部署到 staging 環境：
+bash scripts/deploy.sh --env staging
 ```
 
 `deploy.sh` 會詢問「建立密碼」（`CREATE_SECRET`）：建議用 20 字以上的隨機字串，只告訴要辦活動的主辦者。部署完成後終端機會顯示網址（`https://mv-photo-collect.<你的帳號>.workers.dev`）。要用自己的網域，在 Cloudflare 後台的 Worker → Settings → Domains 加上。
@@ -71,10 +73,11 @@ bash scripts/deploy.sh
 ## 本機測試
 
 ```bash
-cp .dev.vars.example .dev.vars           # 本機用的建立密碼 local-dev-secret
+cp .dev.vars.example .dev.vars           # 本機用的建立密碼 local-dev-secret、SITE_ADMIN_EMAILS 等
+npm run test:static                      # 靜態資源、sw.js SHELL 快取清單、單一來源檢查
 npx wrangler dev --local --port 8787 --test-scheduled
 # 另一個終端機
-node test/e2e.mjs                        # 435 項端到端測試
+npm test                                 # 依領域執行全套 test/*.test.mjs 單元與端到端測試
 ```
 
 本機資料存在 `.wrangler/state/`，刪掉即可重置。
@@ -86,9 +89,11 @@ node test/e2e.mjs                        # 435 項端到端測試
 ## 檔案結構
 
 ```
-src/            Worker 程式（router、auth、config、stats、upload、admin、sync、schedule）
-public/         靜態頁：index（起點）、admin（管理）、upload（上傳 PWA）、download（下載頁）
+src/            Worker 程式（router、auth、account、config、stats、upload、admin、album、importer、gphotos、gdrive、oauth-common、rotation、schedule）
+public/         靜態頁：index（起點）、admin（管理）、upload（上傳 PWA）、mine（我上傳的）、album（參與者相簿）、download（下載頁）
+public/shared/  前後端共用純邏輯 ES Modules（schedule.js）
 public/vendor/  qrcode-generator（MIT）
-test/e2e.mjs    端到端測試
-scripts/        deploy.sh、build-download.sh
+test/           靜態與端到端測試套件（e2e.mjs 統籌 + unit/static-assets/core/auth/mine-album/multiday-rotation/import/gphotos/gdrive.test.mjs）
+scripts/        deploy.sh（prod/staging 部署＋smoke test）、build-download.sh
+docs/           API.md、ASSUMPTIONS.md、DEPLOYMENT.md、PLAN-phase3-architecture.md
 ```

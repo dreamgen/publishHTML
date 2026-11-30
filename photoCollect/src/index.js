@@ -3,7 +3,9 @@ import { CSP, LOGIN_CSP, HttpError, errorResponse } from './util.js';
 import { googleClientId } from './session.js';
 import { handleApi } from './router.js';
 import { runPurge } from './schedule.js';
-import { callback as gphotosCallback, runAutoSync, CALLBACK_PATH } from './gphotos.js';
+import { callback as gphotosCallback, runAutoSync } from './gphotos.js';
+import { callback as gdriveCallback } from './gdrive.js';
+import { CALLBACK_PATH, GDRIVE_CALLBACK_PATH, readState, redirectAdmin } from './oauth-common.js';
 import {
   eventForPage, pageMeta, rewriteUploadHead, serveOg, albumForPage, albumMeta, serveAlbumOg,
 } from './og.js';
@@ -98,7 +100,16 @@ export default {
 
       if (p === CALLBACK_PATH) {
         if (req.method !== 'GET') return finalize(errorResponse(405, 'method_not_allowed', '不支援的請求方法。'));
-        return finalize(await gphotosCallback(env, req));
+        const st = await readState(env, url.searchParams.get('state'));
+        if (!st) return finalize(redirectAdmin(url, '', 'gp', 'err', '&why=state', CALLBACK_PATH));
+        if (st.e === '_gdrive') return finalize(await gdriveCallback(env, req, st));
+        return finalize(await gphotosCallback(env, req, st));
+      }
+      if (p === GDRIVE_CALLBACK_PATH) {
+        if (req.method !== 'GET') return finalize(errorResponse(405, 'method_not_allowed', '不支援的請求方法。'));
+        const st = await readState(env, url.searchParams.get('state'));
+        if (!st || st.e !== '_gdrive') return finalize(redirectAdmin(url, '', 'gd', 'err', '&why=state', GDRIVE_CALLBACK_PATH));
+        return finalize(await gdriveCallback(env, req, st));
       }
       if (/^\/u\/([^/]+\/?)?$/.test(p)) return serveUploadPage(env, req, url);
       if (/^\/u\/[^/]+\/mine\/?$/.test(p)) return servePage(env, req, '/mine.html', !!googleClientId(env));

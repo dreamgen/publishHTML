@@ -1,11 +1,16 @@
 // 活動設定：讀寫、預設值、衍生值（stage 等）、流程表解析、PATCH 驗證
 import { HttpError, clip, isValidDate } from './util.js';
 import { normalizeRotations, rotationSegments, mergeSegments, rotationSegmentOf, linkScheduleSlots } from './rotation.js';
+import {
+  dateRangeText, addDays, taipeiMD, inviteAuto, parseDayHeader, parseSchedule,
+} from '../public/shared/schedule.js';
+
+export { dateRangeText, addDays, taipeiMD, inviteAuto, parseDayHeader, parseSchedule };
 
 export const configKey = (id) => `events/${id}/config.json`;
 
 export const DEFAULT_NOTICE =
-  '照片只用於製作本活動回顧 MV，將於 {delete_date} 自動刪除。上傳的照片只有主辦者看得到。';
+  '照片與影片只用於製作本活動回顧 MV；雲端照片將於 {delete_date} 自動刪除（影片留存於主辦單位共用雲端硬碟，需另行清理）。上傳的內容只有主辦者看得到。';
 
 // ---------- 邀請與預覽卡（invite） ----------
 // title / message 留空 = 自動產生；card_ext 為預覽圖副檔名（png|jpg，沒有卡片為 null）；
@@ -19,25 +24,6 @@ export function ensureInvite(cfg) {
   if (!cfg.invite || typeof cfg.invite !== 'object') cfg.invite = d;
   else for (const k of Object.keys(d)) if (cfg.invite[k] === undefined) cfg.invite[k] = d[k];
   return cfg.invite;
-}
-
-// 台灣時間（UTC+8）的 M/D；開放截止日以台灣日期顯示，避免瀏覽器送來的 UTC 時間差一天
-function taipeiMD(iso) {
-  const ms = Date.parse(iso);
-  if (isNaN(ms)) return '';
-  const d = new Date(ms + 8 * 3600000);
-  return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
-}
-
-// 自動產生的邀請文字；空欄位省略、不留多餘符號
-export function inviteAuto(cfg) {
-  const b = cfg.basic || {};
-  const name = b.name || '';
-  const where = [dateRangeText(b), b.location || ''].filter(Boolean).join(' ');
-  const until = cfg.upload && cfg.upload.closes_at ? taipeiMD(cfg.upload.closes_at) : '';
-  const tail = [where, until ? `開放至 ${until}` : ''].filter(Boolean).join('・');
-  const head = `邀請你上傳【${name}】拍到的照片，我們會一起做成回顧 MV。`;
-  return { title: name, message: tail ? `${head}${tail}` : head };
 }
 
 // 預覽圖網址的版本參數：有卡片用卡片時間，否則用設定更新時間（換圖或改設定後 LINE 較容易重抓）
@@ -170,108 +156,10 @@ export function newConfig(id, { name, date, end_date = null }, { adminHash, uplo
   };
 }
 
-// ---------- 日期顯示 ----------
-// 單日「2026/11/20」；多日「2026/11/20–11/22」（跨年時兩端都寫年份）
-export function dateRangeText(b) {
-  const s = b && b.date;
-  if (!s) return '';
-  const e = b.end_date && b.end_date > s ? b.end_date : null;
-  const f = (d) => d.replace(/-/g, '/');
-  if (!e) return f(s);
-  return e.slice(0, 4) === s.slice(0, 4) ? `${f(s)}–${Number(e.slice(5, 7))}/${Number(e.slice(8, 10))}` : `${f(s)}–${f(e)}`;
-}
-
-export function addDays(date, n) {
-  const d = new Date(date + 'T00:00:00Z');
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
-}
-
 // 活動最後一天：結束日期、開始日期、流程表各天日期取最晚者
 export function lastDay(cfg) {
   const ds = [cfg.basic.date, cfg.basic.end_date, ...(cfg.segments || []).map((s) => s.date)].filter(Boolean);
   return ds.length ? ds.sort().pop() : null;
-}
-
-// ---------- 流程表解析（合約 §4） ----------
-// 每行「09:00-10:00 環節名稱」；多日活動在每天前面放一行日期標題：
-//   「11/20」「2026/11/20」「11月20日（六）」「Day 1」「第一天」「D2 戶外日」…
-// 有兩天以上時，環節名稱自動加上「第N天・」，各天的同名環節互不相干。
-const LINE_RE = /^(\d{1,2}):(\d{2})\s*[-–~～至到]\s*(\d{1,2}):(\d{2})\s+(.+)$/;
-const EDGE_RE = /^[\s\p{P}]+|[\s\p{P}]+$/gu;
-// 有年份時「2026/11/20」「2026-11-20」「2026年11月20日」；沒年份只認「11/20」「11月20日」（避免把「1.5 公里」當日期）
-const DATE_HEAD_RE = /^(?:(\d{4})\s*[/\-.年]\s*(\d{1,2})\s*[/\-.月]\s*(\d{1,2})|(\d{1,2})\s*\/\s*(\d{1,2})|(\d{1,2})\s*月\s*(\d{1,2}))\s*日?(?![\d:./])(.{0,30})$/;
-const DAY_HEAD_RE = /^(?:day\s*(\d{1,2})|d(\d{1,2})|第\s*([一二三四五六七八九十\d]{1,3})\s*[天日])(?![\d:])(.{0,30})$/i;
-const CN_NUM = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
-function cnToInt(s) {
-  if (/^\d+$/.test(s)) return Number(s);
-  if (s === '十') return 10;
-  const m = /^(?:([一二三四五六七八九])?十)?([一二三四五六七八九])?$/.exec(s);
-  if (!m) return NaN;
-  return (s.includes('十') ? (m[1] ? CN_NUM[m[1]] : 1) * 10 : 0) + (m[2] ? CN_NUM[m[2]] : 0);
-}
-
-// 判斷一行是不是日期標題；是的話回 { date: 'YYYY-MM-DD'|null, n: 第幾天|null }
-export function parseDayHeader(line, startDate) {
-  const t = String(line || '').trim().replace(/^[#*\s【\[（(]+/, '').replace(/[】\]）)]/, ' ').trim();
-  if (!t || LINE_RE.test(t)) return null;
-  let m = DATE_HEAD_RE.exec(t);
-  if (m) {
-    const mo = Number(m[2] || m[4] || m[6]);
-    const da = Number(m[3] || m[5] || m[7]);
-    if (mo < 1 || mo > 12 || da < 1 || da > 31) return null;
-    let y = m[1] ? Number(m[1]) : startDate ? Number(startDate.slice(0, 4)) : new Date().getUTCFullYear();
-    const mk = (yy) => `${yy}-${String(mo).padStart(2, '0')}-${String(da).padStart(2, '0')}`;
-    // 沒寫年份、而月份比開始日期早很多（例如 12/31 → 1/1 跨年）：算下一年
-    if (!m[1] && startDate && mk(y) < addDays(startDate, -180)) y += 1;
-    const date = mk(y);
-    return isValidDate(date) ? { date, n: null } : null;
-  }
-  m = DAY_HEAD_RE.exec(t);
-  if (m) {
-    const n = m[1] ? Number(m[1]) : m[2] ? Number(m[2]) : cnToInt(m[3]);
-    if (!Number.isInteger(n) || n < 1 || n > 60) return null;
-    return { date: startDate ? addDays(startDate, n - 1) : null, n };
-  }
-  return null;
-}
-
-// 回傳環節陣列 [{start, end, name, title, day, date}]；單日活動 day、date 為 null、name＝title
-export function parseSchedule(text, startDate = null) {
-  const blocks = []; // [{ n, date, items: [] }]
-  let cur = null;
-  const lines = String(text || '').split(/\r\n|\r|\n/);
-  for (const raw of lines) {
-    const line = raw.trim();
-    if (!line) continue;
-    const hd = parseDayHeader(line, startDate);
-    if (hd) {
-      const n = hd.n || (cur && cur.items.length ? cur.n + 1 : cur ? cur.n : 1);
-      const date = hd.date || (startDate ? addDays(startDate, n - 1) : null);
-      if (cur && !cur.items.length) { cur.n = n; cur.date = date; } // 連續標題或標題前沒有環節：沿用同一天
-      else { cur = { n, date, items: [] }; blocks.push(cur); }
-      continue;
-    }
-    const m = LINE_RE.exec(line);
-    if (!m) continue;
-    if (!cur) { cur = { n: 1, date: startDate, items: [] }; blocks.push(cur); }
-    const pad = (h, mi) => h.padStart(2, '0') + ':' + mi;
-    const title = clip(m[5].replace(EDGE_RE, ''), 20);
-    if (title) cur.items.push({ start: pad(m[1], m[2]), end: pad(m[3], m[4]), title });
-  }
-  const used = blocks.filter((b) => b.items.length);
-  const multi = used.length >= 2;
-  const segments = [];
-  const seen = new Set();
-  for (const b of used) {
-    for (const it of b.items) {
-      const name = multi ? `第${b.n}天・${it.title}` : it.title;
-      if (seen.has(name)) continue;
-      seen.add(name);
-      segments.push({ start: it.start, end: it.end, name, title: it.title, day: multi ? b.n : null, date: multi ? b.date : null });
-    }
-  }
-  return segments;
 }
 
 // 依環節同步 auto 拍攝清單：補缺的、刪除已消失環節的 auto 項目

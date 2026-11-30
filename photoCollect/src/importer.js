@@ -356,10 +356,14 @@ async function saveList(env, cfg, aid, list) {
 }
 async function loadList(env, cfg, aid) {
   if (!/^[0-9a-f]{16}$/.test(aid)) throw importError(400, 'invalid', '匯入代碼格式不正確。');
-  const o = await env.PHOTOS.get(listKey(cfg.id, aid));
+  const key = listKey(cfg.id, aid);
+  const o = await env.PHOTOS.get(key);
   if (!o) throw importError(410, 'list_expired', '匯入清單已過期，請重新貼上連結。');
   const d = await o.json();
-  if (!d || Date.now() - (d.at || 0) > LIST_TTL_MS) throw importError(410, 'list_expired', '匯入清單已過期，請重新貼上連結。');
+  if (!d || Date.now() - (d.at || 0) > LIST_TTL_MS) {
+    await env.PHOTOS.delete(key).catch(() => {});
+    throw importError(410, 'list_expired', '匯入清單已過期，請重新貼上連結。');
+  }
   return d;
 }
 

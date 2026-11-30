@@ -25,10 +25,16 @@
 
 ```
 events/{event_id}/config.json        活動設定（見 §3）
-events/{event_id}/p/{hash}.{ext}     照片（壓縮後 jpg，或無法壓縮時的原檔 heic/png/…）
+events/{event_id}/p/{hash}.{ext}     照片（壓縮後 jpg，或原檔；影片為 0-byte 索引，實體存於 Google Drive）
 events/{event_id}/t/{hash}.jpg       縮圖（長邊 320px）
-codes/u/{upload_code}                內容 = event_id
+events/{event_id}/votes/{voter}.json 參與者相簿投票與不想入鏡紀錄（purge / 到期排程清除）
+events/{event_id}/imports/{aid}.json Google 相簿／雲端硬碟連結匯入暫存清單（TTL 24h；過期、purge 或排程清除）
+events/{event_id}/gphotos.json       活動 Google 相簿 OAuth token 與同步紀錄（purge / 排程撤銷並刪除）
 events/{event_id}/og.png | og.jpg    分享預覽圖（1200×630 建議；依上傳的 MIME 擇一，換格式時舊檔刪除）
+codes/u/{upload_code}                內容 = event_id（到期排程刪除）
+codes/a/{album_code}                 內容 = event_id（手動 purge 與到期排程皆刪除）
+gphotos/auto/{event_id}              開啟自動同步的活動索引（purge / 排程刪除）
+site/gdrive.json                     全站影片 Google 雲端硬碟 OAuth 與 `event_folders[id]` 映射
 ```
 
 照片物件的 `customMetadata`（全部是字串，總長 < 2KB，超過就截斷 note/uploader）：
@@ -64,7 +70,7 @@ events/{event_id}/og.png | og.jpg    分享預覽圖（1200×630 建議；依上
     "opens_at": null, "closes_at": null,  // ISO 帶時區；null = 未設定
     "retention_days": 30,
     "max_mb": 30,
-    "notice": "照片只用於製作本活動回顧 MV，將於 {delete_date} 自動刪除。上傳的照片只有主辦者看得到。",
+    "notice": "照片與影片只用於製作本活動回顧 MV；雲端照片將於 {delete_date} 自動刪除（影片留存於主辦單位共用雲端硬碟，需另行清理）。上傳的內容只有主辦者看得到。",
     "max_photos": 5000
   },
   "mv": {"maker": "", "song": ""},
@@ -108,7 +114,7 @@ events/{event_id}/og.png | og.jpg    分享預覽圖（1200×630 建議；依上
 ## 5. API
 
 ### 5.1 公開
-- `GET /api/health` → `{"ok":true,"version":"1"}`
+- `GET /api/health` → `{"ok":true,"version":"1","app_version":"1.7.1"}`（`app_version` 取自 `env.APP_VERSION || "dev"`）
 
 ### 5.2 建立活動
 - `POST /api/create`（舊路徑 `/api/events` 仍可用；新路徑避開廣告阻擋清單），header `X-Create-Secret`，body `{"name": "...", "date": "YYYY-MM-DD" | null}`
@@ -153,7 +159,7 @@ events/{event_id}/og.png | og.jpg    分享預覽圖（1200×630 建議；依上
 - `POST /api/admin/{id}/rotate-upload-code` → `{"upload_code","upload_url"}`（舊碼立即失效）
 - `POST /api/admin/{id}/sync-key` → `{"sync_key","sync_url"}`（產生或重發；舊金鑰立即失效）。`sync_url` = `{origin}/api/sync/{id}`
 - `PUT /api/admin/{id}/og-card[?auto=1|0]`：body 為原始位元組，`Content-Type` 必須是 `image/png` 或 `image/jpeg`（可帶參數），最大 1.5MB（串流計數，不信任 Content-Length），並檢查檔頭魔術字串。寫入 `events/{id}/og.png`（或 `og.jpg`，換格式時刪除另一個），更新 `invite.card_updated_at` 與 `invite.card_ext`；有帶 `auto` 時同時設定 `invite.card_auto`。回應同 `GET /api/admin/{id}`。錯誤：`415 bad_type`（MIME 或內容不符）、`413 too_large`、`400 invalid`、`409 purged`（活動照片已刪除）、`409 conflict`。
-- `POST /api/admin/{id}/purge` body `{"confirm":"刪除"}` → 刪除所有 `p/`、`t/` 與預覽圖 `og.*` 物件，`deleted_at` 設為現在 → `{"ok":true,"deleted": n}`
+- `POST /api/admin/{id}/purge` body `{"confirm":"刪除"}` → 刪除所有 `p/`、`t/`、`votes/`、`imports/` 與預覽圖 `og.*` 物件，刪除 `codes/a/{album_code}`，撤銷並清除 `gphotos` 授權及 `site/gdrive.json` 的 `event_folders[id]`（不會刪除 Google 相簿／Google Drive 上既有媒體檔案），設定 `deleted_at` 為現在 → `{"ok":true,"deleted": n}`
 - 錯誤：`401 unauthorized`、`404 not_found`
 
 ### 5.5 同步（`Authorization: Bearer {sync_key}`）
@@ -175,7 +181,7 @@ events/{event_id}/og.png | og.jpg    分享預覽圖（1200×630 建議；依上
   - 頁面初始 body 只有簡短說明；訊息、選擇、上傳中、完成等畫面放在 `<template id="tpl-views">`，由 `upload.js` 啟動時載入。
 
 ### 5.7 排程（Cron，每天 03:17 UTC）
-- 掃描 `events/*/config.json`：`delete_at` 已過且 `deleted_at` 為 null 者，刪除 `p/`、`t/`，設定 `deleted_at`，並刪除 `codes/u/{upload_code}`（上傳連結失效）。config 保留（顯示「已封存」）。
+- 掃描 `events/*/config.json`：`delete_at` 已過且 `deleted_at` 為 null 者，刪除 `p/`、`t/`、`votes/`、`imports/` 與 `og.*`，設定 `deleted_at`，並刪除 `codes/u/{upload_code}`、`codes/a/{album_code}`、清除 `gphotos`（撤銷授權）與 `site/gdrive.json` 的 `event_folders[id]`。尚未到期的活動亦會順手清理超過 24 小時的 `imports/` 物件；已設 `deleted_at` 但仍殘留的 `codes/a/`、`gphotos`、`event_folders[id]` 亦一併收尾。config 保留（顯示「已封存」）。
 
 ## 6. 安全規則（實作必須遵守）
 - 所有 key 比對用常數時間；任何 `{hash}` 參數必須符合 `^[0-9a-f]{64}$`，`{id}` 必須符合 `^ev_[A-Za-z0-9_-]{12}$`，否則 400。
@@ -364,5 +370,25 @@ shares/{sha256(lower(email))}.json   {"events":[{"event_id","role","added_at","a
 錯誤碼：`gphotos_not_connected`(409)、`gphotos_reconnect`(409，refresh token 失效)、`gphotos_busy`(409，另一個同步進行中；鎖 90 秒)、`gphotos_album_unavailable`(409，相簿被刪)、`gphotos_rate_limited`(429)、`gphotos_token_failed`/`gphotos_batch_failed`/`gphotos_fetch_failed`(502)、`gphotos_timeout`(504)。
 
 同步規則：排除（excluded）與上傳者刪除（removed）的照片不同步；依上傳時間由舊到新；同一張失敗 3 次後不再自動重試（`retry_failed` 清除）。
-排程：`47 * * * *` 對 `gphotos/auto/{id}` 列出的活動同步，每次合計最多 30 張、每活動 10 張。排程刪除活動時撤銷授權並刪除 `events/{id}/gphotos.json`。
+排程：`47 * * * *` 對 `gphotos/auto/{id}` 列出的活動同步，每次合計最多 30 張、每活動 10 張。排程與手動 purge 刪除活動時皆會撤銷授權並刪除 `events/{id}/gphotos.json`。
 `GET /api/admin/{id}/photos` 的每張照片多了 `ext`、`size`。
+
+---
+
+## 13. 全站影片 Google 雲端硬碟（v8）
+
+全站共用單一 Google 雲端硬碟帳號與目標母資料夾（設定存於 `site/gdrive.json`），活動影片（mp4/mov/webm/m4v/3gp）直接透過 Google Drive resumable upload 上傳，R2 只保留 0-byte 索引（`drive_id` metadata）與封面縮圖 `t/{hash}.jpg`。
+
+### 13.1 權限與專用 OAuth Client
+- **檢視狀態**（`GET /api/admin/{id}/gdrive`）：活動 `viewer` 以上即可查詢，回傳 `can_manage`（`boolean`）與 `dedicated_client`（`boolean`）。
+- **管理異動**（`connect`、`PATCH`、`disconnect`）：除了活動 `manager` 以上權限外，**必須同時具備全站管理員身分**（Google 登入 Email 符合 `SITE_ADMIN_EMAILS`，或請求標頭帶正確 `X-Create-Secret`），否則回 `403 site_admin_required`。
+- **OAuth Client 隔離介面**：若環境已設定 `GOOGLE_DRIVE_CLIENT_ID` 與 `GOOGLE_DRIVE_CLIENT_SECRET`，雲端硬碟授權使用專用 Client 並導向 `/oauth/gdrive/callback`；未設定時向後相容共用 `GOOGLE_CLIENT_ID` 與 `/oauth/gphotos/callback`（以 `state.e === '_gdrive'` 區分）。
+
+### 13.2 端點
+- `GET /api/admin/{id}/gdrive` → `{"enabled","dedicated_client","can_manage","connected","need_reconnect","account_email","root_folder_id","root_folder_name","root_folder_url","event_folder_id","event_folder_url","connected_at","connected_by","last_error"}`
+- `POST /api/admin/{id}/gdrive/connect`（全站管理員）→ `{"auth_url"}`
+- `PATCH /api/admin/{id}/gdrive`（全站管理員），body `{"root_folder_id":"<folderId 或資料夾網址>"}` → 驗證資料夾存在且目前連結帳號可存取後更新 `site/gdrive.json`（若更換母資料夾會清空既有 `event_folders` 快取）；錯誤：`400 invalid`、`400 bad_folder`、`403 site_admin_required`。
+- `POST /api/admin/{id}/gdrive/disconnect`（全站管理員）→ 撤銷 Google refresh token 並清除 `enc_rt`，回傳最新狀態（`connected: false`）。
+- `POST /api/u/{code}/video/init`（上傳者），body `{"hash","mime","size","duration","orig_name","uploader","device","groups","segment","exif_time","time_src","w","h","original","note"}` → 回傳 `{"ok":true,"hash","duplicate":bool,"upload_url","upload_token"}`；未連結回 `503 gdrive_not_connected`、關閉影片回 `403 video_disabled`、超大小回 `413 too_large`。
+- `POST /api/u/{code}/video/complete`（上傳者），接受 `multipart/form-data`（`upload_token`、`drive_id?`、`thumb?`）或 JSON `{ upload_token, drive_id? }` → 向 Drive 查驗或讀取 `upload_url` 最終大小後建立 R2 0-byte 索引與縮圖，回 `201 {"ok":true,"hash","drive_id","duplicate":false}`。
+- 刪除／封存保留政策：刪除活動不會刪除 Google 雲端硬碟內的實體影片，僅清除 R2 索引與 `site/gdrive.json` 的 `event_folders[id]` 映射。

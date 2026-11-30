@@ -17,7 +17,7 @@ export function renderSecurity(ctx, panel) {
   async function purge() {
     const ok = await ctx.ask({
       title: '立即刪除所有照片', okLabel: '永久刪除', danger: true, requireText: '刪除',
-      body: '會刪除雲端上這場活動的全部照片與縮圖，無法復原，上傳頁也會變成「已封存」。請先確認製作者已經同步完成。',
+      body: '會刪除雲端（R2）上這場活動的全部照片、縮圖與匯入快取，無法復原，上傳頁也會變成「已封存」。影片實體存放於主辦單位的 Google 共用雲端硬碟，不會隨活動到期或此按鈕刪除；已同步至 Google 相簿的照片亦會保留（僅撤銷系統授權）。請先確認製作者已經同步完成。',
     });
     if (!ok) return;
     try {
@@ -40,9 +40,9 @@ export function renderSecurity(ctx, panel) {
       h('section', { class: 'card stack', 'aria-labelledby': 'keep-h' },
         h('h2', { id: 'keep-h', class: 'h2', text: '保存與自動刪除' }),
         purged
-          ? h('div', { class: 'note', text: `照片已於 ${fmtDateTime(ctx.cfg.deleted_at)} 刪除，這場活動已封存。` })
+          ? h('div', { class: 'note', text: `雲端照片已於 ${fmtDateTime(ctx.cfg.deleted_at)} 刪除，這場活動已封存。` })
           : d.delete_at
-            ? h('div', { class: 'note' }, '照片會在 ', h('b', { text: fmtDateTime(d.delete_at) }), ' 自動刪除（截止時間加上保存天數）。可在「準備中心 → 上傳設定與告知」調整。')
+            ? h('div', { class: 'note' }, '雲端照片會在 ', h('b', { text: fmtDateTime(d.delete_at) }), ' 自動刪除（截止時間加上保存天數）；影片實體留存於主辦單位 Google 共用雲端硬碟，需另行清理。可在「準備中心 → 上傳設定與告知」調整。')
             : h('div', { class: 'warn', text: '還沒有設定截止時間，照片不會自動刪除。請到「準備中心 → 上傳設定與告知」設定截止時間，或用下方按鈕手動刪除。' })),
       h('section', { class: 'card stack', 'aria-labelledby': 'rot-h' },
         h('h2', { id: 'rot-h', class: 'h2', text: '更換上傳碼' }),
@@ -51,7 +51,7 @@ export function renderSecurity(ctx, panel) {
         own ? h('div', {}, h('button', { type: 'button', class: 'btn', text: '更換上傳碼', onclick: rotate })) : lock.cloneNode(true)),
       h('section', { class: 'card stack', 'aria-labelledby': 'del-h' },
         h('h2', { id: 'del-h', class: 'h2', text: '立即刪除所有照片' }),
-        h('div', { class: 'muted', text: '活動結束、製作者也同步完成後，可以不等到期日，直接把雲端照片全部刪除。刪除後無法復原。' }),
+        h('div', { class: 'muted', text: '活動結束、製作者也同步完成後，可以不等到期日，直接把雲端（R2）照片與縮圖全部刪除，無法復原。影片實體存放於 Google 共用雲端硬碟，不會隨此操作刪除；已同步至 Google 相簿的照片亦會保留（僅撤銷系統授權）。' }),
         own ? h('div', {}, h('button', { type: 'button', class: 'btn btn-danger', text: '立即刪除所有照片', disabled: purged, onclick: purge })) : lock));
   }
   // 自動更新時只在相關資料改變才重繪，避免收合中的預覽與焦點被重設

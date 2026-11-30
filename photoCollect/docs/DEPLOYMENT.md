@@ -95,9 +95,13 @@ flowchart TB
 | `GOOGLE_API_KEY` | **Worker Secret** | 選填（Drive 連結匯入必填） | GCP API Key（建議限制只允許 Drive API） | `src/importer.js`、`src/upload.js`（`import_drive` 旗標） | 缺少時無法貼 Google 雲端硬碟資料夾／檔案連結匯入，僅能貼 Google 相簿連結 |
 | `GOOGLE_DRIVE_FOLDER_ID` | `[vars]` | 選填 | `1JVE139tWgdCi7jBb5NV3tIW5CSTxoERr` | `src/gdrive.js`（預設目標雲端硬碟資料夾 ID，若 `site/gdrive.json` 已設定則以 R2 為主） | 未設定時 fallback 至程式常數 `DEFAULT_FOLDER_ID` |
 | `CREATOR_EMAILS` | `[vars]` | 選填 | `""`（支援逗號、分號或空白分隔；支援 `@domain`） | `src/account.js`（`creatorEmailMatch`，只精確比對網域不含子網域） | 留空時所有登入者首次建立活動皆須輸入 `CREATE_SECRET` |
+| `SITE_ADMIN_EMAILS` | `[vars]` | **建議設定** | `""`（支援逗號、分號或空白分隔；支援 `@domain`） | `src/account.js`、`src/gdrive.js`（全站影片雲端硬碟 `connect` / `PATCH` / `disconnect` 權限控管） | 未列入且未帶 `X-Create-Secret` 的活動管理員僅能檢視（`can_manage: false`） |
+| `GOOGLE_DRIVE_CLIENT_ID` | `[vars]` | 選填 | `""` | `src/oauth-common.js`（專用 Drive OAuth Client ID，解耦 Restricted `drive` scope） | 設定時須同步設定 Secret `GOOGLE_DRIVE_CLIENT_SECRET`，並於 GCP 登記 `/oauth/gdrive/callback`；留空則向後相容共用 `GOOGLE_CLIENT_ID` |
 | `IMPORT_TZ_OFFSET_MIN` | `[vars]` | 選填 | 程式預設 `480`（UTC+8） | `src/importer.js`（`localIsoFromMs` 將相簿與影片時間轉為當地時間） | 海外跨時區活動若不調整，自動歸類環節會依 UTC+8 計算 |
-| `APP_VERSION` | `[vars]` | 資訊欄位 | `"1.7.1"` | 目前 `src/` **尚未讀取**（`/api/health` 仍硬編碼回傳 `version: "1"`） | 僅作為 `wrangler.toml` 版本標記 |
+| `APP_VERSION` | `[vars]` | 版號單一來源 | `"1.7.1"` | `src/router.js`（`/api/health` 回傳 `app_version`）、`test/static-assets.test.mjs` | 須與 `package.json` `version` 及 `[env.staging.vars].APP_VERSION` 一致 |
 | `DEV_MODE`、`DEV_TEST_JWKS`、`IMPORT_TEST_ORIGIN` | **僅限本機 `.dev.vars`** | **正式環境嚴禁設定** | `.dev.vars.example` | `src/auth-google.js`、`src/importer.js`、`src/gdrive.js` | `test/fixtures/test-jwk-private.json` 已進版控；正式環境絕不可設定，以免開發測試通道外洩 |
+
+> **環境與可觀測性**：`wrangler.toml` 已包含 `[observability] enabled = true`（同時套用於預設正式環境與 `[env.staging]`）。`[env.staging]` 會部署為獨立 Worker `mv-photo-collect-staging` 並綁定獨立 R2 bucket `mv-photo-collect-staging`，需額外為該環境設定獨立 Secrets（`npx wrangler secret put ... --env staging`）。
 
 ### 2.2 Google Cloud Platform（GCP）設定矩陣
 
@@ -147,14 +151,14 @@ flowchart TB
 | `events/{id}/t/{hash}.jpg` | `upload.js`, `importer.js`, `gdrive.js` | 320px 縮圖（含影片封面縮圖） | 手動 `/purge` 或 `runPurge` 刪除 | — |
 | `events/{id}/og.{png\|jpg}` | `admin.js`, `og.js` | 分享預覽卡片圖 | 手動 `/purge` 或 `runPurge` 刪除 | — |
 | `events/{id}/votes/{voter}.json` | `album.js` | 參與者票選與不想入鏡紀錄 | `purgePhotos` 一併刪除 | — |
-| `events/{id}/gphotos.json` | `gphotos.js` | 加密的 Google 相簿 refresh token、相簿 ID、已同步清單 | `runPurge` 呼叫 `onEventPurged` 撤銷授權並刪除 | ⚠️ 手動 `/purge` 未呼叫 `onEventPurged`（待到期排程才清） |
-| `events/{id}/imports/{aid}.json` | `importer.js` | 連結匯入清單快取（程式內設 TTL 24 小時） | 目前讀取過期回 `410` 但**不刪除檔案** | ⚠️ `purgePhotos` 與 `runPurge` **未刪除** `imports/` 物件，會永久累積 |
+| `events/{id}/gphotos.json` | `gphotos.js` | 加密的 Google 相簿 refresh token、相簿 ID、已同步清單 | 手動 `/purge` 與 `runPurge` 皆呼叫 `onEventPurged` 撤銷授權並刪除 | ✅ 已於短期優化補齊 |
+| `events/{id}/imports/{aid}.json` | `importer.js` | 連結匯入清單快取（程式內設 TTL 24 小時） | 讀取過期回 `410` 時順手刪除；`purgePhotos` 與 `runPurge` 一併刪除 | ✅ 已於短期優化補齊 |
 | `codes/u/{upload_code}` | `router.js`, `admin.js`, `schedule.js` | 上傳碼 → `event_id` 索引 | 換碼時刪除舊索引；`runPurge` 刪除 | 手動 `/purge` 刻意保留索引讓上傳頁顯示「已封存」 |
-| `codes/a/{album_code}` | `admin.js`, `album.js` | 相簿碼 → `event_id` 索引 | 換相簿碼時刪除舊索引 | ⚠️ `runPurge` **未刪除**過期活動的 `codes/a/` 索引 |
-| `gphotos/auto/{id}` | `gphotos.js` | 開啟每小時自動同步的活動索引 | 關閉自動同步或 `runPurge` 刪除 | — |
+| `codes/a/{album_code}` | `admin.js`, `album.js`, `schedule.js` | 相簿碼 → `event_id` 索引 | 換相簿碼、手動 `/purge` 與 `runPurge` 皆刪除索引 | ✅ 已於短期優化補齊 |
+| `gphotos/auto/{id}` | `gphotos.js` | 開啟每小時自動同步的活動索引 | 關閉自動同步、`purge` 或 `runPurge` 刪除 | — |
 | `users/{sub}.json` | `account.js` | Google 使用者資料、`can_create`、擁有活動、上傳歷史（≤100 筆） | 永久保留；`/api/me` 會順手清理已不存在的活動索引 | — |
 | `shares/{sha256(email)}.json` | `account.js` | 分享給該 Email 的活動索引 | 移除成員或 `/api/me` 順手清理 | — |
-| `site/gdrive.json` | `gdrive.js` | 全站影片雲端硬碟加密 refresh token、`root_folder_id`、`event_folders` | 永久保留 | ⚠️ 活動封存／刪除後未清除 `event_folders[id]` 映射 |
+| `site/gdrive.json` | `gdrive.js`, `admin.js`, `schedule.js` | 全站影片雲端硬碟加密 refresh token、`root_folder_id`、`event_folders` | 手動 `/purge` 與 `runPurge` 皆呼叫 `onDriveEventPurged` 清掉 `event_folders[id]` | ✅ 預設告知已明載 Drive 影片另行清理，且映射已自動清除 |
 
 ### 排程配額與限制摘要
 - **每日清除排程（`17 3 * * *`）**：僅於設定了 `upload.closes_at` 時生效，刪除時間為 `closes_at + retention_days`（預設 30 天，可設 7–180 天）。未設定截止時間的活動**不會自動刪除**。
@@ -173,13 +177,13 @@ flowchart TB
   - [ ] 建立網頁應用程式 OAuth 用戶端，填入正式網域至「已授權的 JavaScript 來源」與「已授權的重新導向 URI（`/oauth/gphotos/callback`）」。
   - [ ] 啟用 **Photos Library API** 與 **Google Drive API**；依需求新增對應 OAuth scopes。
   - [ ] 建立僅限 Google Drive API 的 API Key（供雲端硬碟公開連結匯入）。
-  - [ ] 將 `GOOGLE_CLIENT_ID` 與預設 `GOOGLE_DRIVE_FOLDER_ID` 寫入 `wrangler.toml` `[vars]`。
-- [ ] **確認部署檔案**：確認正式環境沒有 `.dev.vars` 被誤 deploy（Wrangler deploy 不會上傳 `.dev.vars`，但仍須確認 `wrangler.toml` 未含 `DEV_MODE`、`DEV_TEST_JWKS`、`IMPORT_TEST_ORIGIN`）。
-- [ ] **執行部署腳本**：在 `photoCollect/` 執行 `bash scripts/deploy.sh`：
-  - 自動建立 R2 bucket `mv-photo-collect`。
-  - 互動式設定 `CREATE_SECRET` 與 `SESSION_SECRET`（≥ 32 字元）。
-  - 提示檢查 `GOOGLE_API_KEY` 與 `GOOGLE_CLIENT_SECRET`（請先執行 `npx wrangler secret put GOOGLE_API_KEY` 及 `npx wrangler secret put GOOGLE_CLIENT_SECRET` 後再跑或重跑 `deploy.sh`）。
-  - 完成 `npx wrangler deploy`。
+  - [ ] 將 `GOOGLE_CLIENT_ID`、`SITE_ADMIN_EMAILS` 與預設 `GOOGLE_DRIVE_FOLDER_ID` 寫入 `wrangler.toml` `[vars]`（若有專用 Drive Client 則另填 `GOOGLE_DRIVE_CLIENT_ID` 並設 `GOOGLE_DRIVE_CLIENT_SECRET`，GCP 登記 `/oauth/gdrive/callback`）。
+- [ ] **確認部署檔案**：確認正式環境沒有 `.dev.vars` 被誤 deploy（Wrangler deploy 不會上傳 `.dev.vars`，但仍須確認 `wrangler.toml` 未含 `DEV_MODE`、`DEV_TEST_JWKS`、`IMPORT_TEST_ORIGIN`，可透過 `npm run test:static` 自動檢查）。
+- [ ] **執行部署腳本**：在 `photoCollect/` 執行 `bash scripts/deploy.sh`（先上測試環境可加 `--env staging`）：
+  - 自動執行 `npm run test:static` 預檢並提示未提交 Git 變更。
+  - 自動建立 R2 bucket（`mv-photo-collect` 或 `mv-photo-collect-staging`）。
+  - 互動式設定 `CREATE_SECRET` 與 `SESSION_SECRET`（≥ 32 字元），並檢查 `GOOGLE_API_KEY`、`GOOGLE_CLIENT_SECRET`、`GOOGLE_DRIVE_CLIENT_ID` / `GOOGLE_DRIVE_CLIENT_SECRET`、`SITE_ADMIN_EMAILS`。
+  - 完成 `npx wrangler deploy` 後自動執行 `/api/health` 與 `/api/auth/config` Smoke Test（可傳 `--skip-smoke` 略過）。
 - [ ] **Cloudflare 後台安全設定**：為 `/api/*` 建立 WAF Rate Limiting 規則；若使用自訂網域，於 Worker → Settings → Domains 綁定並同步回 GCP 與 `photoCollect/index.html`、`photoCollect/manifest.webmanifest`。
 - [ ] **（重要）部署後手動授權全站影片雲端硬碟**：開啟任意活動管理頁 → `準備中心` → `上傳設定與告知` → `全站影片雲端硬碟`，確認目標資料夾 ID 後點選「連結 Google 帳號」完成 OAuth 授權（此步驟若未做，所有活動的影片直傳與 Drive 影片匯入皆會回 `503 gdrive_not_connected`）。
 - [ ] **同步 GitHub Pages**：將更新後的檔案推送至 `main` 分支，確認 `.github/workflows/deploy.yml` 成功執行並更新 `/photoCollect/` 入口頁與 `appHub/apps.json`。
@@ -187,21 +191,24 @@ flowchart TB
 ### 4.2 日常功能更新部署 SOP
 
 1. **開發與測試**：
-   - 若修改了與上傳頁相關的靜態檔（`public/upload.html`、`public/assets/upload*.js`、`base.css`、`upload.css`、`auth.js`、`days.js` 等），**必須同步遞增 `public/sw.js` 的 `CACHE` 名稱**（目前為 `mv-upload-v6`）；若有新增靜態資源也須加入 `SHELL` 陣列。
-   - 若發佈新版本，同步更新 `wrangler.toml` 的 `APP_VERSION` 與 `package.json` 的 `version`。
-   - 確認 `.dev.vars` 存在後（`cp .dev.vars.example .dev.vars`），於兩個終端機執行本機端對端測試（共 435+ 項測試）：
+   - 若修改了與上傳頁相關的靜態檔（`public/upload.html`、`public/assets/upload*.js`、`public/shared/schedule.js`、`base.css`、`upload.css`、`auth.js`、`days.js` 等），**必須同步遞增 `public/sw.js` 的 `CACHE` 名稱**（目前已進入 `mv-upload-v7` 並包含拆分後上傳模組與 `/shared/schedule.js`）；若有新增靜態資源也須加入 `SHELL` 陣列。
+   - 若發佈新版本，同步更新 `wrangler.toml`（含 `[env.staging.vars]`）的 `APP_VERSION` 與 `package.json` 的 `version`。
+   - 先執行靜態與 SW 一致性預檢：`npm run test:static`（及純邏輯單元測試 `npm run test:unit`）。
+   - 確認 `.dev.vars` 存在後（`cp .dev.vars.example .dev.vars`），於兩個終端機執行本機全套測試（`test/e2e.mjs` 依領域呼叫 `unit`、`static-assets`、`core`、`auth`、`mine-album`、`multiday-rotation`、`import`、`gphotos`、`gdrive` 等模組）：
      ```bash
      npx wrangler dev --local --port 8787 --test-scheduled
      # 另一個終端機
      npm test
      ```
-2. **檢查 Git 工作樹**：確認沒有未預期的變更或未提交的安裝包（例如目前工作目錄尚有未提交的 `public/download/latest.json` 1.4.5 與 `memory-mv-studio.zip`）。
-3. **部署 Worker**：
+2. **檢查 Git 工作樹與 CI**：推送 PR／commit 到 `main` 時，`.github/workflows/photocollect-ci.yml` 會自動執行 `test:static`、正式與 staging 的 `wrangler deploy --dry-run`，以及本機全套 E2E 測試；亦可使用 `workflow_dispatch` 手動部署 `staging` 或 `production`。
+3. **部署 Worker**（建議重大功能先部署 `--env staging` 驗證）：
    ```bash
+   cd photoCollect && bash scripts/deploy.sh --env staging
+   # 驗證無誤後再部署正式版：
    cd photoCollect && bash scripts/deploy.sh
    ```
-4. **執行部署後 Smoke Test**（見 §4.4）。
-5. **Commit & Push 至 `main`**：讓 GitHub 原始碼與 GitHub Pages 與線上 Worker 保持一致。
+4. **執行部署後 Smoke Test**（腳本已自動驗證 `/api/health` 與 `/api/auth/config`，功能面核對表見 §4.4）。
+5. **Commit & Push 至 `main`**：讓 GitHub 原始碼、GitHub Pages 與線上 Worker 保持一致。
 
 ### 4.3 MV Studio 安裝包發佈 SOP
 
@@ -219,7 +226,7 @@ flowchart TB
 
 | 驗收項目 | 驗證方式 | 預期結果 |
 |---|---|---|
-| 服務健康度 | `curl -s https://<網域>/api/health` | `{"ok":true,"version":"1"}` |
+| 服務健康度 | `curl -s https://<網域>/api/health`（`deploy.sh` 已自動檢查） | `{"ok":true,"version":"1","app_version":"1.7.1"}` |
 | 登入設定 | `curl -s https://<網域>/api/auth/config` | 若已啟用 Google 登入，回傳正確 `google_client_id`（非 `null`） |
 | 建立與上傳（圖片） | 開啟 `/` 用 Google 登入或 `CREATE_SECRET` 建測試活動 → 設為開放上傳 → 進 `/u/{code}` 傳 1 張照片 | `/api/u/{code}/info` 回 `is_open: true`，上傳成功、管理頁即時進度與縮圖可見 |
 | 影片雲端硬碟狀態 | 檢查 `/api/u/{code}/info` 欄位 `video` 與管理頁「全站影片雲端硬碟」狀態標籤 | `video: true`、管理頁顯示「已連結」與目標資料夾名稱 |
@@ -245,125 +252,81 @@ flowchart TB
 
 ---
 
-## 五、現況盤點：已發現的部署、安全與維運缺漏
+## 五、問題與缺漏改善追蹤（已處理與長期待辦）
 
-以下缺漏皆已從目前程式碼與設定檔確認，依風險與影響分為 **P0 / P1 / P2**：
+以下追蹤原本盤點出的 **P0 / P1 / P2** 項目改善狀態與長期待辦：
 
-### P0（安全與存取治理，建議優先修補）
+### P0（安全與存取治理）
 
-1. **全站影片雲端硬碟設定權限過寬（`src/gdrive.js` L228、L319、L346）**
-   - `POST /api/admin/{id}/gdrive/connect`、`PATCH /api/admin/{id}/gdrive`（修改全站 `root_folder_id`）與 `POST /api/admin/{id}/gdrive/disconnect` 目前僅檢查 `requireRole(env, req, id, 'manager')`。
-   - **風險**：全站共用同一份 `site/gdrive.json`。任何被邀請擔任「單一活動協作管理員（manager）」的使用者，都可以變更全站影片存放資料夾，甚至中斷全站 Google 雲端硬碟連結，影響其他所有活動的影片上傳與播放。
-2. **正式環境缺乏分散式 Rate Limiting**
-   - `src/upload.js` 的 `rate` Map 僅存在於單一 Worker isolate 記憶體中，多節點下容易被繞過；且 `/api/create`、`/api/auth/google`、`/api/a/{code}/vote`、`/api/a/{code}/optout` 等公開寫入端點並未納入程式級限流，目前完全依賴尚未自動化部署的 Cloudflare Dashboard WAF 規則。
+1. **✅ 全站影片雲端硬碟設定權限收緊（已完成短期修補）**
+   - `src/gdrive.js` 已加入 `requireSiteAdmin`：修改全站 `site/gdrive.json`（`connect`、`PATCH`、`disconnect`）必須具備活動 `manager` 以上權限 **且**（Google 帳號列入 `SITE_ADMIN_EMAILS` 或提供合法 `X-Create-Secret`）；一般活動管理員僅能檢視（`can_manage: false`），寫入回 `403 site_admin_required`。
+2. **⏳ 正式環境分散式 Rate Limiting（長期待辦，搭配 WAF）**
+   - `src/upload.js` 的 `rate` Map 仍存在於單一 Worker isolate 記憶體中；`/api/create`、`/api/auth/google`、`/api/a/{code}/vote`、`/api/a/{code}/optout` 等公開寫入端點建議透過 Cloudflare Dashboard / Terraform 設定 WAF Rate Limiting 規則，或於 D1 遷移期補上分散式限流。
 
-### P1（部署完整度、資料生命週期與維運 blind spot）
+### P1（部署完整度、資料生命週期與維運能力）
 
-3. **文件與部署腳本落後於 v1.7.1 實作**
-   - `README.md` 仍殘留舊目錄名稱 `cd cloud`、未記錄全站影片 Google Drive（需 Drive API、`.../auth/drive` 範圍、`GOOGLE_DRIVE_FOLDER_ID` 與**部署後手動授權**）、`GOOGLE_API_KEY`、`/a/{code}`、`/u/{code}/mine` 及對應測試與檔案結構。
-   - `scripts/deploy.sh` 未檢查 `GOOGLE_DRIVE_FOLDER_ID`、未提供部署前 `npm test` 檢查、未檢查 Git 工作樹狀態，也未執行部署後 smoke test。
-   - `docs/API.md` 尚未完整記錄 `/api/u/{code}/video/*` 與 `/api/admin/{id}/gdrive*` 合約。
-4. **雙邊部署易脫節，且缺乏 CI 自動化測試**
-   - GitHub Actions（`.github/workflows/deploy.yml`）只部署 GitHub Pages，不執行 `photoCollect` 的 `test/e2e.mjs`，也不會同步部署 Cloudflare Worker。
-   - 目前 Git 工作目錄已有未提交的 `public/download/latest.json`（1.4.3 → 1.4.5）與 `public/download/memory-mv-studio.zip` 變更，容易發生「本機已部署線上、但 repo 還是舊版」或反之的情況。
-5. **R2 與外部資源生命週期清理缺漏**
-   - `events/{id}/imports/{aid}.json` 過期 24 小時後從未被刪除，`runPurge` / `purgePhotos` 也未清除 `imports/` 前綴。
-   - `runPurge` 僅刪除 `codes/u/{upload_code}`，**未刪除 `codes/a/{album_code}`**。
-   - 手動 `/purge` 不會像排程一樣呼叫 `onEventPurged(env, id)` 撤銷 `gphotos` token。
-   - 活動封存／刪除後未清除 `site/gdrive.json` 內的 `event_folders[id]`，且影片實際留存在全站 Google 雲端硬碟中——目前預設告知文字寫「將於 `{delete_date}` 自動刪除」，對「影片是否隨活動刪除」與實際行為存在認知落差。
-6. **缺乏 Staging 隔離環境與 Worker 可觀測性設定**
-   - `wrangler.toml` 只有單一預設生產環境，且未開啟 `[observability] enabled = true`，線上錯誤僅能靠即時 `wrangler tail` 查看，缺乏歷史日誌留存。
+3. **✅ 文件與部署腳本對齊（已完成短期修補）**
+   - 已更新 `README.md`、`docs/API.md`（新增 §13 全站影片 Google 雲端硬碟合約）、`docs/ASSUMPTIONS.md`（修正 B13/C2 並補 L 系列）、`docs/DEPLOYMENT.md`。
+   - `scripts/deploy.sh` 已補齊 `--env staging|production`、Git 髒狀態提醒、`npm run test:static` 預檢、`SITE_ADMIN_EMAILS` / `GOOGLE_DRIVE_CLIENT_*` 提示與部署後自動 `/api/health` + `/api/auth/config` Smoke Test。
+4. **✅ `photoCollect` E2E CI workflow 與 Staging 環境（已完成短／中期修補）**
+   - 已新增 `.github/workflows/photocollect-ci.yml`，PR 或 push 變更 `photoCollect/**` 時自動執行 `test:static`、`wrangler deploy --dry-run`（prod & staging）及完整 `npm test`；並支援 `workflow_dispatch` 手動部署。
+   - `wrangler.toml` 已新增 `[env.staging]` 與 `[observability] enabled = true`。
+5. **✅ R2 與外部資源生命週期清理缺漏（已完成短期修補）**
+   - `src/stats.js` `purgePhotos` 已包含 `imports/`；`src/importer.js` 讀取過期 `imports/{aid}.json` 會立即刪除；`src/admin.js` `/purge` 與 `src/schedule.js` `runPurge` 皆刪除 `codes/a/` 並呼叫 `onEventPurged` 與 `onDriveEventPurged`。
+   - `DEFAULT_NOTICE` 與管理頁已明示「雲端照片到期刪除、共用雲端硬碟影片保留需另行清理」。
 
-### P2（可維護性、效能與擴充性）
+### P2（可維護性、效能與長期架構）
 
-7. **版本號與快取版本分散斷裂**
-   - `wrangler.toml` 設 `APP_VERSION = "1.7.1"`，但後端未讀取；`/api/health` 硬編碼 `version: "1"`；`public/sw.js` `CACHE = 'mv-upload-v6'` 需人工記得更新；`latest.json` 版本號則是 MV Studio（`1.4.5`），容易混淆。
-8. **`scripts/build-download.sh` 與二進位版控耦合**
-   - 腳本第 7 行硬編碼本機絕對路徑 `/Users/dreamgen/StudioProjects/MV/dist/memory-mv-studio.zip`，且每次更新都將 ~250 KB 的二進位 zip 提交進 Git 歷史。
-9. **Google Drive OAuth 與一般登入／Google 相簿共用 Client**
-   - 全站影片功能引入 `https://www.googleapis.com/auth/drive`（Restricted scope），與一般登入及 Google 相簿綁在同一個 `GOOGLE_CLIENT_ID` 上，若未來需要進行 Google OAuth 驗證（突破 100 位使用者限制），Restricted scope 會大幅提高安全審查門檻與費用。
-10. **R2 掃描式統計的擴充瓶頸**
-    - `album.js` 的 `loadVotes` 會逐一 `get` 每位投票者的 JSON；`stats.js` 依賴 `R2.list()` 加 30 秒 isolate 記憶體快取；`upload.js` 以此計數控制 `max_photos` 軟上限。當單場活動投票者上千人或高併發寫入時，容易觸及 Worker 子請求上限或延遲升高。
+6. **✅ `/api/health` 透傳版號、`scripts/build-download.sh` 路徑與單一來源驗證（已完成）**
+   - `/api/health` 已回傳 `app_version: env.APP_VERSION || "dev"`；`build-download.sh` 已取消本機絕對路徑硬編碼，優先吃 `$1` / `MV_DIST_ZIP` / 相對路徑；`test/static-assets.test.mjs` 自動檢核 `wrangler.toml`、`[env.staging.vars]`、`package.json` 版號與 `sw.js` `SHELL`。
+7. **✅ 前後端共用邏輯、大檔拆分與測試模組化（已完成中期工程標準化）**
+   - 已抽出 `public/shared/schedule.js` 統一前後端流程表解析與日期格式（徹底消除 `ASSUMPTIONS.md` B13 差異）。
+   - 已依職責拆分 `public/assets/upload*.js`、`src/oauth-common.js`（解除 `gdrive.js` ↔ `gphotos.js` 循環依賴）與 `test/*.test.mjs`。
+8. **✅ Google Drive OAuth Client 解耦介面預留（長期切換方案見 [`PLAN-phase3-architecture.md`](PLAN-phase3-architecture.md)）**
+   - `src/oauth-common.js`、`src/gdrive.js`、`src/index.js` 已支援 `GOOGLE_DRIVE_CLIENT_ID` / `GOOGLE_DRIVE_CLIENT_SECRET` + `/oauth/gdrive/callback`；後續只需在 GCP 建立專用 OAuth Client 並填入環境變數即可零改動分離 Restricted `drive` scope。
+9. **⏳ 結構化索引與非同步匯出規模擴充（長期架構規劃見 [`PLAN-phase3-architecture.md`](PLAN-phase3-architecture.md)）**
+   - 當活動規模與並發量成長時，規劃將 `events`、`photos` metadata、`votes`、`users`、`shares` 遷入 **Cloudflare D1**（取代 `loadVotes` 逐檔讀取與 R2 `stats` 軟上限），並以 **Cloudflare Queues** 取代 Cron 30 張上限與前端輪詢匯出 Google 相簿。
 
 ---
 
-## 六、架構與開發流程優化建議（分階段 Roadmap）
+## 六、架構與開發流程優化進度（分階段 Roadmap）
 
-### 第一階段：短期 Quick Wins（1–2 週內，立即降低部署風險與安全隱患）
-
-1. **收緊全站影片雲端硬碟管理權限**
-   - 在 `wrangler.toml` 新增 `SITE_ADMIN_EMAILS`（或驗證 `X-Create-Secret`／指定全站管理者帳號），讓 `src/gdrive.js` 的 `connect`、`patch`、`disconnect` 僅限全站管理員操作，一般活動 `manager` 僅能檢視狀態。
-2. **補齊 R2 生命週期清理與政策一致性**
-   - 在 `src/stats.js` `purgePhotos` 納入 `imports/` 前綴與過期 `imports/*.json` 清除；在 `src/schedule.js` `runPurge` 一併刪除 `codes/a/{cfg.album.code}` 與 `site/gdrive.json` 的 `event_folders[id]`。
-   - 在活動告知文案與管理頁明確說明「影片存放於主辦單位共用雲端硬碟，活動到期時預設保留或需另行清理」（或實作到期時決定是否搬移／刪除 Drive 檔案）。
-3. **開啟可觀測性與透通版本號**
-   - 於 `wrangler.toml` 加入 `[observability]\nenabled = true`，保留線上錯誤與排程日誌。
-   - 讓 `/api/health` 回傳 `{ ok: true, version: "1", app_version: env.APP_VERSION || "dev" }`（維持向後相容）。
-4. **強化 `scripts/deploy.sh` 與建立 CI 自動測試**
-   - 在 `.github/workflows/` 新增 `photocollect-ci.yml`：當 PR 或 push 修改 `photoCollect/**` 時，自動執行 `npm ci`、啟動 `wrangler dev --local --port 8787 --test-scheduled` 並跑完 `npm test`（`test/e2e.mjs`）；可進一步加上手動觸發（`workflow_dispatch`）或 tag 發佈的 Worker 部署流程（使用 `CLOUDFLARE_API_TOKEN`）。
-   - 在 `scripts/deploy.sh` 增加：檢查 `git status` 提醒未提交變更、檢查 `GOOGLE_DRIVE_FOLDER_ID`、部署後自動呼叫 `/api/health` 與 `/api/auth/config` 完成基礎驗收。
-5. **消除個人本機路徑與補齊文件**
-   - 將 `scripts/build-download.sh` 的預設路徑改為優先讀取環境變數 `MV_DIST_ZIP` 或相對路徑 `../../MV/dist/memory-mv-studio.zip`。
-   - 同步更新 `README.md` 與 `docs/API.md`，補上影片上傳、`gdrive` API 與最新路徑。
-
-### 第二階段：中期工程標準化（讓後續新功能開發更有效且一致）
-
-1. **建立獨立 `staging` 環境（`wrangler.toml` `[env.staging]`）**
-   - 定義 `mv-photo-collect-staging` Worker、獨立 R2 bucket `mv-photo-collect-staging`、獨立測試 Secrets 與 GCP 測試 OAuth Client。所有牽涉真實 Google OAuth、LINE 卡片預覽、Service Worker 或 Cron 的新功能，先上 staging 驗證再部署正式版。
-2. **建立前後端共用邏輯層（零建置也能共享 ES Modules）**
-   - 目前流程表解析與日期格式分別寫在後端 `src/config.js` 與前端 `public/assets/admin-common.js`（已記錄 `ASSUMPTIONS.md` B13 微幅差異）。
-   - 建議將純函式邏輯（`parseSchedule`、`parseDayHeader`、`dateRangeText`、`taipeiMD`、錯誤碼常數）抽成可共用的無依賴 ES Module（放在 `public/shared/` 並由 `src/` 直接 import，讓 Worker 與瀏覽器讀同一份程式），徹底消除前後端規格漂移。
-3. **模組化拆分大型檔案與測試套件**
-   - **前端**：將目前達 **1,377 行** 的 `public/assets/upload.js` 依職責拆分為 `upload-core.js`、`upload-queue.js`（IndexedDB 續傳）、`upload-video.js`、`upload-import.js`、`upload-tags.js`。
-   - **後端**：將 `src/gdrive.js`（818 行）與 `src/gphotos.js`（625 行）共用的 OAuth state 簽章、token 加解密、nonce cookie、redirect helper 抽成 `src/oauth-common.js`，解除兩者互相引用與重複實作。
-   - **測試**：將 **2,855 行** 的 `test/e2e.mjs` 拆分為共用 helper 與按領域分檔（`auth.test.mjs`、`upload.test.mjs`、`album.test.mjs`、`rotation.test.mjs`、`import.test.mjs`、`gphotos.test.mjs`、`gdrive.test.mjs`），支援單獨快速執行單一模組測試，同時保持 `npm test` 一鍵全跑。
-4. **自動化驗證 PWA Service Worker 與靜態資源一致性**
-   - 在測試中加入靜態資產檢查：自動驗證 `public/sw.js` 的 `SHELL` 清單每個檔案都存在於 `public/`，且所有 HTML 頁面（`upload.html`、`mine.html`、`album.html`、`admin.html`）引用的模組路徑無漏列於快取策略中。
-5. **設定單一來源（Single Source of Truth）**
-   - 建立輕量檢查腳本（可納入 `npm test`），確認 `package.json`、`wrangler.toml` 的版號一致，以及 `photoCollect/index.html`、`photoCollect/manifest.webmanifest` 指向正確的正式網域。
-
-### 第三階段：長期架構演進（支撐高併發與多活動規模）
-
-1. **導入 Cloudflare D1 作為結構化索引層**
-   - 保留 R2 存放照片與縮圖二進位檔，將 `events`、`photos` metadata、`votes`、`users`、`shares`、`imports` 索引遷入 D1 SQLite：
-     - 消除 `loadVotes` 逐檔讀取與 `loadPhotos` 全量 `R2.list()` 掃描瓶頸。
-     - 將 `max_photos` 改為原子計數或交易約束，取代目前 30 秒快取的軟上限。
-     - 以資料庫交易取代多數 R2 JSON 樂觀鎖重試衝突。
-2. **導入 Cloudflare Queues 非同步匯出**
-   - 以 Queue 取代目前管理頁前端迴圈呼叫 `/api/admin/{id}/gphotos/sync` 與 Cron 每次 30 張上限，讓上千張活動照片可在背景可靠分批匯出與自動退避重試。
-3. **解耦 OAuth Client 與權限最小化**
-   - 評估將全站影片 Google Drive 獨立為專屬 OAuth Client，或於 Google Workspace 環境改用 Service Account 操作 Shared Drive，避免因 Restricted `drive` scope 影響一般 Google 登入與 Google 相簿功能的 GCP 送審流程。
+| 階段 | 核心交付 | 狀態 | 參考位置 |
+| --- | --- | --- | --- |
+| **第一階段：短期 Quick Wins** | `SITE_ADMIN_EMAILS` 收緊全站 Drive 權限、`imports/` 與 `codes/a/` 清理、`[observability]`、`/api/health` 透傳 `app_version`、`photocollect-ci.yml`、`deploy.sh` smoke test、`build-download.sh` 除硬編碼 | **已完成** | `src/gdrive.js`、`src/schedule.js`、`.github/workflows/photocollect-ci.yml` |
+| **第二階段：中期工程標準化** | `[env.staging]` 環境、前後端共用 `public/shared/schedule.js`（消除 B13）、拆分 `upload*.js` / `oauth-common.js` / `test/*.test.mjs`、自動化驗證 `sw.js SHELL` 與單一來源 | **已完成** | `public/shared/schedule.js`、`test/static-assets.test.mjs` |
+| **第三階段：長期架構演進** | Cloudflare D1 Schema 與雙寫遷移、Cloudflare Queues 非同步 Google 相簿匯出、Restricted `drive` OAuth scope 完全解耦方案（已預留雙 Client 介面） | **設計完成（待排期導入）** | [`docs/PLAN-phase3-architecture.md`](PLAN-phase3-architecture.md) |
 
 ---
 
 ## 七、新功能開發與上線標準檢核表（Feature Definition of Done）
 
-後續任何新功能在設計、實作與部署前，請依此檢核表逐項確認：
+> 本檢核表可直接沿用於後續 PR Description 或發佈 Issue 逐項勾選；所有 `photoCollect` 新功能在設計、實作、合併與部署前皆須符合：
 
 1. **合約與文件先行**
-   - [ ] 是否已更新 `docs/API.md`（路由、欄位、錯誤碼、權限）與 `docs/ASSUMPTIONS.md`？
-   - [ ] 若為前後端共用規則（如日期、流程表、驗證限制），是否共用同一份純函式或已驗證完全一致？
-2. **環境變數與外部設定**
-   - [ ] 新增的環境變數／Secret 是否已加入 `wrangler.toml`（非機密）或 `.dev.vars.example`（測試假值）？
-   - [ ] `scripts/deploy.sh` 與 `docs/DEPLOYMENT.md` 是否已補上檢查與設定說明？
-   - [ ] 測試專用變數是否嚴格受限於 `DEV_MODE === '1'` 且僅用於本機？
-   - [ ] 若涉及 Google Cloud（新 API、新 OAuth scope、新 Redirect URI），是否已記錄並套用到正式 GCP 專案？
+   - [ ] 已更新 [`docs/API.md`](API.md)（端點、請求／回應欄位、錯誤碼、角色權限與 R2／D1 生命週期）。
+   - [ ] 已更新 [`docs/ASSUMPTIONS.md`](ASSUMPTIONS.md) 記錄設計假設與限制；重大架構變更已補充至 [`docs/PLAN-phase3-architecture.md`](PLAN-phase3-architecture.md) 或 [`docs/DEPLOYMENT.md`](DEPLOYMENT.md)。
+   - [ ] 前後端共用之純邏輯（如日期、流程表解析、格式驗證）已收斂於 `public/shared/`，未在 `src/` 與 `public/assets/` 各自複製兩份實作。
+2. **環境變數、設定檔與密鑰單一來源**
+   - [ ] 非機密 `[vars]` 已同步加至 `wrangler.toml` 預設環境與 `[env.staging.vars]`；新版本號已同步 `package.json`、`wrangler.toml` 與 `[env.staging.vars]` 的 `APP_VERSION`。
+   - [ ] 本機／CI 測試假值已補至 `.dev.vars.example`（嚴禁將 `DEV_MODE`、`DEV_TEST_JWKS`、`IMPORT_TEST_ORIGIN` 寫入 `wrangler.toml`）。
+   - [ ] 新增之 Secrets 或全站管理員變數已於 `scripts/deploy.sh` 預檢提示與 `docs/DEPLOYMENT.md` §2.1 補齊。
+   - [ ] 若涉及 Google Cloud（新 API、OAuth scope 或 Redirect URI，如 `/oauth/gdrive/callback`），已同步更新正式與 staging GCP OAuth Client 設定。
 3. **權限、安全與防護**
-   - [ ] 管理 API 是否透過 `requireRole` 正確區分 `viewer` / `manager` / `owner`（或全站管理員）？
-   - [ ] Cookie 寫入操作是否走 `assertSameOrigin` CSRF 檢查？
-   - [ ] 新引用外部網域（圖片、字型、Script、Frame、API）時，是否已同步調整 `src/util.js` 的 `CSP` / `LOGIN_CSP`？
-   - [ ] 使用者輸入（特別是會進入 `manifest` 給 AI 讀取的欄位）是否經過控制字元淨化與長度裁切？
-   - [ ] 新公開寫入端點是否納入限流考量（程式與 Cloudflare WAF）？
+   - [ ] 管理與敏感 API 已透過 `requireRole` 正確區分 `viewer` / `manager` / `owner`；**凡涉及全站共享資源（如 `site/gdrive.json`）的寫入操作，必須額外經過全站管理員驗證（`SITE_ADMIN_EMAILS` 或 `X-Create-Secret`）**。
+   - [ ] 依賴 Cookie Session 的寫入操作已走 `assertSameOrigin` CSRF 檢查；跨模組禁止引入循環依賴（如 `gdrive.js` 不得反向 import `gphotos.js`）。
+   - [ ] 新引用外部網域時，已同步檢視並更新 `src/util.js` 的 `CSP` / `LOGIN_CSP`。
+   - [ ] 所有使用者輸入欄位（特別是會進入 `manifest` 給 AI 讀取的欄位）已進行控制字元淨化與長度裁切；新增公開寫入端點已納入限流或 Cloudflare WAF 防護。
 4. **儲存與資料生命週期**
-   - [ ] 新增的 R2 key prefix 是否已納入 `purgePhotos`（手動刪除）與 `runPurge`（到期排程）清理？
-   - [ ] 若為並發寫入的 JSON 檔，是否使用 `store.js` `updateJson`（etag 樂觀鎖）處理衝突？
-   - [ ] 既有活動缺少新欄位時，`getConfig` / `normalize*` 是否能向後相容自動補預設值？
-5. **前端、PWA 與入口頁**
-   - [ ] 若修改或新增 `upload.html` 載入的資源，是否已更新 `public/sw.js` 的 `SHELL` 與 `CACHE` 版本？
-   - [ ] 若變更正式網域或 PWA metadata，是否已同步檢查 `photoCollect/index.html`、`photoCollect/manifest.webmanifest`？
-6. **測試與驗收**
-   - [ ] 是否已在 `test/e2e.mjs`（或對應測試模組）補上正常流程、權限邊界、錯誤碼與併發／清理測試？
-   - [ ] 本機 `npm test` 是否全數通過？是否已於 Staging（或部署後 Smoke Test）驗證？
-7. **雙邊發佈同步**
-   - [ ] 是否已執行 `bash scripts/deploy.sh` 更新 Cloudflare Worker？
-   - [ ] 是否已將所有變更（含 `latest.json` 與安裝包若更新）commit 並 push 至 `main` 同步 GitHub Pages？
+   - [ ] 新增任何 R2 key prefix 或外部映射，已同時納入 `purgePhotos`（手動 `/purge`）與 `runPurge`（每日排程），確保封存／到期後不殘留孤兒資料與授權 token。
+   - [ ] 並發寫入的 R2 JSON 已透過 `store.js` `updateJson`（etag 樂觀鎖）處理衝突；舊活動缺少新欄位時，`getConfig` / `normalize*` 可向後相容自動補預設值。
+5. **前端模組、PWA 與入口頁**
+   - [ ] 若修改或新增 `upload.html` 直接／遞迴載入的靜態資源，已同步更新 `public/sw.js` 的 `SHELL` 清單並遞增 `CACHE` 版本號。
+   - [ ] 若調整正式網址或 PWA metadata，已同步確認 `photoCollect/index.html` 與 `photoCollect/manifest.webmanifest` 一致。
+6. **自動化測試與環境驗證**
+   - [ ] 已執行 `npm run test:static` 驗證 `sw.js` `SHELL`、全 JS 語法、無循環依賴與單一來源規範全數通過。
+   - [ ] 已於對應領域測試檔（`test/*.test.mjs`）補齊正向流程、權限邊界（包含 `403`）、錯誤碼與清理測試，且 `npm run test:unit` 與本機 `npm test` 全數通過。
+   - [ ] 已通過 `npx wrangler deploy --dry-run` 與 `npx wrangler deploy --env staging --dry-run`（或 GitHub Actions `photocollect-ci.yml` 綠燈）。
+7. **上線發佈與 Smoke Test**
+   - [ ] 重大／外部整合變更已先執行 `bash scripts/deploy.sh --env staging` 上 staging 實測，再執行 `bash scripts/deploy.sh` 部署正式版，並確認部署後 `/api/health`、`app_version` 與 `/api/auth/config` Smoke Test 通過。
+   - [ ] 若更新 MV Studio 安裝包，已透過 `scripts/build-download.sh` 更新 `latest.json` 並將完整變更 commit / push 至 `main`，確保 GitHub Pages 與 Worker 同步。

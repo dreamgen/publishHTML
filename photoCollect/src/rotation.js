@@ -5,12 +5,12 @@
 // 每個關卡（以及有輪空、bye_mode=free 時的「自由活動」）會展開成 cfg.segments 裡的環節（kind: 'station' | 'free'），
 // 讓上傳頁、拍攝清單、MV 主題、同步都能沿用既有的環節機制。
 import { HttpError, clip } from './util.js';
+import { addDays } from '../public/shared/schedule.js';
 
 const bad = (msg) => new HttpError(400, 'invalid', msg);
 const HM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const FREE_NAME = '自由活動';
 const toMin = (s) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3, 5));
-const addDays = (date, n) => { const d = new Date(date + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const cleanName = (v, n) => clip(String(v ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ').trim(), n);
 
 // 驗證並正規化 PATCH 的 rotations；groups 只接受活動設定中存在的小隊

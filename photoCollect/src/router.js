@@ -62,7 +62,7 @@ export async function handleApi(req, env, url) {
 
   if (a === 'health' && parts.length === 2) {
     if (m !== 'GET') throw methodNotAllowed();
-    return json({ ok: true, version: '1' });
+    return json({ ok: true, version: '1', app_version: env.APP_VERSION || 'dev' });
   }
 
   // Google 帳號（§8）

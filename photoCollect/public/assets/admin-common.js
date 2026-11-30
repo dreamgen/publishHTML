@@ -1,5 +1,11 @@
 // 主辦者端共用工具：DOM 小幫手、API、localStorage 活動清單、流程表解析、toast
 // 所有伺服器／使用者資料一律以 textContent 寫入，不使用 innerHTML。
+import {
+  dateRangeText, addDays, dayLabel, groupByDay, parseDayHeader,
+  inviteAuto as autoInvite, parseScheduleDetailed as parseSchedule,
+} from '../shared/schedule.js';
+
+export { dateRangeText, addDays, dayLabel, groupByDay, parseDayHeader, autoInvite, parseSchedule };
 
 /** 建立 DOM 元素：h('div', {class:'x', onclick:fn}, '文字', child) */
 export function h(tag, attrs, ...kids) {
@@ -105,24 +111,6 @@ export function adminApi(id, k) {
   return (sub = '', opts = {}) => apiFetch(`/api/admin/${id}${sub}`, { ...opts, headers: { ...(k ? { Authorization: `Bearer ${k}` } : {}), ...(opts.headers || {}) } });
 }
 
-// ---------- 邀請文字（與後端 config.js 的 inviteAuto 一致，供輸入框 placeholder 與即時預覽） ----------
-/** 台灣時間（UTC+8）的 M/D */
-function taipeiMD(iso) {
-  const ms = Date.parse(iso);
-  if (isNaN(ms)) return '';
-  const d = new Date(ms + 8 * 3600000);
-  return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
-}
-export function autoInvite(cfg) {
-  const b = cfg.basic || {};
-  const name = b.name || '';
-  const where = [dateRangeText(b), b.location || ''].filter(Boolean).join(' ');
-  const until = cfg.upload?.closes_at ? taipeiMD(cfg.upload.closes_at) : '';
-  const tail = [where, until ? `開放至 ${until}` : ''].filter(Boolean).join('・');
-  const head = `邀請你上傳【${name}】拍到的照片，我們會一起做成回顧 MV。`;
-  return { title: name, message: tail ? `${head}${tail}` : head };
-}
-
 // ---------- 階段 ----------
 export const STAGES = [
   { key: 'planning', name: '規劃中', desc: '建立活動，陸續補流程、小隊、拍攝清單', tag: '' },
@@ -194,112 +182,6 @@ export function daysFromNow(dateStr, endStr = null) {
   }
   const rel = diff === 0 ? '今天' : diff > 0 ? `距今 ${diff} 天` : `已過 ${-diff} 天`;
   return `${dateStr} · ${rel}`;
-}
-
-// ---------- 日期顯示（與後端 config.js 一致） ----------
-/** 單日「2026/11/20」；多日「2026/11/20–11/22」 */
-export function dateRangeText(b) {
-  const s = b && b.date;
-  if (!s) return '';
-  const e = b.end_date && b.end_date > s ? b.end_date : null;
-  const f = (d) => d.replace(/-/g, '/');
-  if (!e) return f(s);
-  return e.slice(0, 4) === s.slice(0, 4) ? `${f(s)}–${Number(e.slice(5, 7))}/${Number(e.slice(8, 10))}` : `${f(s)}–${f(e)}`;
-}
-export function addDays(date, n) {
-  const d = new Date(date + 'T00:00:00Z');
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
-}
-const WD = '日一二三四五六';
-/** 「第2天 11/21（六）」；沒有日期只回「第2天」 */
-export function dayLabel(day, date) {
-  const d = date ? new Date(date + 'T00:00:00Z') : null;
-  return [`第${day}天`, d ? `${d.getUTCMonth() + 1}/${d.getUTCDate()}（${WD[d.getUTCDay()]}）` : ''].filter(Boolean).join(' ');
-}
-
-// ---------- 流程表解析（合約 §4，與後端 config.js 一致） ----------
-const SCHED_RE = /^(\d{1,2}):(\d{2})\s*[-–~～至到]\s*(\d{1,2}):(\d{2})\s+(.+)$/;
-const PUNCT_EDGE = /^[\s\p{P}\p{S}]+|[\s\p{P}\p{S}]+$/gu;
-const DATE_HEAD_RE = /^(?:(\d{4})\s*[/\-.年]\s*(\d{1,2})\s*[/\-.月]\s*(\d{1,2})|(\d{1,2})\s*\/\s*(\d{1,2})|(\d{1,2})\s*月\s*(\d{1,2}))\s*日?(?![\d:./])(.{0,30})$/;
-const DAY_HEAD_RE = /^(?:day\s*(\d{1,2})|d(\d{1,2})|第\s*([一二三四五六七八九十\d]{1,3})\s*[天日])(?![\d:])(.{0,30})$/i;
-const CN_NUM = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
-function cnToInt(s) {
-  if (/^\d+$/.test(s)) return Number(s);
-  if (s === '十') return 10;
-  const m = /^(?:([一二三四五六七八九])?十)?([一二三四五六七八九])?$/.exec(s);
-  if (!m) return NaN;
-  return (s.includes('十') ? (m[1] ? CN_NUM[m[1]] : 1) * 10 : 0) + (m[2] ? CN_NUM[m[2]] : 0);
-}
-const validDate = (d) => { const x = new Date(d + 'T00:00:00Z'); return !isNaN(x) && x.toISOString().slice(0, 10) === d; };
-export function parseDayHeader(line, startDate) {
-  const t = String(line || '').trim().replace(/^[#*\s【[（(]+/, '').replace(/[】\]）)]/, ' ').trim();
-  if (!t || SCHED_RE.test(t)) return null;
-  let m = DATE_HEAD_RE.exec(t);
-  if (m) {
-    const mo = Number(m[2] || m[4] || m[6]);
-    const da = Number(m[3] || m[5] || m[7]);
-    if (mo < 1 || mo > 12 || da < 1 || da > 31) return null;
-    let y = m[1] ? Number(m[1]) : startDate ? Number(startDate.slice(0, 4)) : new Date().getUTCFullYear();
-    const mk = (yy) => `${yy}-${String(mo).padStart(2, '0')}-${String(da).padStart(2, '0')}`;
-    if (!m[1] && startDate && mk(y) < addDays(startDate, -180)) y += 1;
-    const date = mk(y);
-    return validDate(date) ? { date, n: null } : null;
-  }
-  m = DAY_HEAD_RE.exec(t);
-  if (m) {
-    const n = m[1] ? Number(m[1]) : m[2] ? Number(m[2]) : cnToInt(m[3]);
-    if (!Number.isInteger(n) || n < 1 || n > 60) return null;
-    return { date: startDate ? addDays(startDate, n - 1) : null, n };
-  }
-  return null;
-}
-/** 回傳 { segments:[{start,end,name,title,day,date}], ignored:[行], multi } */
-export function parseSchedule(text, startDate = null) {
-  const blocks = [];
-  const ignored = [];
-  let cur = null;
-  for (const raw of String(text || '').split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line) continue;
-    const hd = parseDayHeader(line, startDate);
-    if (hd) {
-      const n = hd.n || (cur && cur.items.length ? cur.n + 1 : cur ? cur.n : 1);
-      const date = hd.date || (startDate ? addDays(startDate, n - 1) : null);
-      if (cur && !cur.items.length) { cur.n = n; cur.date = date; } else { cur = { n, date, items: [] }; blocks.push(cur); }
-      continue;
-    }
-    const m = line.match(SCHED_RE);
-    if (!m) { ignored.push(line); continue; }
-    if (!cur) { cur = { n: 1, date: startDate, items: [] }; blocks.push(cur); }
-    const title = Array.from(m[5].replace(PUNCT_EDGE, '')).slice(0, 20).join('');
-    if (title) cur.items.push({ start: `${m[1].padStart(2, '0')}:${m[2]}`, end: `${m[3].padStart(2, '0')}:${m[4]}`, title, line });
-  }
-  const used = blocks.filter((b) => b.items.length);
-  const multi = used.length >= 2;
-  const segments = [];
-  const seen = new Set();
-  for (const b of used) {
-    for (const it of b.items) {
-      const name = multi ? `第${b.n}天・${it.title}` : it.title;
-      if (seen.has(name)) { ignored.push(it.line); continue; }
-      seen.add(name);
-      segments.push({ start: it.start, end: it.end, name, title: it.title, day: multi ? b.n : null, date: multi ? b.date : null });
-    }
-  }
-  return { segments, ignored, multi };
-}
-
-/** 把環節依天分組：[{ day, date, label, items }]；單日活動回一組（label 空字串） */
-export function groupByDay(segments) {
-  const out = [];
-  for (const s of segments || []) {
-    const key = s.day || 0;
-    let g = out.find((x) => x.day === key);
-    if (!g) { g = { day: key, date: s.date || null, label: key ? dayLabel(key, s.date) : '', items: [] }; out.push(g); }
-    g.items.push(s);
-  }
-  return out;
 }
 
 // ---------- 剪貼簿 ----------

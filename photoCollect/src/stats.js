@@ -155,10 +155,10 @@ export async function adminStats(env, cfg) {
   };
 }
 
-// 刪除活動的 p/ 與 t/ 物件（分頁，每批 ≤1000）；回傳刪掉的照片張數
+// 刪除活動的 p/、t/、votes/ 與 imports/ 物件（分頁，每批 ≤1000）；回傳刪掉的照片張數
 export async function purgePhotos(env, id) {
   let photos = 0;
-  for (const sub of ['p', 't', 'votes']) {
+  for (const sub of ['p', 't', 'votes', 'imports']) {
     for (;;) {
       const page = await env.PHOTOS.list({ prefix: `events/${id}/${sub}/`, limit: 1000 });
       if (!page.objects.length) break;

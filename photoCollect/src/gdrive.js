@@ -4,60 +4,48 @@
 // - R2 只存 ~15KB 封面縮圖（events/{id}/t/{hash}.jpg）與 0-byte 索引（events/{id}/p/{hash}.{ext}）
 // - 共用現有 OAuth Client 與回呼路徑（/oauth/gphotos/callback），由 state.e === '_gdrive' 區分
 import {
-  HttpError, json, readJson, safeEqual, randomCode, clip, HASH_RE, VIDEO_MIME_EXT, b64uToStr,
+  HttpError, json, readJson, safeEqual, randomCode, clip, HASH_RE, VIDEO_MIME_EXT,
 } from './util.js';
 import { getConfig, derive, mutateConfig } from './config.js';
 import { requireRole } from './auth.js';
 import { loadPhotos, noteUploaded } from './stats.js';
 import { readJsonObj, updateJson } from './store.js';
-import { googleClientId, getSession } from './session.js';
-import { recordUploadSafe } from './account.js';
+import { assertSameOrigin, getSession } from './session.js';
+import { recordUploadSafe, siteAdminEmailMatch } from './account.js';
 import { resolveUpload, checkRate, cleanGroups, cleanSegment, cleanText, buildMetadata, fitMetadata } from './upload.js';
 import {
-  gphotosEnabled, makeState, readState, encryptToken, decryptToken, NONCE_COOKIE, CALLBACK_PATH,
-} from './gphotos.js';
+  AUTH_URL, STATE_TTL_S, NONCE_COOKIE, gdriveOAuthConfig, testOrigin, googleFetch,
+  makeState, readState, encryptToken, decryptToken, cookieOf, cookieAttrs, redirectAdmin,
+  decodeIdToken, exchangeAuthCode, refreshAccessToken, revokeOAuthToken,
+} from './oauth-common.js';
 
 export const DEFAULT_FOLDER_ID = '1JVE139tWgdCi7jBb5NV3tIW5CSTxoERr';
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive';
 const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 export const SCOPES = ['openid', 'email', DRIVE_SCOPE];
 const SITE_KEY = 'site/gdrive.json';
-const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
-const TOKEN_URL = 'https://oauth2.googleapis.com/token';
-const REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
 const ALLOWED_HOSTS = new Set(['oauth2.googleapis.com', 'www.googleapis.com']);
-const STATE_TTL_S = 600;
 const SITE_TTL_MS = 15_000;
 const FOLDER_ID_RE = /^[A-Za-z0-9_-]{10,80}$/;
 
 const disabled = () => new HttpError(404, 'gdrive_disabled', '伺服器尚未設定 Google OAuth（需要 GOOGLE_CLIENT_ID、GOOGLE_CLIENT_SECRET、SESSION_SECRET）。');
 
-function testOrigin(env) {
-  return env && env.DEV_MODE === '1' && typeof env.IMPORT_TEST_ORIGIN === 'string' && env.IMPORT_TEST_ORIGIN
-    ? env.IMPORT_TEST_ORIGIN.replace(/\/+$/, '') : '';
-}
-
 async function dfetch(env, url, init = {}, timeoutMs = 30_000) {
-  const u = new URL(url);
-  if (u.protocol !== 'https:' || !ALLOWED_HOSTS.has(u.hostname)) throw new Error('host not allowed');
-  const origin = testOrigin(env);
-  const target = origin ? `${origin}/${u.hostname}${u.pathname}${u.search}` : url;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    return await fetch(target, { ...init, signal: ctrl.signal });
-  } catch (e) {
-    if (e && e.name === 'AbortError') throw new HttpError(504, 'gdrive_timeout', '連線 Google 雲端硬碟逾時，請稍後再試。');
-    throw new HttpError(502, 'gdrive_fetch_failed', '無法連線 Google 雲端硬碟，請稍後再試。');
-  } finally {
-    clearTimeout(timer);
-  }
+  return googleFetch(env, url, {
+    allowedHosts: ALLOWED_HOSTS,
+    timeoutMs,
+    timeoutCode: 'gdrive_timeout',
+    timeoutMsg: '連線 Google 雲端硬碟逾時，請稍後再試。',
+    failCode: 'gdrive_fetch_failed',
+    failMsg: '無法連線 Google 雲端硬碟，請稍後再試。',
+    ...init,
+  });
 }
 
 export function gdriveEnabled(env) {
-  return gphotosEnabled(env);
+  return gdriveOAuthConfig(env).enabled;
 }
 
 export function defaultRootFolderId(env) {
@@ -122,15 +110,14 @@ async function getAccessToken(env, st) {
     await markReconnect(env, '雲端硬碟授權無法解開（伺服器金鑰已更換），請重新連結。');
     throw new HttpError(409, 'gdrive_reconnect', '需要重新連結影片雲端硬碟。');
   }
-  const res = await dfetch(env, TOKEN_URL, {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      client_id: googleClientId(env), client_secret: env.GOOGLE_CLIENT_SECRET, refresh_token: rt, grant_type: 'refresh_token',
-    }),
+  const oa = gdriveOAuthConfig(env);
+  const { res, j } = await refreshAccessToken(env, oa, rt, {
+    allowedHosts: ALLOWED_HOSTS,
+    timeoutCode: 'gdrive_timeout',
+    timeoutMsg: '連線 Google 雲端硬碟逾時，請稍後再試。',
+    failCode: 'gdrive_fetch_failed',
+    failMsg: '無法連線 Google 雲端硬碟，請稍後再試。',
   });
-  let j = null;
-  try { j = await res.json(); } catch { /* 非 JSON */ }
   if (!res.ok || !j || !j.access_token) {
     if (j && (j.error === 'invalid_grant' || j.error === 'unauthorized_client')) {
       await markReconnect(env, 'Google 雲端硬碟授權已失效，請重新連結。');
@@ -166,41 +153,40 @@ async function verifyFolder(env, token, folderId) {
   return { ok: true, id: j.id, name: j.name || '' };
 }
 
-// ---------- OAuth & 管理 API ----------
-function cookieOf(req, name) {
-  for (const part of (req.headers.get('cookie') || '').split(';')) {
-    const i = part.indexOf('=');
-    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+// ---------- OAuth & 全站管理權限 ----------
+async function evalSiteAdmin(env, req, ac) {
+  const secret = req.headers.get('x-create-secret') || '';
+  const secretOk = !!env.CREATE_SECRET && safeEqual(secret, env.CREATE_SECRET);
+  const sess = ac.user || await getSession(env, req);
+  const emailOk = !!(sess && siteAdminEmailMatch(env, sess.email));
+  if (req.method !== 'GET' && !secretOk && emailOk && ac.auth === 'key') assertSameOrigin(req);
+  return {
+    ok: ac.role !== 'viewer' && (secretOk || emailOk),
+    by: sess && emailOk ? sess.email : (ac.user ? ac.user.email : 'site-secret'),
+  };
+}
+
+async function requireSiteAdmin(env, req, id) {
+  const ac = await requireRole(env, req, id, 'manager');
+  const sa = await evalSiteAdmin(env, req, ac);
+  if (!sa.ok) {
+    throw new HttpError(
+      403,
+      'site_admin_required',
+      '只有全站管理員可以修改全站影片雲端硬碟設定（需列入 SITE_ADMIN_EMAILS 或提供建立密碼）。',
+    );
   }
-  return '';
-}
-const cookieAttrs = (url, maxAge) => `Path=${CALLBACK_PATH}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${url.protocol === 'https:' ? '; Secure' : ''}`;
-
-function redirectAdmin(url, id, result, extra = '') {
-  const frag = `e=${encodeURIComponent(id || '')}&gd=${encodeURIComponent(result)}${extra}`;
-  return new Response(null, {
-    status: 302,
-    headers: {
-      location: `${url.origin}/admin#${frag}`,
-      'set-cookie': `${NONCE_COOKIE}=; ${cookieAttrs(url, 0)}`,
-      'cache-control': 'no-store',
-    },
-  });
+  return { ...ac, by: sa.by };
 }
 
-function decodeIdToken(t) {
-  try {
-    const p = JSON.parse(b64uToStr(String(t).split('.')[1]));
-    return p && typeof p === 'object' ? p : {};
-  } catch { return {}; }
-}
-
-function statusView(env, st, eventId) {
+function statusView(env, st, eventId, { canManage = false } = {}) {
   const fid = rootFolderId(env, st);
   const ef = st && eventId && st.event_folders ? st.event_folders[eventId] : null;
   const evFolderId = typeof ef === 'string' ? ef : (ef && ef.id) || null;
   return {
     enabled: gdriveEnabled(env),
+    dedicated_client: gdriveOAuthConfig(env).dedicated,
+    can_manage: !!canManage,
     connected: !!(st && st.enc_rt && !st.need_reconnect),
     need_reconnect: !!(st && st.need_reconnect),
     account_email: (st && st.account_email) || '',
@@ -217,15 +203,17 @@ function statusView(env, st, eventId) {
 
 // GET /api/admin/{id}/gdrive
 export async function status(env, req, id) {
-  const { cfg } = await requireRole(env, req, id, 'viewer');
+  const ac = await requireRole(env, req, id, 'viewer');
+  const sa = await evalSiteAdmin(env, req, ac);
   const st = await loadSiteState(env, { fresh: true });
-  return json(statusView(env, st, cfg.id));
+  return json(statusView(env, st, ac.cfg.id, { canManage: sa.ok }));
 }
 
 // POST /api/admin/{id}/gdrive/connect
 export async function connect(env, req, id) {
-  if (!gdriveEnabled(env)) throw disabled();
-  const ac = await requireRole(env, req, id, 'manager');
+  const oa = gdriveOAuthConfig(env);
+  if (!oa.enabled) throw disabled();
+  const ac = await requireSiteAdmin(env, req, id);
   const url = new URL(req.url);
   const nonce = randomCode(16);
   const state = await makeState(env, {
@@ -233,11 +221,12 @@ export async function connect(env, req, id) {
     ret: ac.cfg.id,
     n: nonce,
     x: Math.floor(Date.now() / 1000) + STATE_TTL_S,
-    by: ac.user ? ac.user.email : 'admin-key',
+    by: ac.by,
   });
+  const redirectUri = url.origin + oa.callbackPath;
   const p = new URLSearchParams({
-    client_id: googleClientId(env),
-    redirect_uri: url.origin + CALLBACK_PATH,
+    client_id: oa.clientId,
+    redirect_uri: redirectUri,
     response_type: 'code',
     scope: SCOPES.join(' '),
     access_type: 'offline',
@@ -245,50 +234,49 @@ export async function connect(env, req, id) {
     include_granted_scopes: 'false',
     state,
   });
-  return json({ auth_url: `${AUTH_URL}?${p}`, redirect_uri: url.origin + CALLBACK_PATH }, 200, {
-    'set-cookie': `${NONCE_COOKIE}=${nonce}; ${cookieAttrs(url, STATE_TTL_S)}`,
+  return json({ auth_url: `${AUTH_URL}?${p}`, redirect_uri: redirectUri }, 200, {
+    'set-cookie': `${NONCE_COOKIE}=${nonce}; ${cookieAttrs(url, STATE_TTL_S, oa.callbackPath)}`,
   });
 }
 
-// GET /oauth/gphotos/callback 當 state.e === '_gdrive' 時轉由這裡處理
+// GET /oauth/gphotos/callback（state.e === '_gdrive'）與 /oauth/gdrive/callback
 export async function callback(env, req, st) {
   const url = new URL(req.url);
+  const oa = gdriveOAuthConfig(env);
+  const cookiePath = url.pathname || oa.callbackPath;
   const ret = typeof st.ret === 'string' ? st.ret : '';
-  if (!gdriveEnabled(env)) return redirectAdmin(url, ret, 'err', '&why=disabled');
-  if (!safeEqual(cookieOf(req, NONCE_COOKIE), st.n)) return redirectAdmin(url, ret, 'err', '&why=nonce');
-  if (url.searchParams.get('error')) return redirectAdmin(url, ret, 'denied');
+  const rd = (result, extra = '') => redirectAdmin(url, ret, 'gd', result, extra, cookiePath);
+  if (!oa.enabled) return rd('err', '&why=disabled');
+  if (!safeEqual(cookieOf(req, NONCE_COOKIE), st.n)) return rd('err', '&why=nonce');
+  if (url.searchParams.get('error')) return rd('denied');
   const code = url.searchParams.get('code') || '';
-  if (!code) return redirectAdmin(url, ret, 'err', '&why=code');
+  if (!code) return rd('err', '&why=code');
 
-  const res = await dfetch(env, TOKEN_URL, {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      code,
-      client_id: googleClientId(env),
-      client_secret: env.GOOGLE_CLIENT_SECRET,
-      redirect_uri: url.origin + CALLBACK_PATH,
-      grant_type: 'authorization_code',
-    }),
-  }).catch(() => null);
-  let tok = null;
-  try { tok = res ? await res.json() : null; } catch { /* 非 JSON */ }
+  const { res, tok } = await exchangeAuthCode(env, oa, {
+    code,
+    redirectUri: url.origin + cookiePath,
+    allowedHosts: ALLOWED_HOSTS,
+    timeoutCode: 'gdrive_timeout',
+    timeoutMsg: '連線 Google 雲端硬碟逾時，請稍後再試。',
+    failCode: 'gdrive_fetch_failed',
+    failMsg: '無法連線 Google 雲端硬碟，請稍後再試。',
+  });
   if (!res || !res.ok || !tok || !tok.access_token) {
     const ge = !res ? 'network' : (tok && typeof tok.error === 'string' && /^[a-z_]{1,40}$/.test(tok.error) ? tok.error : `http_${res.status}`);
-    return redirectAdmin(url, ret, 'err', `&why=token&ge=${ge}`);
+    return rd('err', `&why=token&ge=${ge}`);
   }
   const granted = String(tok.scope || '').split(/\s+/);
   if (!granted.includes(DRIVE_SCOPE) && !granted.includes(DRIVE_FILE_SCOPE)) {
-    return redirectAdmin(url, ret, 'err', '&why=scope');
+    return rd('err', '&why=scope');
   }
-  if (!tok.refresh_token) return redirectAdmin(url, ret, 'err', '&why=refresh');
+  if (!tok.refresh_token) return rd('err', '&why=refresh');
 
   const cur = await loadSiteState(env, { fresh: true });
   const fid = rootFolderId(env, cur);
   const check = await verifyFolder(env, tok.access_token, fid).catch(() => null);
   if (!check || !check.ok) {
     const ge = !check ? 'network' : `http_${check.status || 0}`;
-    return redirectAdmin(url, ret, 'err', `&why=folder&ge=${ge}`);
+    return rd('err', `&why=folder&ge=${ge}`);
   }
 
   const email = String(decodeIdToken(tok.id_token).email || '');
@@ -304,7 +292,7 @@ export async function callback(env, req, st) {
     s.last_error = '';
   });
   tokCache = { enc: encRt, token: tok.access_token, exp: Date.now() + (Number(tok.expires_in) || 3600) * 1000 };
-  return redirectAdmin(url, ret, 'ok');
+  return rd('ok');
 }
 
 function extractFolderId(raw) {
@@ -316,7 +304,7 @@ function extractFolderId(raw) {
 
 // PATCH /api/admin/{id}/gdrive  { root_folder_id }
 export async function patch(env, req, id) {
-  const { cfg } = await requireRole(env, req, id, 'manager');
+  const { cfg } = await requireSiteAdmin(env, req, id);
   const body = await readJson(req);
   if (body.root_folder_id === undefined) throw new HttpError(400, 'invalid', '缺少 root_folder_id。');
   const fid = extractFolderId(body.root_folder_id);
@@ -338,19 +326,17 @@ export async function patch(env, req, id) {
     s.root_folder_name = folderName || (changed ? '' : s.root_folder_name);
     if (changed) s.event_folders = {};
   });
-  return json(statusView(env, saved, cfg.id));
+  return json(statusView(env, saved, cfg.id, { canManage: true }));
 }
 
 // POST /api/admin/{id}/gdrive/disconnect
 export async function disconnect(env, req, id) {
-  const { cfg } = await requireRole(env, req, id, 'manager');
+  const { cfg } = await requireSiteAdmin(env, req, id);
   const cur = await loadSiteState(env, { fresh: true });
   const rt = cur && cur.enc_rt ? await decryptToken(env, cur.enc_rt) : null;
   if (rt) {
     try {
-      await dfetch(env, REVOKE_URL, {
-        method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: rt }),
-      }, 10_000);
+      await revokeOAuthToken(env, rt, ALLOWED_HOSTS);
     } catch (e) { console.error('gdrive revoke failed', e && e.message); }
   }
   tokCache = { enc: '', token: '', exp: 0 };
@@ -360,7 +346,16 @@ export async function disconnect(env, req, id) {
     s.need_reconnect = false;
     s.last_error = '';
   });
-  return json(statusView(env, saved, cfg.id));
+  return json(statusView(env, saved, cfg.id, { canManage: true }));
+}
+
+// 活動封存／刪除時清掉 site/gdrive.json 的 event_folders[id] 映射（不會刪除 Drive 裡的影片）
+export async function onDriveEventPurged(env, id) {
+  const cur = await readJsonObj(env, SITE_KEY);
+  if (!cur || !cur.data || !cur.data.event_folders || !(id in cur.data.event_folders)) return;
+  await mutateSite(env, (s) => {
+    delete s.event_folders[id];
+  });
 }
 
 // ---------- 建立／取得活動子資料夾 ----------

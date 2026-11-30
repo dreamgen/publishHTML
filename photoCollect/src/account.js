@@ -23,17 +23,27 @@ export const sharesKey = async (email) => `shares/${await sha256Hex(normEmail(em
 export const normEmail = (s) => String(s ?? '').trim().toLowerCase();
 const nowIso = () => new Date().toISOString();
 
-// ---------- 建立活動的資格（CREATOR_EMAILS） ----------
+// ---------- 建立活動與全站管理員 Email 白名單（CREATOR_EMAILS / SITE_ADMIN_EMAILS） ----------
 // 逗號（或分號、空白）分隔；每項是完整 Email，或 @網域（只比對該網域本身，不含子網域）
-export function creatorEmailMatch(env, email) {
+export function emailMatchesList(raw, email) {
   const e = normEmail(email);
   if (!e) return false;
-  const domain = e.slice(e.lastIndexOf('@'));
-  return String(env?.CREATOR_EMAILS || '')
+  const at = e.lastIndexOf('@');
+  if (at < 0) return false;
+  const domain = e.slice(at);
+  return String(raw || '')
     .split(/[,;\s]+/)
     .map((x) => x.trim().toLowerCase())
     .filter(Boolean)
     .some((x) => (x.startsWith('@') ? x === domain : x === e));
+}
+
+export function creatorEmailMatch(env, email) {
+  return emailMatchesList(env?.CREATOR_EMAILS, email);
+}
+
+export function siteAdminEmailMatch(env, email) {
+  return emailMatchesList(env?.SITE_ADMIN_EMAILS, email);
 }
 
 // ---------- users/{sub}.json ----------

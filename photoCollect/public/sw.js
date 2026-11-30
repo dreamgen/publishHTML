@@ -1,17 +1,23 @@
 // Service Worker：只快取 app shell；API 一律走網路、不快取。
-const CACHE = 'mv-upload-v6';
+const CACHE = 'mv-upload-v7';
 const SHELL_URL = '/u/_app'; // 後端對 /u/* 回 upload.html（無轉址），拿來當離線外殼
 const SHELL = [
   SHELL_URL,
   '/assets/base.css',
   '/assets/upload.css',
   '/assets/upload.js',
+  '/assets/upload-core.js',
+  '/assets/upload-queue.js',
+  '/assets/upload-video.js',
+  '/assets/upload-import.js',
+  '/assets/upload-tags.js',
   '/assets/auth.js',
   '/assets/auth.css',
   '/assets/upload-exif.js',
   '/assets/upload-image.js',
   '/assets/upload-db.js',
   '/assets/days.js',
+  '/shared/schedule.js',
   '/assets/icon.svg',
   '/assets/icon-192.png',
   '/assets/icon-512.png',

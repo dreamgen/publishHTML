@@ -1,13 +1,24 @@
 #!/usr/bin/env bash
 # 把本地 MV Studio 安裝包放進下載頁，並產生 SHA-256 與版本資訊
-# 用法：bash scripts/build-download.sh <memory-mv-studio.zip 路徑> [版本號]
-# 預設路徑：../dist/memory-mv-studio.zip（MV/cloud 與 MV/dist 並列時）
+# 用法：bash scripts/build-download.sh [memory-mv-studio.zip 路徑] [版本號]
+# 預設來源：環境變數 MV_DIST_ZIP，或依序查找 ../dist/memory-mv-studio.zip、../../../MV/dist/memory-mv-studio.zip
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ZIP="${1:-/Users/dreamgen/StudioProjects/MV/dist/memory-mv-studio.zip}"
+
+ZIP="${1:-${MV_DIST_ZIP:-}}"
+if [ -z "$ZIP" ]; then
+  if [ -f "../dist/memory-mv-studio.zip" ]; then
+    ZIP="../dist/memory-mv-studio.zip"
+  elif [ -f "../../../MV/dist/memory-mv-studio.zip" ]; then
+    ZIP="../../../MV/dist/memory-mv-studio.zip"
+  else
+    ZIP="../dist/memory-mv-studio.zip"
+  fi
+fi
+
 VER="${2:-$(date +%Y.%m.%d)}"
 if [ ! -f "$ZIP" ]; then
-  echo "找不到安裝包：$ZIP" >&2
+  echo "找不到安裝包：$ZIP（可用參數傳入路徑或設定 MV_DIST_ZIP 環境變數）" >&2
   exit 1
 fi
 mkdir -p public/download

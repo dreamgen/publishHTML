@@ -11,7 +11,8 @@ import {
   adminStats, invalidate, parsePhoto, photoView, purgePhotos,
 } from './stats.js';
 import { EXT_MIME, ALL_EXT_MIME } from './util.js';
-import { streamDriveVideo } from './gdrive.js';
+import { streamDriveVideo, onDriveEventPurged } from './gdrive.js';
+import { onEventPurged } from './gphotos.js';
 
 // ac = requireRole 的結果：{ role, auth }。viewer 看不到同步金鑰明碼（§8.6）
 async function view(env, cfg, origin, ac) {
@@ -174,10 +175,17 @@ export async function purge(env, req, id) {
   const { cfg } = await requireRole(env, req, id, 'owner');
   const body = await readJson(req);
   if (body.confirm !== '刪除') throw new HttpError(400, 'invalid', '請在 confirm 填入「刪除」以確認。');
-  // 先標記 deleted_at（上傳立即關閉），再刪 p/ 與 t/；中途失敗時排程會再補刪
-  await mutateConfig(env, cfg, reloadAdmin(env, req, id, 'owner'), (c) => { c.deleted_at = c.deleted_at || new Date().toISOString(); });
-  const deleted = await purgePhotos(env, cfg.id);
-  invalidate(cfg.id);
+  // 先標記 deleted_at（上傳立即關閉），再清相簿索引、照片／縮圖／匯入快取與外部授權映射
+  const saved = await mutateConfig(env, cfg, reloadAdmin(env, req, id, 'owner'), (c) => {
+    c.deleted_at = c.deleted_at || new Date().toISOString();
+  });
+  if (saved.album && saved.album.code) {
+    await env.PHOTOS.delete(`codes/a/${saved.album.code}`).catch(() => {});
+  }
+  const deleted = await purgePhotos(env, saved.id);
+  await onEventPurged(env, saved.id);
+  await onDriveEventPurged(env, saved.id);
+  invalidate(saved.id);
   return json({ ok: true, deleted });
 }
 
