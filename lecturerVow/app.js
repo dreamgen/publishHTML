@@ -5,12 +5,22 @@
   const { METRIC_META, computeKrProgress, computeGoalStats, computeLecturerStats } = global.VowEngine;
 
   const state = {
-    view: 'pwa',
+    view: (() => {
+      const v = new URLSearchParams(global.location.search).get('view');
+      return ['admin', 'paper', 'print', 'pwa'].includes(v) ? v : 'admin';
+    })(),
     activeLecturerId: 'L01',
     activeMonth: 3,
     activeGoalIndex: 0,
     openReflectionIds: {},
-    adminExpandedMap: { L01: true },
+    adminExpandedMap: {},
+    adminUnit: 'ALL',
+    adminReportFilter: 'ALL',
+    adminSearch: '',
+    adminSelected: {},
+    printLayout: 'single',
+    printTarget: 'L01',
+    printCopies: 1,
     printBlankMode: false,
     elderMode: false,
     cloudMode: 'local',
@@ -19,6 +29,7 @@
     adminStarFilter: 'ALL',
     lineExtraMessages: []
   };
+  global.addEventListener('resize', () => { if (state.view === 'print') fitPreview(); });
 
   let toastTimer = null;
 
@@ -49,44 +60,63 @@
     return list.find((l) => l.id === state.activeLecturerId) || list[0];
   }
 
+  const NOW_M = new Date().getMonth() + 1;
+  const UNITS = ['台北一區', '台北二區', '教學組', '成全組'];
+  const A_ICON = {
+    grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
+    paper: '<path stroke-linecap="round" stroke-linejoin="round" d="M5 4h11l3 3v13H5zM9 10h6M9 14h6M9 18h3"/>',
+    print: '<path stroke-linecap="round" stroke-linejoin="round" d="M7 9V3.5h10V9M7 17H5a2 2 0 01-2-2v-4a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2h-2M7 14h10v6.5H7z"/>',
+    phone: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path stroke-linecap="round" d="M10.5 18.5h3"/>',
+    down: '<path stroke-linecap="round" stroke-linejoin="round" d="M12 4v11m0 0l-4-4m4 4l4-4M5 19h14"/>',
+    search: '<circle cx="11" cy="11" r="6.5"/><path stroke-linecap="round" d="M20 20l-4-4"/>',
+    chev: '<path stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6"/>',
+    plus: '<path stroke-linecap="round" d="M12 5v14M5 12h14"/>'
+  };
+  function aIcon(name, cls) {
+    return `<svg class="${cls || 'i'}" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">${A_ICON[name] || ''}</svg>`;
+  }
+  function hasVal(kr, m) {
+    const mv = kr.monthlyValues || {};
+    return mv[m] !== undefined && mv[m] !== null && mv[m] !== '';
+  }
+  /** 講師某月回報狀態：done 全部回報 / part 部分 / todo 未回報 / none 沒有關鍵成果 */
+  function reportStatus(lec, m) {
+    const krs = [];
+    (lec.goals || []).forEach((g) => (g.krs || []).forEach((k) => krs.push(k)));
+    if (!krs.length) return 'none';
+    const n = krs.filter((k) => hasVal(k, m)).length;
+    if (n === 0) return 'todo';
+    return n === krs.length ? 'done' : 'part';
+  }
+
   function renderTopbar(lec) {
-    const list = getLecturers();
-    const options = list
-      .map((l) => {
-        const st = computeLecturerStats(l);
-        const icon = l.inputMode === 'digital' ? '📱電子' : '📝紙本';
-        return `<option value="${esc(l.id)}" ${l.id === lec.id ? 'selected' : ''}>${esc(l.name)} (${esc(l.unit)}｜${icon}｜★${st.stars.toFixed(1)})</option>`;
-      })
-      .join('');
-
+    const items = [
+      ['admin', 'grid', '各單位總覽'],
+      ['paper', 'paper', '紙本代登'],
+      ['print', 'print', '呈表列印'],
+      ['pwa', 'phone', '講師端示範']
+    ];
     return `
-      <header class="topbar no-print">
-        <div class="topbar-inner">
-          <div class="brand-wrap">
-            <div class="brand-logo">愿</div>
-            <div>
-              <h1 class="brand-title">講師愿力表 <span class="badge badge-green" style="font-size:10px;padding:1px 7px;">${state.cloudMode === 'firebase' ? '雲端同步' : '禪意留白版'}</span></h1>
-              <p class="brand-sub">紙電雙軌立愿 ‧ 月度自由回報 ‧ 五星評比</p>
-            </div>
-          </div>
-
-          <nav class="nav-tabs desktop-only" aria-label="功能視角切換">
-            <button class="nav-tab ${state.view === 'pwa' ? 'active' : ''}" data-action="switch-view" data-view="pwa">📱 講師手機端 (PWA)</button>
-            <button class="nav-tab ${state.view === 'paper' ? 'active' : ''}" data-action="switch-view" data-view="paper">📝 法會紙本代登</button>
-            <button class="nav-tab ${state.view === 'print' ? 'active' : ''}" data-action="switch-view" data-view="print">🖨️ 母堂呈表列印</button>
-            <button class="nav-tab ${state.view === 'admin' ? 'active' : ''}" data-action="switch-view" data-view="admin">📊 管理端與各單位總覽</button>
-          </nav>
-
-          <div class="topbar-tools">
-            <a href="./pwa.html" class="btn btn-primary" style="text-decoration:none;padding:6px 12px;font-size:12px;">📲 講師實作版</a>
-            <label class="select-pill">
-              <span>講師：</span>
-              <select id="globalLecturerSelect">${options}</select>
-            </label>
-            <button class="btn btn-ghost ${state.elderMode ? 'active-elder' : ''}" style="padding:6px 11px;font-size:12px;" data-action="toggle-elder">🔍 ${state.elderMode ? '標準字' : '大字版'}</button>
+      <aside class="v2-side no-print">
+        <div class="v2-side-brand">
+          <div class="v2-logo" style="background:#FAF9F6;color:#2F3A2B;">愿</div>
+          <div>
+            <div style="font-weight:700;font-size:15px;">講師愿力表</div>
+            <div style="font-size:12px;color:#D8D3C6;">管理端 · ${(global.VOW_CONFIG && global.VOW_CONFIG.year) || ''} · ${state.cloudMode === 'firebase' ? '雲端同步' : '本機試用'}</div>
           </div>
         </div>
-      </header>
+        <nav class="v2-side-nav" aria-label="管理端功能">
+          ${items.map(([v, ic, t]) => `<button type="button" class="${state.view === v ? 'on' : ''}" data-action="switch-view" data-view="${v}" ${state.view === v ? 'aria-current="page"' : ''}>${aIcon(ic)}<span>${t}</span></button>`).join('')}
+        </nav>
+        <div class="v2-side-foot">
+          <label for="adminRoleFilter">目前身分</label>
+          <select id="adminRoleFilter">
+            <option value="ALL" ${state.adminRoleFilter === 'ALL' ? 'selected' : ''}>總管理員（全部單位）</option>
+            ${UNITS.map((u) => `<option value="${u}" ${state.adminRoleFilter === u ? 'selected' : ''}>單位負責人：${u}</option>`).join('')}
+          </select>
+          <a href="./pwa.html" class="v2-side-link">${aIcon('phone')} 開啟講師實作版</a>
+        </div>
+      </aside>
     `;
   }
 
@@ -593,205 +623,236 @@
     `;
   }
 
-  function renderPrintView(lec) {
-    const overall = computeLecturerStats(lec);
+  function lecturersForPrint() {
+    const all = getLecturers();
+    if (state.printTarget === 'SELECTED') return all.filter((l) => state.adminSelected[l.id]);
+    if (state.printTarget === 'BLANK') return [{}];
+    const one = all.find((l) => l.id === state.printTarget) || getActiveLecturer();
+    return one ? [one] : [];
+  }
+
+  function printHtml() {
+    const list = lecturersForPrint();
+    const blank = state.printTarget === 'BLANK';
+    const copies = blank ? Math.max(1, Math.min(50, Number(state.printCopies) || 1)) : 1;
+    let html = '';
+    for (let i = 0; i < copies; i++) html += global.VowPrint.render(list, { layout: state.printLayout, blank });
+    return html;
+  }
+
+  function renderPrintView() {
+    const all = getLecturers();
+    const selectedCount = all.filter((l) => state.adminSelected[l.id]).length;
+    if (state.printTarget === 'SELECTED' && !selectedCount) state.printTarget = (getActiveLecturer() || {}).id || 'BLANK';
+    const lay = state.printLayout;
+    const blank = state.printTarget === 'BLANK';
+    const previewList = lecturersForPrint();
+    const previewHtml = global.VowPrint.render(previewList.slice(0, 3), { layout: lay, blank });
     return `
-      <div class="stack">
-        <div class="zen-card row-between no-print">
-          <div>
-            <strong>🖨️ 法會母堂呈表專用排版（A4 橫式列印格式）</strong>
-            <div class="text-xs" style="color:var(--muted);">可切換為「目前講師資料版」或「空白手寫紙本模板（供法會現場發放）」。</div>
-          </div>
-          <div class="row-wrap">
-            <button type="button" class="btn ${!state.printBlankMode ? 'btn-primary' : 'btn-outline'}" data-action="set-print-mode" data-blank="false">📄 目前講師資料版</button>
-            <button type="button" class="btn ${state.printBlankMode ? 'btn-primary' : 'btn-outline'}" data-action="set-print-mode" data-blank="true">📝 空白手寫紙本模板</button>
-            <button type="button" class="btn btn-dark" data-action="do-print">🖨️ 列印 / PDF</button>
-          </div>
-        </div>
-
-        <div class="print-sheet">
-          <div style="text-align:center;border-bottom:2px solid var(--moss);padding-bottom:12px;margin-bottom:14px;">
-            <div style="font-size:12px;color:var(--muted);letter-spacing:2px;">2026 年度法會呈表專用</div>
-            <h1 style="margin:4px 0;font-size:22px;color:var(--text);">講 師 精 進 愿 力 表（紙電雙軌呈表版）</h1>
-            <div class="row-wrap" style="justify-content:center;font-size:13px;gap:20px;">
-              <span><strong>所屬單位：</strong>${state.printBlankMode ? '＿＿＿＿＿＿＿＿' : esc(lec.unit)}</span>
-              <span><strong>立愿講師：</strong>${state.printBlankMode ? '＿＿＿＿＿＿＿＿' : esc(lec.name)}</span>
-              <span><strong>填報形式：</strong>${state.printBlankMode ? '□ 電子版列印　□ 現場手寫紙本' : (lec.inputMode === 'digital' ? '☑ 電子版列印呈表' : '☑ 紙本立愿建檔')}</span>
-              <span><strong>總評比：</strong>${state.printBlankMode ? '☆☆☆☆☆' : `${overall.starText} (${overall.stars.toFixed(1)}星 / ${overall.rate}%)`}</span>
-            </div>
-          </div>
-
-          ${renderClassicTableHTML(lec, state.printBlankMode)}
-
-          <div class="print-footer-grid">
-            <div style="border:1px solid var(--border-strong);border-radius:10px;padding:10px;">
-              <strong>📱 專屬綁定碼：${state.printBlankMode ? 'VOW-______' : esc(lec.bindCode || lec.id)}</strong>
-              <div style="color:var(--muted);margin-top:4px;">法會呈表後，平時每月可透過講師愿力表 LINE 官方帳號自由更新進度與心得。</div>
-            </div>
-            <div style="border:1px solid var(--border-strong);border-radius:10px;padding:10px;">
-              <strong>點傳師 / 單位負責人慈悲勉勵：</strong>
-            </div>
-            <div style="border:1px solid var(--border-strong);border-radius:10px;padding:10px;display:flex;flex-direction:column;justify-content:space-between;">
-              <strong>立愿講師親筆簽名（呈上母堂）：</strong>
-              <div style="text-align:right;color:var(--muted);">簽名：＿＿＿＿＿＿　2026 年 ＿ 月 ＿ 日</div>
-            </div>
-          </div>
+      <div class="v2-adm-head">
+        <div>
+          <div class="v2-label">法會呈表 · A4</div>
+          <h1 class="v2-adm-h1">呈表列印</h1>
         </div>
       </div>
+      <section class="v2-card no-print" style="display:flex;flex-direction:column;gap:14px;">
+        <div class="v2-printgrid">
+          <label class="v2-field">列印對象
+            <select id="printTargetSelect" class="v2-input">
+              ${selectedCount ? `<option value="SELECTED" ${state.printTarget === 'SELECTED' ? 'selected' : ''}>總覽中已勾選的 ${selectedCount} 位講師</option>` : ''}
+              <option value="BLANK" ${blank ? 'selected' : ''}>空白手寫版（法會現場發放）</option>
+              <optgroup label="單一講師">
+                ${all.map((l) => `<option value="${esc(l.id)}" ${state.printTarget === l.id ? 'selected' : ''}>${esc(l.name)}（${esc(l.unit)}）</option>`).join('')}
+              </optgroup>
+            </select>
+          </label>
+          <div class="v2-field">版型
+            <div class="v2-segtog" role="radiogroup" aria-label="列印版型">
+              <button type="button" role="radio" aria-checked="${lay === 'single'}" class="${lay === 'single' ? 'on' : ''}" data-action="set-print-layout" data-layout="single">單聯 · A4 橫</button>
+              <button type="button" role="radio" aria-checked="${lay === 'dual'}" class="${lay === 'dual' ? 'on' : ''}" data-action="set-print-layout" data-layout="dual">雙聯 · A4 直</button>
+            </div>
+          </div>
+          ${blank ? `<label class="v2-field" style="max-width:120px;">份數<input id="printCopiesInput" class="v2-input" type="number" min="1" max="50" value="${Number(state.printCopies) || 1}"></label>` : ''}
+          <button type="button" class="v2-btn v2-btn-primary" style="align-self:flex-end;" data-action="do-print">${aIcon('print')} 列印 / 存 PDF</button>
+        </div>
+        <div class="v2-label">${lay === 'dual'
+          ? '雙聯：上半張「第一聯 呈母堂」含勉勵與簽名欄，下半張「第二聯 講師留存」含綁定碼，沿虛線裁開。'
+          : '單聯：一張 A4 橫式，含實際做法、原因與考量完整欄位。'}${previewList.length > 3 ? `　預覽只顯示前 3 份，列印會輸出全部 ${previewList.length} 份。` : ''}</div>
+      </section>
+      <div class="vp-preview" id="vpPreview">${previewHtml || '<div class="v2-mute" style="padding:24px;text-align:center;">沒有可列印的講師</div>'}</div>
     `;
   }
 
   function getFilteredLecturers() {
+    const q = String(state.adminSearch || '').trim().toLowerCase();
     return getLecturers().filter((l) => {
       if (state.adminRoleFilter !== 'ALL' && l.unit !== state.adminRoleFilter) return false;
+      if (state.adminRoleFilter === 'ALL' && state.adminUnit !== 'ALL' && l.unit !== state.adminUnit) return false;
       if (state.adminModeFilter !== 'ALL' && l.inputMode !== state.adminModeFilter) return false;
       const st = computeLecturerStats(l);
       if (state.adminStarFilter === 'HIGH' && st.stars < 3.5) return false;
       if (state.adminStarFilter === 'MID' && (st.stars < 2.0 || st.stars >= 3.5)) return false;
       if (state.adminStarFilter === 'LOW' && st.stars >= 2.0) return false;
+      if (state.adminReportFilter !== 'ALL') {
+        const rs = reportStatus(l, NOW_M);
+        if (state.adminReportFilter === 'todo' && rs !== 'todo' && rs !== 'none') return false;
+        if (state.adminReportFilter === 'done' && rs !== 'done') return false;
+        if (state.adminReportFilter === 'part' && rs !== 'part') return false;
+      }
+      if (q && !(`${l.name} ${l.bindCode || ''} ${l.id}`.toLowerCase().includes(q))) return false;
       return true;
     });
   }
 
   function renderAdminView() {
+    const scope = getLecturers().filter((l) => state.adminRoleFilter === 'ALL' || l.unit === state.adminRoleFilter);
     const list = getFilteredLecturers();
-    const total = list.length;
-    const digitalCount = list.filter((l) => l.inputMode === 'digital').length;
-    const paperCount = list.filter((l) => l.inputMode === 'paper').length;
-    const avgStars = total ? (list.reduce((a, l) => a + computeLecturerStats(l).stars, 0) / total).toFixed(1) : '0.0';
-    const avgRate = total ? Math.round(list.reduce((a, l) => a + computeLecturerStats(l).rate, 0) / total) : 0;
-    const boundCount = list.filter((l) => l.lineBound).length;
+    const total = scope.length;
+    const digital = scope.filter((l) => l.inputMode === 'digital').length;
+    const reportedNow = scope.filter((l) => reportStatus(l, NOW_M) === 'done').length;
+    const anyNow = scope.filter((l) => ['done', 'part'].includes(reportStatus(l, NOW_M))).length;
+    const rateNow = total ? Math.round((anyNow / total) * 100) : 0;
+    const avgStars = total ? (scope.reduce((a, l) => a + computeLecturerStats(l).stars, 0) / total).toFixed(1) : '0.0';
+    const avgRate = total ? Math.round(scope.reduce((a, l) => a + computeLecturerStats(l).rate, 0) / total) : 0;
+    const prevM = Math.max(1, NOW_M - 1);
+    const needCare = scope.filter((l) => ['todo', 'none'].includes(reportStatus(l, NOW_M)) && ['todo', 'none'].includes(reportStatus(l, prevM))).length;
+    const bound = scope.filter((l) => l.lineBound && l.lineUid).length;
 
-    const itemsHtml = list.length === 0
-      ? `<div class="zen-card" style="text-align:center;color:var(--muted);">沒有符合篩選條件的講師資料。</div>`
-      : list
-          .map((lec) => {
-            const st = computeLecturerStats(lec);
-            const isOpen = Boolean(state.adminExpandedMap[lec.id]);
-            return `
-              <div style="border:1px solid var(--border);border-radius:18px;overflow:hidden;background:#fff;">
-                <div class="admin-lec-header" style="${isOpen ? 'border-bottom:1px solid var(--border);' : ''}" data-action="toggle-admin-row" data-id="${esc(lec.id)}">
-                  <div class="admin-lec-meta">
-                    <span class="badge badge-green" style="background:var(--moss);color:#fff;flex-shrink:0;">${esc(lec.unit)}</span>
-                    <strong style="font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(lec.name)} 講師</strong>
-                    <span class="badge ${lec.inputMode === 'digital' ? 'badge-green' : 'badge-amber'}" style="flex-shrink:0;">${lec.inputMode === 'digital' ? '電子自填' : '紙本代登'}</span>
-                    <span style="color:var(--gold);font-weight:700;font-size:13px;flex-shrink:0;">${st.starText} ${st.stars.toFixed(1)}</span>
-                    <span class="text-xs" style="color:var(--muted);flex-shrink:0;">(${st.rate}%｜${st.badge})</span>
-                  </div>
-                  <div class="admin-lec-actions">
-                    <button type="button" class="btn btn-primary" style="padding:5px 11px;font-size:12px;" data-action="jump-pwa" data-id="${esc(lec.id)}">
-                      <svg style="width:14px;height:14px;" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.5 1.5H8.25A2.25 2.25 0 006 3.75v16.5a2.25 2.25 0 002.25 2.25h7.5A2.25 2.25 0 0018 20.25V3.75a2.25 2.25 0 00-2.25-2.25H13.5m-3 0V3h3V1.5m-3 0h3m-3 18.75h3"/></svg>
-                      <span>檢視</span>
-                    </button>
-                    <span class="chevron-btn" title="${isOpen ? '收合' : '展開'}">
-                      <svg class="chevron-icon ${isOpen ? 'open' : ''}" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5"/></svg>
-                    </span>
-                  </div>
-                </div>
-                ${isOpen ? `<div style="padding:12px;">${renderClassicTableHTML(lec, false)}</div>` : ''}
-              </div>
-            `;
-          })
-          .join('');
+    const units = (state.adminRoleFilter === 'ALL' ? UNITS : [state.adminRoleFilter]).map((u) => {
+      const inU = scope.filter((l) => l.unit === u);
+      const ok = inU.filter((l) => ['done', 'part'].includes(reportStatus(l, NOW_M))).length;
+      const r = inU.length ? Math.round((ok / inU.length) * 100) : 0;
+      return `
+        <div class="v2-unitbar">
+          <div class="v2-row" style="font-size:14px;"><span>${esc(u)}</span><span><strong>${r}%</strong><span class="v2-mute"> · ${ok}/${inU.length}</span></span></div>
+          <div class="v2-bar" style="height:8px;"><i style="width:${r}%;background:${r < 50 ? '#B8902F' : '#7C8B74'};"></i></div>
+        </div>`;
+    }).join('');
+
+    const STATUS = {
+      done: ['已回報', 'st-done'],
+      part: ['部分回報', 'st-part'],
+      todo: ['未回報', 'st-todo'],
+      none: ['未設定目標', 'st-none']
+    };
+    const selectedIds = list.filter((l) => state.adminSelected[l.id]).map((l) => l.id);
+    const allChecked = list.length > 0 && selectedIds.length === list.length;
+
+    const rows = list.map((lec) => {
+      const st = computeLecturerStats(lec);
+      const rs = reportStatus(lec, NOW_M);
+      const isOpen = Boolean(state.adminExpandedMap[lec.id]);
+      const sel = Boolean(state.adminSelected[lec.id]);
+      return `
+        <div class="v2-trow ${sel ? 'sel' : ''}">
+          <span><input type="checkbox" class="v2-check" data-select-id="${esc(lec.id)}" ${sel ? 'checked' : ''} aria-label="選取 ${esc(lec.name)}"></span>
+          <span class="v2-tname">
+            <b>${esc(lec.name)}</b>
+            <small>${esc(lec.bindCode || lec.id)} · ${lec.lineBound && lec.lineUid ? 'LINE 已綁定' : 'LINE 未綁定'}</small>
+          </span>
+          <span>${esc(lec.unit)}</span>
+          <span><span class="v2-tag ${lec.inputMode === 'digital' ? 'tg-digital' : 'tg-paper'}">${lec.inputMode === 'digital' ? '電子自填' : '紙本代登'}</span></span>
+          <span class="v2-tstar">★ ${st.stars.toFixed(1)}</span>
+          <span class="v2-trate"><span class="v2-bar"><i style="width:${st.rate}%"></i></span><b>${st.rate}%</b></span>
+          <span><span class="v2-tag ${STATUS[rs][1]}">${STATUS[rs][0]}</span></span>
+          <span class="v2-tact">
+            <button type="button" class="v2-tbtn" data-action="admin-remind" data-id="${esc(lec.id)}">提醒</button>
+            <button type="button" class="v2-tbtn" data-action="toggle-admin-row" data-id="${esc(lec.id)}" aria-expanded="${isOpen}">${isOpen ? '收合' : '明細'}</button>
+            <button type="button" class="v2-tbtn" data-action="jump-pwa" data-id="${esc(lec.id)}" aria-label="以講師視角檢視 ${esc(lec.name)}">${aIcon('phone')}</button>
+          </span>
+        </div>
+        ${isOpen ? `<div class="v2-tdetail">${renderClassicTableHTML(lec, false)}</div>` : ''}`;
+    }).join('');
+
+    const unitChips = state.adminRoleFilter === 'ALL'
+      ? `<div class="v2-chips" role="group" aria-label="單位">
+          ${['ALL', ...UNITS].map((u) => `<button type="button" class="${state.adminUnit === u ? 'on' : ''}" aria-pressed="${state.adminUnit === u}" data-action="admin-unit" data-unit="${u}">${u === 'ALL' ? '全部單位' : u}</button>`).join('')}
+        </div>`
+      : `<span class="v2-tag tg-digital" style="font-size:13px;">${esc(state.adminRoleFilter)}</span>`;
 
     return `
-      <div class="stack">
-        <div class="zen-card row-between">
-          <div class="row-wrap" style="gap:14px;">
-            <div>
-              <label class="text-xs" style="font-weight:700;display:block;margin-bottom:3px;color:var(--muted);">管理端分權角色 (RBAC)：</label>
-              <select id="adminRoleFilter">
-                <option value="ALL" ${state.adminRoleFilter === 'ALL' ? 'selected' : ''}>👑 總管理員（全道場單位）</option>
-                <option value="台北一區" ${state.adminRoleFilter === '台北一區' ? 'selected' : ''}>📍 單位負責人：台北一區</option>
-                <option value="台北二區" ${state.adminRoleFilter === '台北二區' ? 'selected' : ''}>📍 單位負責人：台北二區</option>
-                <option value="教學組" ${state.adminRoleFilter === '教學組' ? 'selected' : ''}>📍 單位負責人：教學組</option>
-                <option value="成全組" ${state.adminRoleFilter === '成全組' ? 'selected' : ''}>📍 單位負責人：成全組</option>
-              </select>
-            </div>
-            <div>
-              <label class="text-xs" style="font-weight:700;display:block;margin-bottom:3px;color:var(--muted);">立愿方式：</label>
-              <select id="adminModeFilter">
-                <option value="ALL" ${state.adminModeFilter === 'ALL' ? 'selected' : ''}>全部（電子＋紙本）</option>
-                <option value="digital" ${state.adminModeFilter === 'digital' ? 'selected' : ''}>📱 電子版自填</option>
-                <option value="paper" ${state.adminModeFilter === 'paper' ? 'selected' : ''}>📝 紙本版代登</option>
-              </select>
-            </div>
-            <div>
-              <label class="text-xs" style="font-weight:700;display:block;margin-bottom:3px;color:var(--muted);">五星評比：</label>
-              <select id="adminStarFilter">
-                <option value="ALL" ${state.adminStarFilter === 'ALL' ? 'selected' : ''}>全部星級</option>
-                <option value="HIGH" ${state.adminStarFilter === 'HIGH' ? 'selected' : ''}>★ 3.5 星以上</option>
-                <option value="MID" ${state.adminStarFilter === 'MID' ? 'selected' : ''}>★ 2.0 ～ 3.4 星</option>
-                <option value="LOW" ${state.adminStarFilter === 'LOW' ? 'selected' : ''}>★ 2.0 星以下</option>
-              </select>
-            </div>
-          </div>
-          <button type="button" class="btn btn-primary" data-action="export-csv">📥 匯出報表</button>
+      <div class="v2-adm-head">
+        <div>
+          <div class="v2-label">${(global.VOW_CONFIG && global.VOW_CONFIG.year) || ''} 年度 · 統計至 ${NOW_M} 月</div>
+          <h1 class="v2-adm-h1">${state.adminRoleFilter === 'ALL' ? '各單位總覽' : `${esc(state.adminRoleFilter)} 總覽`}</h1>
         </div>
-
-        <div class="kpi-grid">
-          <div class="zen-card">
-            <div class="text-xs" style="color:var(--muted);">篩選單位立愿人數</div>
-            <div class="kpi-num">${total} <span style="font-size:13px;font-weight:400;">位講師</span></div>
-            <div class="text-xs" style="color:var(--moss-dark);">100% 完成母堂呈表建檔</div>
-          </div>
-          <div class="zen-card">
-            <div class="text-xs" style="color:var(--muted);">紙電雙軌比例</div>
-            <div class="kpi-num" style="font-size:18px;margin:10px 0;">📱 ${digitalCount} 人 ／ 📝 ${paperCount} 人</div>
-            <div class="text-xs" style="color:var(--muted);">電子自填 vs 年長紙本代登</div>
-          </div>
-          <div class="zen-card">
-            <div class="text-xs" style="color:var(--muted);">單位平均五星評比</div>
-            <div class="kpi-num" style="color:var(--gold);">★ ${avgStars} <span style="font-size:13px;font-weight:400;color:var(--muted);">/ 5.0</span></div>
-            <div class="text-xs" style="color:var(--muted);">平均達成率：${avgRate}%</div>
-          </div>
-          <div class="zen-card">
-            <div class="text-xs" style="color:var(--muted);">LINE 綁定人數</div>
-            <div class="kpi-num" style="color:var(--moss);">${boundCount} / ${total}</div>
-            <div class="text-xs" style="color:var(--muted);">支援點對點單人 Push</div>
-          </div>
-        </div>
-
-        <div class="zen-card stack">
-          <div class="row-between">
-            <div>
-              <h3 style="margin:0;font-size:16px;">📋 各單位講師愿力目標、五星評比與 1~12 月進度總覽</h3>
-              <p class="text-xs" style="margin:3px 0 0;color:var(--muted);">點擊任一講師列即可收合或展開完整 1~12 月進度明細表。</p>
-            </div>
-            <div class="row-wrap">
-              <button type="button" class="btn btn-outline" style="padding:5px 12px;font-size:12px;" data-action="expand-all-admin">▾ 全部展開</button>
-              <button type="button" class="btn btn-outline" style="padding:5px 12px;font-size:12px;" data-action="collapse-all-admin">▴ 全部收合</button>
-            </div>
-          </div>
-          <div class="stack" style="gap:10px;">${itemsHtml}</div>
+        <div class="v2-adm-actions">
+          <button type="button" class="v2-btn v2-btn-line" data-action="export-csv">${aIcon('down')} 匯出 CSV（Excel 可開）</button>
+          <button type="button" class="v2-btn v2-btn-primary" data-action="switch-view" data-view="paper">${aIcon('plus')} 紙本代登</button>
         </div>
       </div>
+
+      <div class="v2-kpis">
+        <div class="v2-kpi"><span>立愿講師</span><b>${total} <small>位</small></b><em>電子 ${digital} · 紙本代登 ${total - digital}</em></div>
+        <div class="v2-kpi"><span>${NOW_M} 月回報率</span><b style="color:#3F4D39;">${rateNow}<small>%</small></b><div class="v2-bar" style="margin-top:8px;"><i style="width:${rateNow}%"></i></div><em>全部回報 ${reportedNow} 位</em></div>
+        <div class="v2-kpi"><span>平均星級</span><b style="color:#8A6A1C;">★ ${avgStars}</b><em>平均達成率 ${avgRate}% · LINE 綁定 ${bound}/${total}</em></div>
+        <div class="v2-kpi"><span>需要關心</span><b style="color:#8F3F22;">${needCare} <small>位</small></b><em>${prevM === NOW_M ? '本月' : `${prevM}、${NOW_M} 月`}都未回報</em></div>
+      </div>
+
+      <section class="v2-card" style="display:flex;flex-direction:column;gap:12px;">
+        <h2 style="margin:0;font-size:15px;">各單位 ${NOW_M} 月回報率</h2>
+        <div class="v2-unitgrid">${units}</div>
+      </section>
+
+      <section class="v2-card v2-tablecard">
+        <div class="v2-filters">
+          <div class="v2-search">${aIcon('search')}<input id="adminSearch" type="search" placeholder="搜尋講師或綁定碼" aria-label="搜尋講師或綁定碼" value="${esc(state.adminSearch)}"></div>
+          ${unitChips}
+          <div class="v2-filters-r">
+            <select id="adminReportFilter" aria-label="本月回報狀態">
+              <option value="ALL" ${state.adminReportFilter === 'ALL' ? 'selected' : ''}>${NOW_M} 月：全部狀態</option>
+              <option value="todo" ${state.adminReportFilter === 'todo' ? 'selected' : ''}>未回報</option>
+              <option value="part" ${state.adminReportFilter === 'part' ? 'selected' : ''}>部分回報</option>
+              <option value="done" ${state.adminReportFilter === 'done' ? 'selected' : ''}>已回報</option>
+            </select>
+            <select id="adminModeFilter" aria-label="立愿方式">
+              <option value="ALL" ${state.adminModeFilter === 'ALL' ? 'selected' : ''}>電子＋紙本</option>
+              <option value="digital" ${state.adminModeFilter === 'digital' ? 'selected' : ''}>電子自填</option>
+              <option value="paper" ${state.adminModeFilter === 'paper' ? 'selected' : ''}>紙本代登</option>
+            </select>
+            <select id="adminStarFilter" aria-label="星級">
+              <option value="ALL" ${state.adminStarFilter === 'ALL' ? 'selected' : ''}>全部星級</option>
+              <option value="HIGH" ${state.adminStarFilter === 'HIGH' ? 'selected' : ''}>3.5 星以上</option>
+              <option value="MID" ${state.adminStarFilter === 'MID' ? 'selected' : ''}>2.0～3.4 星</option>
+              <option value="LOW" ${state.adminStarFilter === 'LOW' ? 'selected' : ''}>2.0 星以下</option>
+            </select>
+          </div>
+        </div>
+
+        ${selectedIds.length ? `
+        <div class="v2-bulk">
+          <strong>已選 ${selectedIds.length} 位</strong>
+          <span class="v2-bulk-sep"></span>
+          <span class="v2-mute" style="font-size:13px;">列印版型</span>
+          <div class="v2-segtog" role="radiogroup" aria-label="列印版型">
+            <button type="button" role="radio" aria-checked="${state.printLayout === 'single'}" class="${state.printLayout === 'single' ? 'on' : ''}" data-action="set-print-layout" data-layout="single">單聯 · A4 橫</button>
+            <button type="button" role="radio" aria-checked="${state.printLayout === 'dual'}" class="${state.printLayout === 'dual' ? 'on' : ''}" data-action="set-print-layout" data-layout="dual">雙聯 · A4 直</button>
+          </div>
+          <div class="v2-bulk-r">
+            <button type="button" class="v2-btn v2-btn-text" data-action="clear-select">取消選取</button>
+            <button type="button" class="v2-btn v2-btn-line" data-action="bulk-remind">LINE 提醒</button>
+            <button type="button" class="v2-btn v2-btn-line" data-action="bulk-preview">預覽</button>
+            <button type="button" class="v2-btn v2-btn-primary" data-action="bulk-print">${aIcon('print')} 列印 ${selectedIds.length} 份</button>
+          </div>
+        </div>` : ''}
+
+        <div class="v2-tscroll">
+          <div class="v2-table">
+            <div class="v2-thead">
+              <span><input type="checkbox" class="v2-check" id="adminSelectAll" ${allChecked ? 'checked' : ''} aria-label="全選目前清單"></span>
+              <span>講師</span><span>單位</span><span>立愿方式</span><span>星級</span><span>年度達成率</span><span>${NOW_M} 月回報</span><span style="text-align:right;">操作</span>
+            </div>
+            ${rows || '<div class="v2-mute" style="padding:28px;text-align:center;">沒有符合條件的講師</div>'}
+          </div>
+        </div>
+        <div class="v2-tfoot"><span>顯示 ${list.length} / ${total} 位</span>${Object.keys(state.adminExpandedMap).some((k) => state.adminExpandedMap[k]) ? '<button type="button" class="v2-btn v2-btn-text" data-action="collapse-all-admin">全部收合明細</button>' : ''}</div>
+      </section>
     `;
   }
 
   function renderMobileBottomNav() {
-    return `
-      <nav class="bottom-nav no-print" aria-label="手機功能導覽">
-        <button type="button" class="bottom-nav-btn ${state.view === 'pwa' ? 'active' : ''}" data-action="switch-view" data-view="pwa">
-          <svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1v-9.5z"/></svg>
-          <span>愿力表</span>
-        </button>
-        <button type="button" class="bottom-nav-btn ${state.view === 'paper' ? 'active' : ''}" data-action="switch-view" data-view="paper">
-          <svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z"/></svg>
-          <span>紙本代登</span>
-        </button>
-        <button type="button" class="bottom-nav-btn ${state.view === 'print' ? 'active' : ''}" data-action="switch-view" data-view="print">
-          <svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6.72 13.829c-.24.03-.48.062-.72.096m.72-.096a42.415 42.415 0 0110.56 0m-10.56 0L6.34 18m10.94-4.171c.24.03.48.062.72.096m-.72-.096L17.66 18m0 0l.229 2.523a1.125 1.125 0 01-1.12 1.227H7.231c-.662 0-1.18-.568-1.12-1.227L6.34 18m11.318 0h1.091A2.25 2.25 0 0021 15.75V9.456c0-1.081-.768-2.015-1.837-2.175a48.055 48.055 0 00-1.913-.247M6.34 18H5.25A2.25 2.25 0 013 15.75V9.456c0-1.081.768-2.015 1.837-2.175a48.041 48.041 0 011.913-.247m10.5 0a48.536 48.536 0 00-10.5 0m10.5 0V3.375c0-.621-.504-1.125-1.125-1.125h-8.25c-.621 0-1.125.504-1.125 1.125v3.659"/></svg>
-          <span>呈表列印</span>
-        </button>
-        <button type="button" class="bottom-nav-btn ${state.view === 'admin' ? 'active' : ''}" data-action="switch-view" data-view="admin">
-          <svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z"/></svg>
-          <span>管理總覽</span>
-        </button>
-      </nav>
-    `;
+    return '';
   }
-
   function renderAddModal(lec) {
     const goalOptions = (lec.goals || [])
       .map((g, i) => `<option value="${esc(g.id)}">掛載於目標 ${i + 1}：${esc(g.title)}</option>`)
@@ -863,20 +924,57 @@
     const app = document.getElementById('app');
     const lec = getActiveLecturer();
     let mainHtml = '';
-    if (state.view === 'pwa') mainHtml = renderPwaView(lec);
-    else if (state.view === 'paper') mainHtml = renderPaperView();
-    else if (state.view === 'print') mainHtml = renderPrintView(lec);
-    else if (state.view === 'admin') mainHtml = renderAdminView();
+    if (state.view === 'pwa') mainHtml = `<div class="container">${renderPwaView(lec)}</div>`;
+    else if (state.view === 'paper') mainHtml = `<div class="container">${renderPaperView()}</div>`;
+    else if (state.view === 'print') mainHtml = renderPrintView();
+    else mainHtml = renderAdminView();
+
+    const searchEl = document.getElementById('adminSearch');
+    const hadSearchFocus = searchEl && document.activeElement === searchEl;
+    const caret = hadSearchFocus ? searchEl.selectionStart : 0;
 
     app.innerHTML = `
-      ${renderTopbar(lec)}
-      <main class="container">${mainHtml}</main>
-      ${renderMobileBottomNav()}
+      <div class="v2 v2-adm">
+        ${renderTopbar(lec)}
+        <main class="v2-adm-main">${state.view === 'pwa' ? renderDemoLecturerPicker() : ''}${mainHtml}</main>
+      </div>
       ${renderAddModal(lec)}
     `;
     bindEvents();
+    fitPreview();
+    if (hadSearchFocus) {
+      const s = document.getElementById('adminSearch');
+      if (s) { s.focus(); s.setSelectionRange(caret, caret); }
+    }
   }
 
+  function renderDemoLecturerPicker() {
+    const list = getLecturers();
+    return `
+      <div class="v2-adm-head no-print">
+        <div><div class="v2-label">以講師視角預覽（示範）</div><h1 class="v2-adm-h1">講師端示範</h1></div>
+        <label class="v2-field" style="min-width:240px;">檢視講師
+          <select id="globalLecturerSelect" class="v2-input">
+            ${list.map((l) => `<option value="${esc(l.id)}" ${l.id === state.activeLecturerId ? 'selected' : ''}>${esc(l.name)}（${esc(l.unit)}｜${l.inputMode === 'digital' ? '電子' : '紙本'}）</option>`).join('')}
+          </select>
+        </label>
+      </div>`;
+  }
+
+  function fitPreview() {
+    const box = document.getElementById('vpPreview');
+    if (!box) return;
+    const sheets = box.querySelectorAll('.vp-sheet');
+    const sheetPx = state.printLayout === 'dual' ? 794 : 1123;
+    const z = Math.min(1, (box.clientWidth - 32) / sheetPx);
+    sheets.forEach((s) => { s.style.zoom = String(z); });
+  }
+
+  async function remindLecturer(lec) {
+    if (!lec.lineBound || !lec.lineUid) return { ok: false, reason: 'unbound' };
+    const res = await global.VowStore.sendSinglePush(lec.lineUid, `${lec.name} 講師吉祥，${NOW_M} 月的愿力表還有項目尚未回報，花一分鐘記錄一下吧。`, { kind: 'reminder', lecturerId: lec.id, month: NOW_M });
+    return res;
+  }
   function mutateKr(goalId, krId, updater, toastMsg) {
     const lec = getActiveLecturer();
     const goal = (lec.goals || []).find((g) => g.id === goalId);
@@ -944,7 +1042,38 @@
       };
     }
 
-    ['adminRoleFilter', 'adminModeFilter', 'adminStarFilter'].forEach((id) => {
+    let searchTimer = null;
+    const search = document.getElementById('adminSearch');
+    if (search) {
+      search.oninput = (e) => {
+        state.adminSearch = e.target.value;
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(render, 250);
+      };
+    }
+    root.querySelectorAll('input[data-select-id]').forEach((cb) => {
+      cb.onchange = (e) => {
+        if (e.target.checked) state.adminSelected[cb.dataset.selectId] = true;
+        else delete state.adminSelected[cb.dataset.selectId];
+        render();
+      };
+    });
+    const selAll = document.getElementById('adminSelectAll');
+    if (selAll) {
+      selAll.onchange = (e) => {
+        getFilteredLecturers().forEach((l) => {
+          if (e.target.checked) state.adminSelected[l.id] = true;
+          else delete state.adminSelected[l.id];
+        });
+        render();
+      };
+    }
+    const pt = document.getElementById('printTargetSelect');
+    if (pt) pt.onchange = (e) => { state.printTarget = e.target.value; render(); };
+    const pc = document.getElementById('printCopiesInput');
+    if (pc) pc.onchange = (e) => { state.printCopies = Math.max(1, Math.min(50, Number(e.target.value) || 1)); };
+
+    ['adminRoleFilter', 'adminModeFilter', 'adminStarFilter', 'adminReportFilter'].forEach((id) => {
       const el = document.getElementById(id);
       if (el) {
         el.onchange = (e) => {
@@ -1246,11 +1375,49 @@
         document.getElementById('paperKr2Action').value = '每月安排1次道親家訪關懷';
         document.getElementById('paperKr2Reason').value = '帶動道親回佛堂參班研究';
         showToast('已帶入手寫紙本範例資料');
-      } else if (action === 'set-print-mode') {
-        state.printBlankMode = btn.dataset.blank === 'true';
+      } else if (action === 'set-print-layout') {
+        state.printLayout = btn.dataset.layout === 'dual' ? 'dual' : 'single';
         render();
       } else if (action === 'do-print') {
-        global.print();
+        const html = printHtml();
+        if (!html) { showToast('沒有可列印的講師'); return; }
+        global.VowPrint.print(html, state.printLayout);
+      } else if (action === 'admin-unit') {
+        state.adminUnit = btn.dataset.unit;
+        render();
+      } else if (action === 'clear-select') {
+        state.adminSelected = {};
+        render();
+      } else if (action === 'bulk-print') {
+        const list = getLecturers().filter((l) => state.adminSelected[l.id]);
+        if (!list.length) return;
+        global.VowPrint.print(global.VowPrint.render(list, { layout: state.printLayout, blank: false }), state.printLayout);
+      } else if (action === 'bulk-preview') {
+        state.printTarget = 'SELECTED';
+        state.view = 'print';
+        render();
+        global.scrollTo({ top: 0 });
+      } else if (action === 'admin-remind') {
+        const lec = getLecturers().find((l) => l.id === btn.dataset.id);
+        if (!lec) return;
+        btn.disabled = true;
+        const res = await remindLecturer(lec);
+        btn.disabled = false;
+        if (res.reason === 'unbound') showToast(`${lec.name} 尚未綁定 LINE，請改用電話或當面提醒`);
+        else if (res.simulated) showToast(`（本機試用）已模擬提醒 ${lec.name}`);
+        else showToast(res.ok ? `已用 LINE 提醒 ${lec.name}` : `提醒 ${lec.name} 失敗，請稍後再試`);
+      } else if (action === 'bulk-remind') {
+        const list = getLecturers().filter((l) => state.adminSelected[l.id]);
+        let sent = 0;
+        let unbound = 0;
+        let failed = 0;
+        for (const lec of list) {
+          const res = await remindLecturer(lec);
+          if (res.reason === 'unbound') unbound += 1;
+          else if (res.ok || res.simulated) sent += 1;
+          else failed += 1;
+        }
+        showToast(`已提醒 ${sent} 位${unbound ? `，${unbound} 位未綁定 LINE` : ''}${failed ? `，${failed} 位失敗` : ''}`);
       } else if (action === 'toggle-admin-row') {
         const id = btn.dataset.id;
         state.adminExpandedMap[id] = !state.adminExpandedMap[id];

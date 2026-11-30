@@ -82,7 +82,8 @@
     const full = Math.floor(stars);
     const half = (stars % 1) >= 0.5 ? 1 : 0;
     const empty = 5 - full - half;
-    const starText = '★'.repeat(full) + (half ? '☆' : '') + '☆'.repeat(empty);
+    // 半顆星改用「½」，避免與空心星 ☆ 混淆
+    const starText = '★'.repeat(full) + (half ? '½' : '') + '☆'.repeat(empty);
     return { stars, starText, badge, hasHalf: half === 1 };
   }
 

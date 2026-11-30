@@ -168,16 +168,21 @@
   /**
    * 單人 Push API（僅針對單一講師發送星級小卡或提醒，不做群發推播）
    */
-  async function sendSinglePush(toLineUserId, messageText) {
+  async function sendSinglePush(toLineUserId, messageText, extra) {
     if (!cfg.lineWorkerUrl) {
       return { ok: false, simulated: true };
     }
-    const res = await fetch(`${cfg.lineWorkerUrl.replace(/\/$/, '')}/line/push`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ toLineUserId, messageText })
-    });
-    return { ok: res.ok, simulated: false };
+    try {
+      // extra：{ kind: 'reminder' | 'stars', lecturerId, month } → 由 Worker 讀取講師資料後組成 Flex 卡片
+      const res = await fetch(`${cfg.lineWorkerUrl.replace(/\/$/, '')}/line/push`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ toLineUserId, messageText, ...(extra || {}) })
+      });
+      return { ok: res.ok, simulated: false };
+    } catch {
+      return { ok: false, simulated: false };
+    }
   }
 
   global.VowStore = {

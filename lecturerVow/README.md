@@ -26,3 +26,12 @@
      - `FIREBASE_CLIENT_EMAIL`、`FIREBASE_PRIVATE_KEY`（新 Firebase 專案服務帳戶）
      - `ALLOWED_ORIGIN`（例如 `https://<username>.github.io`）
    - 部署後將 Worker URL 與 Channel ID（及選填 `liffId`）填入 `config.js`。
+
+## UI v2（2026-12 改版）
+- **講師手機版 `pwa.html`**：總覽（真實半星、本月待回報提示）、月度回報（月份狀態點、各型態 44px 以上按鈕、「⋯」收納刪除）、新增關鍵成果（衡量型態說明卡）、首次啟用（LINE 登入／綁定碼／直接建立）。
+- **長輩大字版**：回報改為「一次一項」大按鈕流程，設定記在本機（`vow_elder_mode_v2`）。
+- **管理端 `index.html`**：側邊選單、本月回報率與「需要關心」、各單位回報率、講師表格（搜尋／單位／回報狀態篩選）、勾選後批次列印或 LINE 提醒。支援 `?view=admin|paper|print|pwa`。
+- **呈表列印 `print.js`**（講師端與管理端共用）：單聯 A4 橫式、雙聯 A4 直式（第一聯呈母堂／第二聯講師留存＋裁切線），皆有帶入資料版與空白手寫版（可設份數）。
+- **LINE Bot `worker/worker.js`**：回覆改為 Flex 卡片（星級卡、本月回報卡、綁定歡迎卡、說明卡）＋快速回覆；關鍵字「回報」「星級」「呈表」「怎麼用」；加好友自動歡迎；`LINE_MESSAGING_SECRET` 設定後驗證 Webhook 簽章；管理端提醒以 `kind:'reminder'` 由 Worker 讀 Firebase 組 Flex 卡，且只推給該講師本人綁定的 LINE。
+  - 新增選填變數：`APP_URL`（預設 `${ALLOWED_ORIGIN}/publishHTML/lecturerVow/pwa.html`）、`FIREBASE_DATABASE_URL`、`VOW_ROOT`。
+- **圖文選單**：新圖 `assets/rich-menu.png`（2500×1686）與區塊定義 `worker/richmenu.json`，執行 `LINE_MESSAGING_TOKEN=xxx worker/setup-richmenu.sh` 套用。

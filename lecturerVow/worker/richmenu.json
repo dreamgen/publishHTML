@@ -1,0 +1,12 @@
+{
+  "size": { "width": 2500, "height": 1686 },
+  "selected": true,
+  "name": "講師愿力表 v2（2026-12）",
+  "chatBarText": "功能選單",
+  "areas": [
+    { "bounds": { "x": 0, "y": 0, "width": 1250, "height": 1686 }, "action": { "type": "uri", "label": "本月回報", "uri": "https://dreamgen.github.io/publishHTML/lecturerVow/pwa.html?tab=monthly" } },
+    { "bounds": { "x": 1250, "y": 0, "width": 1250, "height": 843 }, "action": { "type": "uri", "label": "我的愿力表", "uri": "https://dreamgen.github.io/publishHTML/lecturerVow/pwa.html?tab=overview" } },
+    { "bounds": { "x": 1250, "y": 843, "width": 625, "height": 843 }, "action": { "type": "uri", "label": "新增目標", "uri": "https://dreamgen.github.io/publishHTML/lecturerVow/pwa.html?tab=new" } },
+    { "bounds": { "x": 1875, "y": 843, "width": 625, "height": 843 }, "action": { "type": "uri", "label": "呈表列印", "uri": "https://dreamgen.github.io/publishHTML/lecturerVow/pwa.html?tab=print" } }
+  ]
+}

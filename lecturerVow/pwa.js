@@ -1,30 +1,78 @@
-/* 講師愿力表系統 — 實作版講師 PWA (禪意留白追蹤風 + 手機/電腦自適應) */
+/* 講師愿力表系統 — 講師個人 PWA（UI v2：2026-12 改版）
+ * 總覽 / 月度回報 / 新增關鍵成果 / 呈表列印，含長輩大字版（一次一項）
+ */
 (function (global) {
   'use strict';
 
   const { computeKrProgress, computeGoalStats, computeLecturerStats } = global.VowEngine;
   const MY_ID_KEY = 'vow_my_lecturer_id_v1';
+  const ELDER_KEY = 'vow_elder_mode_v2';
+  const YEAR = (global.VOW_CONFIG && global.VOW_CONFIG.year) || new Date().getFullYear();
+  const NOW_M = new Date().getMonth() + 1;
+  const UNITS = ['台北一區', '台北二區', '教學組', '成全組'];
 
   const urlTab = new URLSearchParams(global.location.search).get('tab');
   const state = {
     myId: localStorage.getItem(MY_ID_KEY) || '',
-    tab: ['overview', 'monthly', 'new', 'print'].includes(urlTab) ? urlTab : 'monthly',
+    tab: ['overview', 'monthly', 'new', 'print'].includes(urlTab) ? urlTab : 'overview',
     activeGoalIndex: 0,
-    activeMonth: new Date().getMonth() + 1,
+    activeMonth: NOW_M,
     openReflectionIds: {},
-    elderMode: false,
+    elderMode: localStorage.getItem(ELDER_KEY) === '1',
+    elderStep: 0,
+    printLayout: 'single',
     cloudMode: 'local',
     cloudUid: null
   };
 
   let toastTimer = null;
 
+  /* ---------------- helpers ---------------- */
   function esc(str) {
     return String(str ?? '')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
+  }
+
+  const ICON = {
+    check: '<path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>',
+    home: '<path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1v-9.5z"/>',
+    cal: '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path stroke-linecap="round" d="M8 3v4M16 3v4M3.5 10h17"/>',
+    plus: '<path stroke-linecap="round" d="M12 5v14M5 12h14"/>',
+    print: '<path stroke-linecap="round" stroke-linejoin="round" d="M7 9V3.5h10V9M7 17H5a2 2 0 01-2-2v-4a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2h-2M7 14h10v6.5H7z"/>',
+    edit: '<path stroke-linecap="round" stroke-linejoin="round" d="M16.9 4.6l2.5 2.5M4 20l4.2-.9L19.1 8.2a1.8 1.8 0 000-2.5l-.8-.8a1.8 1.8 0 00-2.5 0L4.9 15.8 4 20z"/>',
+    right: '<path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>',
+    left: '<path stroke-linecap="round" stroke-linejoin="round" d="M15 5l-7 7 7 7"/>',
+    swap: '<path stroke-linecap="round" stroke-linejoin="round" d="M16 4l4 4-4 4M20 8H8M8 20l-4-4 4-4M4 16h12"/>',
+    chat: '<path stroke-linecap="round" stroke-linejoin="round" d="M4 5h16v11H9l-5 4z"/>',
+    mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path stroke-linecap="round" d="M5 11a7 7 0 0014 0M12 18v3"/>',
+    line: '<path stroke-linejoin="round" d="M12 4C7 4 3 7.2 3 11.2c0 3.6 3.2 6.6 7.5 7.1l.4 2.2c.1.5.6.6 1 .3 2.3-1.6 6.8-4.7 8.3-7.2.5-.8.8-1.6.8-2.4C21 7.2 17 4 12 4z"/>'
+  };
+  function icon(name, cls) {
+    return `<svg class="${cls || 'i'}" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">${ICON[name] || ''}</svg>`;
+  }
+  const DOTS = '<svg class="i" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
+  const STAR_PATH = 'M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z';
+  let starUid = 0;
+
+  /** 真正的半顆星（SVG 裁切），取代舊版 ☆ 同時代表半星與空星 */
+  function starsSvg(stars) {
+    const s = Number(stars) || 0;
+    const items = [];
+    for (let i = 0; i < 5; i++) {
+      const fill = Math.max(0, Math.min(1, s - i));
+      if (fill >= 1) {
+        items.push(`<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#B8902F" d="${STAR_PATH}"/></svg>`);
+      } else if (fill > 0) {
+        const id = `vs${++starUid}`;
+        items.push(`<svg viewBox="0 0 24 24" aria-hidden="true"><defs><clipPath id="${id}"><rect x="0" y="0" width="12" height="24"/></clipPath></defs><path fill="#E4DFD3" d="${STAR_PATH}"/><path fill="#B8902F" clip-path="url(#${id})" d="${STAR_PATH}"/></svg>`);
+      } else {
+        items.push(`<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#E4DFD3" d="${STAR_PATH}"/></svg>`);
+      }
+    }
+    return `<span class="v2-stars" role="img" aria-label="${s.toFixed(1)} 顆星">${items.join('')}</span>`;
   }
 
   function showToast(msg) {
@@ -54,532 +102,604 @@
     return null;
   }
 
+  function hasVal(kr, m) {
+    const mv = kr.monthlyValues || {};
+    return mv[m] !== undefined && mv[m] !== null && mv[m] !== '';
+  }
+  function allKrs(lec) {
+    const out = [];
+    (lec.goals || []).forEach((g) => (g.krs || []).forEach((kr) => out.push({ goal: g, kr })));
+    return out;
+  }
+  function monthStatus(lec, m) {
+    const list = allKrs(lec);
+    if (!list.length) return 'none';
+    const n = list.filter(({ kr }) => hasVal(kr, m)).length;
+    if (n === 0) return 'none';
+    return n === list.length ? 'done' : 'part';
+  }
+  function pendingCount(lec, m) {
+    return allKrs(lec).filter(({ kr }) => !hasVal(kr, m)).length;
+  }
+  function durOf(kr) {
+    return Math.min(12, Math.max(3, Number(kr.durationMonths || kr.targetValue || 12)));
+  }
+  function stepsOf(kr) {
+    if (Array.isArray(kr.milestones) && kr.milestones.length) return kr.milestones;
+    const n = Math.max(1, Number(kr.targetValue || 4));
+    const defaults = ['資料準備', '初稿撰寫', '演練修正', '正式圓滿'];
+    return Array.from({ length: n }, (_, i) => defaults[i] || `階段 ${i + 1}`);
+  }
+  function countSum(kr) {
+    return Object.values(kr.monthlyValues || {}).reduce((a, b) => a + Number(b || 0), 0);
+  }
+  const TYPE_NAME = { PERCENT: '百分比進度', COUNT: '累積次數', PERIODIC: '週期達成', MILESTONE: '階段里程碑', QUALITATIVE: '心得自評' };
+  function typeChip(kr) {
+    let extra = '';
+    if (kr.type === 'PERIODIC') extra = ` · 期限 ${durOf(kr)} 個月`;
+    if (kr.type === 'COUNT') extra = ` · 目標 ${kr.targetValue || 10} ${esc(kr.unitLabel || '次')}`;
+    return `<span class="v2-type ${esc(kr.type)}">${TYPE_NAME[kr.type] || '百分比進度'}${extra}</span>`;
+  }
+  function dataAttrs(goalId, kr) {
+    return `data-goal="${esc(goalId)}" data-kr="${esc(kr.id)}"`;
+  }
+
+  /* ---------------- onboarding ---------------- */
   function renderOnboarding() {
     const cfg = global.VOW_CONFIG || {};
     const hasLineLogin = Boolean(cfg.lineChannelId && cfg.lineWorkerUrl);
     return `
-      <div class="pwa-shell">
-        <header class="pwa-topbar">
-          <div class="pwa-topbar-inner">
-            <div class="row-wrap">
-              <div class="brand-logo" style="width:32px;height:32px;font-size:15px;">愿</div>
-              <strong style="font-size:16px;">講師愿力表｜個人實作版</strong>
-            </div>
-            <a href="./index.html" class="btn btn-outline" style="padding:5px 12px;font-size:12px;text-decoration:none;">📊 總覽 / Demo 版</a>
+      <div class="v2 v2-onb">
+        <section class="v2-onb-hero">
+          <div class="v2-onb-hero-in">
+            <div class="v2-logo">愿</div>
+            <div style="font-size:13px;color:#D8D3C6;">講師愿力表 · ${YEAR} 年度</div>
+            <h1>法會誠心立愿<br>平時自主精進</h1>
+            <p>不用記帳號密碼。每月隨時回報進度，系統自動換算星級，年底一鍵列印呈表。</p>
           </div>
-        </header>
+        </section>
+        <div class="v2-onb-body">
+          <div class="v2-onb-body-in">
+            ${hasLineLogin && !state.cloudUid ? `
+              <button type="button" class="v2-btn v2-btn-primary" style="height:56px;font-size:17px;border-radius:16px;" data-action="line-login">
+                ${icon('line')} 使用 LINE 帳號登入
+              </button>
+              <div class="v2-mute" style="font-size:12px;text-align:center;margin-top:-8px;">登入後資料會自動同步，換手機也不會遺失</div>
+              <div class="v2-or">或</div>
+            ` : ''}
 
-        <div class="pwa-body">
-          <div class="onboarding-layout">
-            <section class="onboarding-hero">
-              <div class="stack">
-                <span class="badge badge-amber" style="align-self:flex-start;">2026 年度 ‧ 紙電雙軌</span>
-                <h1 style="margin:0;font-size:28px;line-height:1.35;">法會誠心立愿<br/>平時自主精進</h1>
-                <p style="margin:0;font-size:14px;color:#D6D2C9;line-height:1.7;">
-                  免記帳號密碼，綁定 LINE 帳號或認領法會紙本建檔碼即可使用；支援手機單手聚焦回報與電腦大螢幕管理。
-                </p>
+            <form id="claimCodeForm" class="v2-card" style="padding:16px;display:flex;flex-direction:column;gap:10px;">
+              <label for="claimCodeInput" style="font-size:15px;font-weight:700;">在法會填過紙本？</label>
+              <div class="v2-mute" style="font-size:13px;line-height:1.6;margin-top:-4px;">輸入服務人員給您的綁定碼，就能接續使用。</div>
+              <div style="display:flex;gap:8px;">
+                <div class="v2-code"><span>VOW-</span><input id="claimCodeInput" type="text" autocomplete="off" placeholder="L03" /></div>
+                <button type="submit" class="v2-btn v2-btn-line" style="border-color:var(--v-moss);">認領</button>
               </div>
+            </form>
 
-              <div class="stack" style="gap:12px;margin-top:24px;">
-                <div style="background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);border-radius:14px;padding:14px;">
-                  <strong style="color:#C9A24D;">🌟 目標聚焦切換 × 五星評比</strong>
-                  <div class="text-xs" style="color:#D6D2C9;margin-top:4px;">依百分比、累積次數、週期期限（3～12 個月）、里程碑與心得自評自動換算星級與圓環進度。</div>
-                </div>
-                <div style="background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);border-radius:14px;padding:14px;">
-                  <strong style="color:#A6B89D;">🗓️ 1～12 月自由回報與心得</strong>
-                  <div class="text-xs" style="color:#D6D2C9;margin-top:4px;">不強制每週打卡，隨時補填各月進度與修辦心得，並支援母堂呈表 A4 列印。</div>
-                </div>
-              </div>
-            </section>
-
-            <div class="onboarding-box stack">
-              <div>
-                <span class="badge badge-green">禪意留白實作版</span>
-                <h2 style="margin:8px 0 4px;font-size:20px;color:var(--text);">歡迎啟用講師愿力表 🙏</h2>
-                <p class="text-xs" style="color:var(--muted);margin:0;">可透過 LINE 登入、認領法會紙本建檔碼，或直接建立您的個人愿力表。</p>
-              </div>
-
-              ${hasLineLogin && !state.cloudUid ? `
-                <button type="button" class="btn btn-line" style="justify-content:center;padding:12px;" data-action="line-login">
-                  🟢 LINE 登入
-                </button>
-              ` : ''}
-
-              <form id="claimCodeForm" class="control-box">
-                <strong class="text-xs">📝 若您有法會紙本代登「綁定碼」(例如 VOW-L03)：</strong>
-                <div style="display:flex;gap:8px;">
-                  <input id="claimCodeInput" type="text" placeholder="輸入綁定碼 VOW-XXXX" />
-                  <button type="submit" class="btn btn-outline" style="white-space:nowrap;">認領檔案</button>
-                </div>
+            <details class="v2-card v2-create" style="padding:16px;" ${hasLineLogin ? '' : 'open'}>
+              <summary>
+                <span class="v2-iconbtn" aria-hidden="true">${icon('plus')}</span>
+                <span style="flex:1;display:flex;flex-direction:column;gap:2px;">
+                  <b style="font-size:15px;">第一次使用，直接建立</b>
+                  <span class="v2-mute" style="font-size:13px;">填姓名、單位與年度愿景，約 1 分鐘</span>
+                </span>
+                <span class="chev">${icon('right')}</span>
+              </summary>
+              <form id="createSelfForm" style="display:flex;flex-direction:column;gap:12px;">
+                <label class="v2-q" style="display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:700;">講師姓名
+                  <input id="selfName" class="v2-input" type="text" required placeholder="請輸入您的姓名" />
+                </label>
+                <label style="display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:700;">所屬單位
+                  <select id="selfUnit" class="v2-input">${UNITS.map((u) => `<option value="${u}">${u}</option>`).join('')}</select>
+                </label>
+                <label style="display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:700;">${YEAR} 年度核心精進愿景
+                  <input id="selfVision" class="v2-input" type="text" required placeholder="例如：讓自己的道學更精進" />
+                </label>
+                <button type="submit" class="v2-btn v2-btn-deep">建立愿力表</button>
               </form>
+            </details>
 
-              <form id="createSelfForm" class="stack" style="border-top:1px solid var(--border);padding-top:14px;">
-                <strong style="font-size:14px;color:var(--text);">✨ 建立我的個人愿力表</strong>
-                <div>
-                  <label class="text-xs" style="font-weight:700;display:block;margin-bottom:4px;">講師姓名 *</label>
-                  <input id="selfName" type="text" required placeholder="請輸入您的姓名" />
-                </div>
-                <div>
-                  <label class="text-xs" style="font-weight:700;display:block;margin-bottom:4px;">所屬單位 / 佛堂 *</label>
-                  <select id="selfUnit">
-                    <option value="台北一區">台北一區</option>
-                    <option value="台北二區">台北二區</option>
-                    <option value="教學組">教學組</option>
-                    <option value="成全組">成全組</option>
-                  </select>
-                </div>
-                <div>
-                  <label class="text-xs" style="font-weight:700;display:block;margin-bottom:4px;">2026 年度核心精進愿景 *</label>
-                  <input id="selfVision" type="text" required placeholder="例如：讓自己的道學更精進" />
-                </div>
-                <button type="submit" class="btn btn-dark" style="justify-content:center;padding:12px;">建立愿力表</button>
-              </form>
-            </div>
+            <a href="./index.html" class="v2-btn v2-btn-text" style="align-self:center;font-size:13px;">先看看範例講師的愿力表</a>
           </div>
         </div>
       </div>
     `;
   }
 
-  function renderKrEditor(goalId, kr) {
-    const progress = computeKrProgress(kr, 12);
-    const mv = kr.monthlyValues || {};
-    const monthVal = mv[state.activeMonth] !== undefined ? mv[state.activeMonth] : '';
-    const refText = (kr.reflections && kr.reflections[state.activeMonth]) || '';
-    const isRefOpen = Boolean(state.openReflectionIds[kr.id]);
-
-    let controlHtml = '';
-    if (kr.type === 'PERCENT') {
-      const val = monthVal !== '' ? Number(monthVal) : progress;
-      controlHtml = `
-        <div style="display:flex;flex-direction:column;gap:4px;">
-          <div class="row-between text-xs" style="color:var(--muted);">
-            <span>${state.activeMonth}月進度調整</span>
-            <strong style="color:var(--text);">${val}%</strong>
-          </div>
-          <input type="range" min="0" max="100" step="5" value="${val}" data-action="range-kr" data-goal="${esc(goalId)}" data-kr="${esc(kr.id)}" />
-        </div>
-      `;
-    } else if (kr.type === 'COUNT') {
-      const val = Number(monthVal || 0);
-      const totalSum = Object.values(mv).reduce((a, b) => a + Number(b || 0), 0);
-      controlHtml = `
-        <div class="row-between">
-          <span class="text-xs" style="color:var(--muted);">${state.activeMonth}月新增 <span style="color:var(--moss-dark);">(累計 ${totalSum}/${kr.targetValue} ${esc(kr.unitLabel)})</span></span>
-          <div class="row-wrap" style="gap:6px;">
-            <button type="button" class="btn btn-outline" style="width:32px;height:32px;padding:0;justify-content:center;" data-action="set-kr-val" data-goal="${esc(goalId)}" data-kr="${esc(kr.id)}" data-val="${Math.max(0, val - 1)}">－</button>
-            <strong style="min-width:44px;text-align:center;">${val} ${esc(kr.unitLabel)}</strong>
-            <button type="button" class="btn btn-primary" style="width:32px;height:32px;padding:0;justify-content:center;" data-action="set-kr-val" data-goal="${esc(goalId)}" data-kr="${esc(kr.id)}" data-val="${val + 1}">＋</button>
-          </div>
-        </div>
-      `;
-    } else if (kr.type === 'PERIODIC') {
-      const val = monthVal !== '' ? Number(monthVal) : -1;
-      const dur = Math.min(12, Math.max(3, Number(kr.durationMonths || kr.targetValue || 12)));
-      controlHtml = `
-        <div style="display:flex;flex-direction:column;gap:6px;">
-          <div class="row-between text-xs" style="color:var(--muted);">
-            <span>${state.activeMonth}月狀態（期限 ${dur} 個月）</span>
-            <select data-action="set-periodic-duration" data-goal="${esc(goalId)}" data-kr="${esc(kr.id)}" style="width:auto;padding:2px 8px;font-size:11px;border-radius:999px;">
-              ${[3, 4, 5, 6, 9, 12].map((d) => `<option value="${d}" ${dur === d ? 'selected' : ''}>期限 ${d} 個月</option>`).join('')}
-            </select>
-          </div>
-          <div class="periodic-pill-group">
-            <button type="button" class="periodic-pill-btn ${val === 100 ? 'active-done' : ''}" data-action="set-kr-val" data-goal="${esc(goalId)}" data-kr="${esc(kr.id)}" data-val="100">✓ 已達成</button>
-            <button type="button" class="periodic-pill-btn ${val === 50 ? 'active-prog' : ''}" data-action="set-kr-val" data-goal="${esc(goalId)}" data-kr="${esc(kr.id)}" data-val="50">⋯ 進行中</button>
-            <button type="button" class="periodic-pill-btn ${val === 0 ? 'active-miss' : ''}" data-action="set-kr-val" data-goal="${esc(goalId)}" data-kr="${esc(kr.id)}" data-val="0">✕ 未執行</button>
-          </div>
-        </div>
-      `;
-    } else if (kr.type === 'MILESTONE') {
-      const steps = kr.milestones || ['階段 1：資料準備', '階段 2：初稿撰寫', '階段 3：演練修正', '階段 4：正式圓滿'];
-      const doneCount = monthVal !== '' ? Number(monthVal) : Math.round((progress / 100) * steps.length);
-      controlHtml = `
-        <div class="milestone-grid">
-          ${steps.map((sName, idx) => {
-            const stepNum = idx + 1;
-            const checked = stepNum <= doneCount;
-            const nextVal = checked && doneCount === stepNum ? stepNum - 1 : stepNum;
-            return `<button type="button" class="milestone-btn ${checked ? 'done' : ''}" data-action="set-kr-val" data-goal="${esc(goalId)}" data-kr="${esc(kr.id)}" data-val="${nextVal}"><span>${checked ? '✓' : '○'}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(sName)}</span></button>`;
-          }).join('')}
-        </div>
-      `;
-    } else if (kr.type === 'QUALITATIVE') {
-      const score = monthVal !== '' ? Number(monthVal) : Math.round((progress / 100) * 5);
-      controlHtml = `
-        <div class="row-between">
-          <span class="text-xs" style="color:var(--muted);">${state.activeMonth}月自評</span>
-          <div class="row-wrap" style="gap:4px;">
-            ${[1, 2, 3, 4, 5].map((sc) => `<button type="button" class="btn ${score === sc ? 'btn-dark' : 'btn-outline'}" style="width:32px;height:32px;padding:0;justify-content:center;" data-action="set-kr-val" data-goal="${esc(goalId)}" data-kr="${esc(kr.id)}" data-val="${sc}">${sc}</button>`).join('')}
-          </div>
-        </div>
-      `;
-    }
-
+  /* ---------------- shell ---------------- */
+  function renderTop(lec) {
+    const tabs = [['overview', '總覽'], ['monthly', '月度回報'], ['new', '新增目標'], ['print', '呈表列印']];
     return `
-      <div class="kr-zen-row">
-        <div class="row-between" style="gap:8px;">
-          <span style="font-weight:600;font-size:15px;color:var(--text);">${esc(kr.title)}</span>
-          <strong style="font-size:16px;color:var(--moss);flex-shrink:0;">${progress}%</strong>
-        </div>
-
-        ${controlHtml}
-
-        <div class="kr-footer-links">
-          <details>
-            <summary>做法與考量</summary>
-            <div class="kr-note-drawer">
-              <div><strong>做法：</strong>${esc(kr.action)}</div>
-              <div><strong>考量：</strong>${esc(kr.reason)}</div>
+      <header class="v2-top no-print">
+        <div class="v2-top-in">
+          <div class="v2-id">
+            <div class="v2-logo">愿</div>
+            <div style="min-width:0;">
+              <div class="v2-id-name">${esc(lec.name)} 講師</div>
+              <div class="v2-id-sub">${state.cloudMode === 'firebase' ? icon('check') : ''}<span>${esc(lec.unit)} · ${state.cloudMode === 'firebase' ? '雲端已同步' : '本機儲存'}</span></div>
             </div>
-          </details>
-          <div class="row-wrap" style="gap:10px;">
-            <button type="button" class="kr-footer-link-btn" style="${refText ? 'color:#5F6F58;font-weight:600;' : ''}" data-action="toggle-reflection" data-kr="${esc(kr.id)}">
-              💬 ${refText ? '已寫心得' : '寫心得'}
-            </button>
-            <button type="button" class="kr-footer-link-btn" style="color:#b91c1c;" data-action="delete-kr" data-goal="${esc(goalId)}" data-kr="${esc(kr.id)}">刪除</button>
           </div>
+          <nav class="v2-deskNav" aria-label="功能導覽">
+            ${tabs.map(([k, t]) => `<button type="button" class="${state.tab === k ? 'on' : ''}" data-action="go-tab" data-tab="${k}" ${state.tab === k ? 'aria-current="page"' : ''}>${t}</button>`).join('')}
+          </nav>
+          <button type="button" class="v2-pill-btn" data-action="toggle-elder" aria-pressed="${state.elderMode}">
+            <span class="v2-serif">${state.elderMode ? '小' : '大'}</span><span style="font-size:13px;font-weight:500;">${state.elderMode ? '標準字' : '字版'}</span>
+          </button>
         </div>
-
-        ${isRefOpen ? `
-          <div style="display:flex;gap:6px;padding-top:2px;">
-            <input type="text" value="${esc(refText)}" placeholder="記錄 ${state.activeMonth}月心得或成果..." data-action="reflection-input" data-goal="${esc(goalId)}" data-kr="${esc(kr.id)}" />
-            <button type="button" class="btn btn-outline" style="padding:6px 10px;flex-shrink:0;" data-action="voice-reflection" data-goal="${esc(goalId)}" data-kr="${esc(kr.id)}">🎙️</button>
-          </div>
-        ` : ''}
-      </div>
-    `;
+      </header>`;
   }
 
-  function renderOverviewTab(lec) {
+  function renderNav(lec) {
+    const pend = pendingCount(lec, NOW_M);
+    const btn = (tab, ic, label, badge) => `
+      <button type="button" class="${state.tab === tab ? 'on' : ''}" data-action="go-tab" data-tab="${tab}" ${state.tab === tab ? 'aria-current="page"' : ''}>
+        <span class="ico">${icon(ic, '')}${badge ? `<span class="dotnum" aria-label="${badge} 項待回報">${badge}</span>` : ''}</span>${label}
+      </button>`;
+    if (state.elderMode) {
+      return `
+        <nav class="v2-nav no-print" aria-label="主要功能">
+          ${btn('overview', 'home', '總覽')}
+          ${btn('monthly', 'cal', '回報', pend)}
+          <button type="button" data-action="toggle-elder"><span class="ico"><span class="v2-serif" style="font-size:22px;font-weight:700;">小</span></span>標準字</button>
+        </nav>`;
+    }
+    return `
+      <nav class="v2-nav no-print" aria-label="主要功能">
+        ${btn('overview', 'home', '總覽')}
+        ${btn('monthly', 'cal', '回報', pend)}
+        ${btn('new', 'plus', '新增')}
+        ${btn('print', 'print', '呈表')}
+      </nav>`;
+  }
+
+  /* ---------------- overview ---------------- */
+  function renderOverview(lec) {
     const overall = computeLecturerStats(lec);
-    const circumference = 263.89;
-    const dashOffset = circumference - (overall.rate / 100) * circumference;
-
-    const goalsList = (lec.goals || [])
-      .map((g, idx) => {
-        const st = computeGoalStats(g);
-        return `
-          <div class="zen-card" style="cursor:pointer;" data-action="open-goal-monthly" data-idx="${idx}">
-            <div class="row-between">
-              <div style="min-width:0;flex:1;">
-                <span class="badge badge-sky">目標 ${String(idx + 1).padStart(2, '0')}</span>
-                <div style="font-weight:700;font-size:15px;margin-top:6px;">${esc(g.title)}</div>
-                <div class="text-xs" style="color:var(--muted);margin-top:2px;">包含 ${(g.krs || []).length} 個關鍵成果 ‧ 點擊聚焦填報 ➔</div>
-              </div>
-              <div style="text-align:right;flex-shrink:0;display:flex;flex-direction:column;align-items:flex-end;gap:4px;">
-                <div style="color:var(--gold);font-weight:800;">${st.starText}</div>
-                <div class="text-xs" style="font-weight:700;color:var(--moss-dark);">${st.stars.toFixed(1)}星 (${st.rate}%)</div>
-                <button type="button" class="kr-footer-link-btn" style="color:#b91c1c;" data-action="delete-goal" data-id="${esc(g.id)}">刪除</button>
-              </div>
-            </div>
-          </div>
-        `;
-      })
-      .join('');
-
-    return `
-      <div class="zen-vision-card">
-        <div style="flex:1;min-width:0;">
-          <div class="row-wrap" style="margin-bottom:6px;">
-            <span class="badge badge-sky">${esc(lec.unit)}</span>
-            <span class="badge badge-slate">綁定碼：${esc(lec.bindCode || lec.id)}</span>
-          </div>
-          <h2 style="margin:0;font-size:21px;">${esc(lec.name)} <span style="font-size:13px;font-weight:400;color:var(--muted);">講師</span></h2>
-          <div style="margin-top:6px;font-size:14px;">
-            <span style="color:var(--muted);">2026 核心精進愿景：</span>
-            <div style="font-weight:600;display:flex;align-items:center;gap:6px;margin-top:2px;">
-              <span>${esc(lec.coreVision)}</span>
-              <button type="button" class="kr-footer-link-btn" style="background:var(--surface-warm);padding:2px 8px;border-radius:999px;" data-action="edit-vision">✎ 修改</button>
-            </div>
-          </div>
-          <div style="margin-top:8px;display:flex;align-items:center;gap:8px;">
-            <span style="color:var(--gold);font-weight:700;font-size:13px;">${overall.starText} ${overall.stars.toFixed(1)} 星</span>
-            <span class="badge badge-green">${overall.badge}</span>
-          </div>
-        </div>
-
-        <div class="zen-ring-wrap">
-          <svg style="width:100%;height:100%;transform:rotate(-90deg);" viewBox="0 0 100 100">
-            <circle cx="50" cy="50" r="42" fill="none" stroke="#EFECE6" stroke-width="8" />
-            <circle cx="50" cy="50" r="42" fill="none" stroke="#7C8B74" stroke-width="8" stroke-linecap="round"
-              stroke-dasharray="${circumference}" stroke-dashoffset="${dashOffset.toFixed(2)}" />
-          </svg>
-          <div class="zen-ring-text">
-            <strong style="font-size:18px;color:var(--text);">${overall.rate}%</strong>
-            <span style="font-size:10px;color:var(--muted);">總達成率</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="row-between">
-        <strong style="font-size:15px;">我的愿力大目標 (${(lec.goals || []).length})</strong>
-        <button type="button" class="btn btn-primary" data-action="go-tab" data-tab="new">＋ 新增</button>
-      </div>
-
-      ${goalsList ? `<div class="pwa-overview-grid">${goalsList}</div>` : `<div class="zen-card text-xs" style="color:var(--muted);text-align:center;">尚未建立愿力目標，請點選「＋ 新增」開始填寫！</div>`}
-
-      <div class="zen-card row-between">
-        <span class="text-xs" style="color:var(--muted);">需要切換或重新綁定講師身分？</span>
-        <button type="button" class="btn btn-outline" data-action="switch-identity">切換身分</button>
-      </div>
-    `;
-  }
-
-  function renderMonthlyTab(lec) {
+    const C = 326.7;
+    const offset = C - (overall.rate / 100) * C;
+    const krList = allKrs(lec);
+    const pend = pendingCount(lec, NOW_M);
+    const done = krList.length - pend;
     const goals = lec.goals || [];
-    if (goals.length === 0) {
-      return `
-        <div class="zen-card stack" style="text-align:center;">
-          <p class="text-sm" style="margin:0;">您尚未建立任何愿力目標與關鍵成果。</p>
-          <button type="button" class="btn btn-primary" style="justify-content:center;" data-action="go-tab" data-tab="new">＋ 新增目標</button>
-        </div>
-      `;
-    }
 
-    if (state.activeGoalIndex >= goals.length) state.activeGoalIndex = 0;
-
-    const monthPills = Array.from({ length: 12 }, (_, idx) => {
-      const m = idx + 1;
-      const hasData = goals.some((g) => (g.krs || []).some((kr) => kr.monthlyValues && kr.monthlyValues[m] !== undefined));
+    const goalCards = goals.map((g, idx) => {
+      const st = computeGoalStats(g);
+      const krs = g.krs || [];
+      const reported = krs.filter((kr) => hasVal(kr, NOW_M)).length;
       return `
-        <button type="button" class="month-pill ${m === state.activeMonth ? 'active' : ''}" data-action="select-month" data-month="${m}">
-          <span>${m}月</span>
-          <span class="dot ${hasData ? 'filled' : ''}"></span>
-        </button>
-      `;
+        <div class="v2-goal" role="link" tabindex="0" data-action="open-goal-monthly" data-idx="${idx}" aria-label="回報目標：${esc(g.title)}">
+          <div class="v2-goal-top">
+            <div class="v2-goal-n">${String(idx + 1).padStart(2, '0')}</div>
+            <div style="flex:1;min-width:0;">
+              <div class="v2-goal-t">${esc(g.title)}</div>
+              <div class="v2-label" style="margin-top:2px;">${krs.length} 項關鍵成果 · ${NOW_M} 月${reported ? `已回報 ${reported} 項` : '尚未回報'}</div>
+            </div>
+            <div class="v2-goal-r"><b>${st.rate}%</b><span>★ ${st.stars.toFixed(1)}</span></div>
+            <details class="v2-more">
+              <summary aria-label="更多操作">${DOTS}</summary>
+              <div class="v2-more-menu"><button type="button" class="danger" data-action="delete-goal" data-id="${esc(g.id)}">刪除這個目標</button></div>
+            </details>
+          </div>
+          <div class="v2-bar"><i style="width:${st.rate}%"></i></div>
+        </div>`;
     }).join('');
 
-    const goalTabsHtml = goals
-      .map((g, idx) => {
-        const numLabel = String(idx + 1).padStart(2, '0');
-        return `
-          <button type="button" class="goal-seg-btn ${idx === state.activeGoalIndex ? 'active' : ''}" data-action="select-goal-tab" data-idx="${idx}">
-            <span>${numLabel}</span>
-            <span style="font-weight:400;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(g.title)}</span>
+    return `
+      <section class="v2-card v2-hero">
+        <div class="v2-hero-top">
+          <div class="v2-ring">
+            <svg viewBox="0 0 120 120" role="img" aria-label="總達成率 ${overall.rate}%">
+              <circle cx="60" cy="60" r="52" fill="none" stroke="#EFECE5" stroke-width="10"/>
+              <circle cx="60" cy="60" r="52" fill="none" stroke="#5F6F58" stroke-width="10" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${offset.toFixed(1)}"/>
+            </svg>
+            <div class="v2-ring-txt"><b>${overall.rate}<small>%</small></b><span>總達成率</span></div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;min-width:0;">
+            ${starsSvg(overall.stars)}
+            <div style="font-size:14px;"><strong>${overall.stars.toFixed(1)} 星</strong><span class="v2-mute"> · ${YEAR} 年度</span></div>
+            <span class="v2-chip" style="align-self:flex-start;">${esc(overall.badge)}</span>
+          </div>
+        </div>
+        <div class="v2-vision">
+          <div style="min-width:0;">
+            <div class="v2-label">年度核心精進愿景</div>
+            <div class="v2-vision-t">${esc(lec.coreVision || '尚未填寫')}</div>
+          </div>
+          <button type="button" class="v2-iconbtn" data-action="edit-vision" aria-label="修改愿景">${icon('edit')}</button>
+        </div>
+      </section>
+
+      ${krList.length ? `
+      <section class="v2-cta ${pend === 0 ? 'done' : ''}">
+        <div>
+          <div class="v2-cta-k">本月回報 · ${NOW_M} 月</div>
+          <div class="v2-cta-t">${pend === 0 ? '這個月都回報完了' : `還有 ${pend} 項尚未回報`}</div>
+          <div class="v2-cta-dots" aria-hidden="true">${krList.map((_, i) => `<i class="${i < done ? 'on' : ''}"></i>`).join('')}</div>
+        </div>
+        <button type="button" data-action="go-report-now">${pend === 0 ? '再看看' : '前往回報'} ${icon('right')}</button>
+      </section>` : ''}
+
+      <div class="v2-row" style="padding:4px 2px 0;">
+        <h2 class="v2-h2">我的愿力目標 <small>${goals.length}</small></h2>
+        <button type="button" class="v2-btn v2-btn-text" style="height:44px;" data-action="go-tab" data-tab="new">${icon('plus')}新增</button>
+      </div>
+
+      ${goals.length ? `<div class="v2-goals">${goalCards}</div>` : `
+        <div class="v2-card v2-empty">
+          <div>還沒有愿力目標，從第一個小目標開始吧。</div>
+          <button type="button" class="v2-btn v2-btn-primary" data-action="go-tab" data-tab="new">${icon('plus')} 新增目標</button>
+        </div>`}
+
+      <button type="button" class="v2-btn v2-btn-text v2-mute" style="align-self:center;font-size:13px;font-weight:500;color:var(--v-mute);" data-action="switch-identity">${icon('swap')} 切換或重新綁定講師身分</button>
+    `;
+  }
+
+  /* ---------------- monthly ---------------- */
+  function krControl(goalId, kr) {
+    const m = state.activeMonth;
+    const mv = kr.monthlyValues || {};
+    const cur = hasVal(kr, m) ? Number(mv[m]) : null;
+    const da = dataAttrs(goalId, kr);
+    const progress = computeKrProgress(kr, 12);
+
+    if (kr.type === 'COUNT') {
+      const v = cur || 0;
+      return `
+        <div class="v2-step">
+          <div class="v2-step-l">${m} 月新增<br><b>累計 ${countSum(kr)} / ${esc(kr.targetValue)} ${esc(kr.unitLabel || '次')}</b></div>
+          <div class="v2-step-c">
+            <button type="button" aria-label="減少一${esc(kr.unitLabel || '次')}" data-action="set-kr-val" ${da} data-val="${Math.max(0, v - 1)}">−</button>
+            <div class="v2-step-v">${v}<small> ${esc(kr.unitLabel || '次')}</small></div>
+            <button type="button" class="plus" aria-label="增加一${esc(kr.unitLabel || '次')}" data-action="set-kr-val" ${da} data-val="${v + 1}">+</button>
+          </div>
+        </div>`;
+    }
+    if (kr.type === 'PERIODIC') {
+      const dur = durOf(kr);
+      const opt = (val, label, cls) => `<button type="button" role="radio" aria-checked="${cur === val}" class="${cls} ${cur === val ? 'on' : ''}" data-action="set-kr-val" ${da} data-val="${val}">${label}</button>`;
+      return `
+        <div class="v2-periodic-head">
+          <span>${m} 月有做到嗎？</span>
+          <select data-action="set-periodic-duration" ${da} aria-label="完成期限">
+            ${[3, 4, 5, 6, 9, 12].map((d) => `<option value="${d}" ${dur === d ? 'selected' : ''}>期限 ${d} 個月</option>`).join('')}
+          </select>
+        </div>
+        <div class="v2-seg c3" role="radiogroup" aria-label="${m} 月狀態">
+          ${opt(100, '已達成', 'ok')}${opt(50, '進行中', 'mid')}${opt(0, '未執行', 'no')}
+        </div>`;
+    }
+    if (kr.type === 'MILESTONE') {
+      const steps = stepsOf(kr);
+      let latest = 0;
+      for (let i = 1; i <= 12; i++) if (hasVal(kr, i)) latest = Math.max(latest, Number(mv[i]));
+      const doneCount = cur !== null ? Math.max(cur, latest) : latest;
+      return `
+        <ol class="v2-ms">
+          ${steps.map((name, idx) => {
+            const n = idx + 1;
+            const isDone = n <= doneCount;
+            const next = isDone && doneCount === n ? n - 1 : n;
+            return `<li><button type="button" class="${isDone ? 'done' : ''}" aria-pressed="${isDone}" data-action="set-kr-val" ${da} data-val="${next}"><i>${isDone ? '✓' : n}</i>階段 ${n}　${esc(name)}</button></li>`;
+          }).join('')}
+        </ol>`;
+    }
+    if (kr.type === 'QUALITATIVE') {
+      return `
+        <div class="v2-seg c5" role="radiogroup" aria-label="${m} 月自評分數">
+          ${[1, 2, 3, 4, 5].map((n) => `<button type="button" role="radio" aria-checked="${cur === n}" class="${cur === n ? 'on' : ''}" data-action="set-kr-val" ${da} data-val="${n}">${n}</button>`).join('')}
+        </div>
+        <div class="v2-scale-ends"><span>還在摸索</span><span>得心應手</span></div>`;
+    }
+    const v = cur !== null ? cur : progress;
+    return `
+      <div class="v2-range">
+        <div class="v2-row" style="font-size:13px;"><span class="v2-mute">${m} 月進度</span><strong data-range-out>${v}%</strong></div>
+        <input type="range" min="0" max="100" step="5" value="${v}" aria-label="${m} 月進度百分比" data-action="range-kr" ${da} />
+      </div>`;
+  }
+
+  function renderKr(goal, kr) {
+    const m = state.activeMonth;
+    const progress = computeKrProgress(kr, 12);
+    const refText = (kr.reflections && kr.reflections[m]) || '';
+    const isRefOpen = Boolean(state.openReflectionIds[kr.id]);
+    const reported = hasVal(kr, m);
+    const da = dataAttrs(goal.id, kr);
+    return `
+      <article class="v2-kr ${reported ? 'reported' : ''}">
+        <div class="v2-kr-top">
+          <div style="min-width:0;">
+            ${typeChip(kr)}${reported ? `<span class="v2-kr-done">✓ ${m} 月已回報</span>` : ''}
+            <div class="v2-kr-t">${esc(kr.title)}</div>
+          </div>
+          <div class="v2-kr-p">${progress}%</div>
+        </div>
+        <div class="v2-bar"><i style="width:${progress}%"></i></div>
+        ${krControl(goal.id, kr)}
+        <div class="v2-kr-foot">
+          <button type="button" class="v2-sbtn ${refText ? 'has' : ''}" data-action="toggle-reflection" data-kr="${esc(kr.id)}" aria-expanded="${isRefOpen}">
+            ${icon('chat')} ${refText ? '已寫心得' : '寫心得'}
           </button>
-        `;
-      })
-      .join('');
-
-    const curGoal = goals[state.activeGoalIndex] || goals[0];
-    const gStat = computeGoalStats(curGoal);
-
-    return `
-      <div class="pwa-monthly-layout">
-        <!-- Frameless Month Pills directly on #FAF9F6 -->
-        <aside class="pwa-month-sidebar">
-          <div class="row-between" style="padding:0 4px;margin-bottom:8px;">
-            <span class="text-xs" style="color:var(--muted);font-weight:600;">月份進度</span>
-            <span class="text-xs" style="color:var(--moss-dark);font-weight:700;">${state.activeMonth} 月</span>
-          </div>
-          <div class="month-strip no-scrollbar">${monthPills}</div>
-        </aside>
-
-        <div class="stack">
-          <!-- Frameless Segmented Goal Switcher directly on #FAF9F6 -->
-          <div>
-            <div class="row-between" style="padding:0 4px;margin-bottom:6px;">
-              <span class="text-xs" style="color:var(--muted);font-weight:600;">聚焦目標</span>
-              <button type="button" class="kr-footer-link-btn" style="color:var(--moss-dark);font-weight:600;" data-action="go-tab" data-tab="new">＋ 新增目標</button>
+          ${(kr.action || kr.reason) ? `
+          <details class="v2-why">
+            <summary>做法與考量</summary>
+            <div class="v2-why-body">
+              ${kr.action ? `<div><strong>做法：</strong>${esc(kr.action)}</div>` : ''}
+              ${kr.reason ? `<div><strong>考量：</strong>${esc(kr.reason)}</div>` : ''}
             </div>
-            <div class="goal-seg-bar no-scrollbar">${goalTabsHtml}</div>
-          </div>
-
-          <!-- Focused Goal Card (No nested gray boxes) -->
-          <div class="goal-focus-card">
-            <div class="goal-focus-header">
-              <div>
-                <div style="font-size:11px;color:var(--muted);">目標 ${state.activeGoalIndex + 1} / ${goals.length}</div>
-                <div style="font-weight:700;font-size:17px;color:var(--text);">${esc(curGoal.title)}</div>
-              </div>
-              <div class="row-wrap" style="gap:8px;">
-                <div style="background:var(--bg);padding:5px 12px;border-radius:999px;font-size:12px;">
-                  <span style="color:var(--gold);font-weight:700;">${gStat.starText} ${gStat.stars.toFixed(1)}</span>
-                  <span style="color:var(--muted);margin:0 4px;">·</span>
-                  <strong style="color:var(--moss-dark);">${gStat.rate}%</strong>
-                </div>
-                <button type="button" class="kr-footer-link-btn" style="color:#b91c1c;" data-action="delete-goal" data-id="${esc(curGoal.id)}">刪除目標</button>
-              </div>
-            </div>
-            <div class="kr-zen-list">
-              ${(curGoal.krs || []).map((kr) => renderKrEditor(curGoal.id, kr)).join('')}
-            </div>
-          </div>
+          </details>` : ''}
+          <details class="v2-more">
+            <summary aria-label="更多操作">${DOTS}</summary>
+            <div class="v2-more-menu"><button type="button" class="danger" data-action="delete-kr" ${da}>刪除這個小目標</button></div>
+          </details>
         </div>
-      </div>
+        ${isRefOpen ? `
+          <div class="v2-ref">
+            <label class="v2-label" for="ref_${esc(kr.id)}">${m} 月心得</label>
+            <div class="v2-ref-row">
+              <textarea id="ref_${esc(kr.id)}" class="v2-input" rows="2" placeholder="這個月做了什麼？有什麼體會？" data-action="reflection-input" ${da}>${esc(refText)}</textarea>
+              <button type="button" class="v2-iconbtn" style="background:#fff;border:1px solid var(--v-line-2);" aria-label="語音輸入心得" data-action="voice-reflection" ${da}>${icon('mic')}</button>
+            </div>
+          </div>` : ''}
+      </article>`;
+  }
+
+  function renderMonthStrip(lec) {
+    const pills = Array.from({ length: 12 }, (_, i) => {
+      const m = i + 1;
+      const st = monthStatus(lec, m);
+      const on = m === state.activeMonth;
+      return `<button type="button" class="v2-m ${on ? 'on' : ''}" role="tab" aria-selected="${on}" data-action="select-month" data-month="${m}" aria-label="${m} 月${st === 'done' ? '，已回報' : st === 'part' ? '，部分回報' : ''}"><b>${m}</b><small>月</small><i class="${st}"></i></button>`;
+    }).join('');
+    return `
+      <div class="v2-mstrip-wrap">
+        <div class="v2-mstrip" role="tablist" aria-label="選擇月份">${pills}</div>
+        <div class="v2-mlegend" aria-hidden="true">
+          <span><i style="background:#7C8B74"></i>已回報</span><span><i style="background:#B8902F"></i>部分</span><span><i style="background:#D9D4C8"></i>未回報</span>
+        </div>
+      </div>`;
+  }
+
+  function renderMonthly(lec) {
+    const goals = lec.goals || [];
+    if (!goals.length) {
+      return `
+        <div class="v2-card v2-empty">
+          <div>尚未建立任何愿力目標與關鍵成果。</div>
+          <button type="button" class="v2-btn v2-btn-primary" data-action="go-tab" data-tab="new">${icon('plus')} 新增目標</button>
+        </div>`;
+    }
+    if (state.activeGoalIndex >= goals.length) state.activeGoalIndex = 0;
+    const cur = goals[state.activeGoalIndex];
+    const st = computeGoalStats(cur);
+    const krs = cur.krs || [];
+    const reported = krs.filter((kr) => hasVal(kr, state.activeMonth)).length;
+    const tabs = goals.map((g, i) => `
+      <button type="button" class="v2-gtab ${i === state.activeGoalIndex ? 'on' : ''}" aria-pressed="${i === state.activeGoalIndex}" data-action="select-goal-tab" data-idx="${i}">
+        <span style="font-weight:700;">${String(i + 1).padStart(2, '0')}</span><span>${esc(g.title)}</span>
+      </button>`).join('');
+    return `
+      ${renderMonthStrip(lec)}
+      <div class="v2-gtabs">${tabs}<button type="button" class="v2-gtab add" data-action="go-tab" data-tab="new">${icon('plus')}新增</button></div>
+      <section class="v2-gsum">
+        <div style="min-width:0;">
+          <div class="v2-label">目標 ${state.activeGoalIndex + 1} / ${goals.length} · ${state.activeMonth} 月已回報 ${reported} / ${krs.length} 項</div>
+          <h2>${esc(cur.title)}</h2>
+        </div>
+        <div class="v2-gsum-r"><b>${st.rate}%</b><span>★ ${st.stars.toFixed(1)}</span></div>
+      </section>
+      <div class="v2-krs">${krs.map((kr) => renderKr(cur, kr)).join('')}</div>
     `;
   }
 
-  function renderNewGoalTab(lec) {
-    const goalOptions = (lec.goals || [])
-      .map((g, i) => `<option value="${esc(g.id)}">掛載於目標 ${i + 1}：${esc(g.title)}</option>`)
-      .join('');
-    const hasGoals = (lec.goals || []).length > 0;
-
-    return `
-      <div class="zen-card stack" style="max-width:640px;margin:0 auto;width:100%;">
-        <h2 style="margin:0;font-size:18px;">＋ 新增愿力目標 / 關鍵成果</h2>
-        <form id="mobileAddForm" class="stack">
-          <div>
-            <label class="text-xs" style="font-weight:700;display:block;margin-bottom:4px;">選擇大目標 *</label>
-            <select id="mGoalSelect">
-              ${goalOptions}
-              <option value="NEW" ${!hasGoals ? 'selected' : ''}>＋ 建立全新的「愿力大目標」</option>
-            </select>
-            <input id="mNewGoalInput" type="text" class="${hasGoals ? 'hidden' : ''}" ${!hasGoals ? 'required' : ''} style="margin-top:8px;" placeholder="輸入新的愿力大目標（例：對道義問題能夠思考）" />
-          </div>
-
-          <div>
-            <label class="text-xs" style="font-weight:700;display:block;margin-bottom:4px;">關鍵成果（小目標）*</label>
-            <input id="mKrTitle" type="text" required placeholder="例如：讀一貫道疑問解答" />
-          </div>
-
-          <div class="form-grid-2">
-            <div>
-              <label class="text-xs" style="font-weight:700;display:block;margin-bottom:4px;">衡量型態 *</label>
-              <select id="mKrType">
-                <option value="PERCENT">1. 百分比進度型 (0~100%)</option>
-                <option value="COUNT">2. 累積次數型 (上限 100%)</option>
-                <option value="PERIODIC">3. 週期達成型 (3~12個月期限)</option>
-                <option value="MILESTONE">4. 階段里程碑型</option>
-                <option value="QUALITATIVE">5. 心得自評型 (1~5分)</option>
-              </select>
-            </div>
-            <div>
-              <label id="mTargetLabel" class="text-xs" style="font-weight:700;display:block;margin-bottom:4px;">目標數值與單位</label>
-              <div style="display:flex;gap:6px;">
-                <input id="mKrTarget" type="number" min="1" value="100" />
-                <input id="mKrUnit" type="text" value="%" style="width:72px;text-align:center;" />
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <label class="text-xs" style="font-weight:700;display:block;margin-bottom:4px;">實際做法（選填）</label>
-            <input id="mKrAction" type="text" placeholder="例如：每週讀一篇＋寫看法、心得" />
-          </div>
-
-          <div>
-            <label class="text-xs" style="font-weight:700;display:block;margin-bottom:4px;">原因與考量（選填）</label>
-            <input id="mKrReason" type="text" placeholder="例如：從已有的文本開始練習" />
-          </div>
-
-          <button type="submit" class="btn btn-primary" style="justify-content:center;padding:12px;">確認新增</button>
-        </form>
-      </div>
-    `;
+  /* ---------------- elder mode: one item at a time ---------------- */
+  function elderControl(goalId, kr) {
+    const m = state.activeMonth;
+    const mv = kr.monthlyValues || {};
+    const cur = hasVal(kr, m) ? Number(mv[m]) : null;
+    const da = dataAttrs(goalId, kr);
+    if (kr.type === 'COUNT') {
+      const v = cur || 0;
+      const unit = esc(kr.unitLabel || '次');
+      return `
+        <div class="v2-eld-q">這個月做了幾${unit}？</div>
+        <div class="v2-eld-step">
+          <button type="button" aria-label="減少一${unit}" data-action="set-kr-val" ${da} data-val="${Math.max(0, v - 1)}">−</button>
+          <div class="v"><b>${v}</b><span>${unit}</span></div>
+          <button type="button" class="plus" aria-label="增加一${unit}" data-action="set-kr-val" ${da} data-val="${v + 1}">+</button>
+        </div>
+        <div class="v2-eld-sum"><span>全年累計</span><b>${countSum(kr)} / ${esc(kr.targetValue)} ${unit}</b></div>`;
+    }
+    if (kr.type === 'PERIODIC') {
+      const o = (val, label) => `<button type="button" class="${cur === val ? 'on' : ''}" aria-pressed="${cur === val}" data-action="set-kr-val" ${da} data-val="${val}">${label}</button>`;
+      return `<div class="v2-eld-q">這個月有做到嗎？</div><div class="v2-eld-opts">${o(100, '有，做到了')}${o(50, '做了一部分')}${o(0, '這個月沒做')}</div>`;
+    }
+    if (kr.type === 'MILESTONE') {
+      const steps = stepsOf(kr);
+      let latest = 0;
+      for (let i = 1; i <= 12; i++) if (hasVal(kr, i)) latest = Math.max(latest, Number(mv[i]));
+      return `<div class="v2-eld-q">目前完成到哪個階段？</div>
+        <div class="v2-eld-opts">${steps.map((s, i) => `<button type="button" class="${latest === i + 1 ? 'on' : ''}" data-action="set-kr-val" ${da} data-val="${i + 1}">${i + 1}. ${esc(s)}</button>`).join('')}</div>`;
+    }
+    if (kr.type === 'QUALITATIVE') {
+      return `<div class="v2-eld-q">給自己打幾分？（1 還在摸索，5 得心應手）</div>
+        <div class="v2-eld-opts row">${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="${cur === n ? 'on' : ''}" aria-pressed="${cur === n}" data-action="set-kr-val" ${da} data-val="${n}">${n}</button>`).join('')}</div>`;
+    }
+    const v = cur !== null ? cur : computeKrProgress(kr, 12);
+    return `<div class="v2-eld-q">目前完成多少？</div>
+      <div class="v2-eld-opts row">${[0, 25, 50, 75, 100].map((n) => `<button type="button" class="${v === n ? 'on' : ''}" data-action="set-kr-val" ${da} data-val="${n}" style="font-size:18px;">${n}%</button>`).join('')}</div>`;
   }
 
-  function renderPrintTab(lec) {
-    const overall = computeLecturerStats(lec);
-    const goalSummaries = (lec.goals || [])
-      .map((g, i) => {
-        const st = computeGoalStats(g);
-        const krs = (g.krs || [])
-          .map((kr) => `<li>${esc(kr.title)}（<strong>${computeKrProgress(kr, 12)}%</strong>）— ${esc(kr.action)}</li>`)
-          .join('');
-        return `
-          <div style="border:1px solid var(--border-strong);border-radius:12px;padding:12px;">
-            <div class="row-between">
-              <strong>目標 ${i + 1}：${esc(g.title)}</strong>
-              <span style="color:var(--gold);font-weight:700;">${st.starText} ${st.stars.toFixed(1)}星 (${st.rate}%)</span>
-            </div>
-            <ul style="margin:6px 0 0 18px;padding:0;font-size:12px;color:var(--text-sub);">${krs}</ul>
-          </div>
-        `;
-      })
-      .join('');
-
-    return `
-      <div class="stack">
-        <div class="zen-card row-between no-print">
-          <div>
-            <strong>🖨️ 我的母堂呈表預覽</strong>
-            <div class="text-xs" style="color:var(--muted);">可於法會現場直接列印或存成 PDF。</div>
-          </div>
-          <button type="button" class="btn btn-primary" data-action="do-print">🖨️ 列印 / PDF</button>
+  function renderElderMonthly(lec) {
+    const list = allKrs(lec);
+    if (!list.length) return renderMonthly(lec);
+    const m = state.activeMonth;
+    if (state.elderStep > list.length) state.elderStep = list.length;
+    const head = `
+      <div class="v2-eld-top">
+        <button type="button" aria-label="上個月" data-action="elder-month" data-delta="-1" ${m <= 1 ? 'disabled' : ''}>${icon('left', '')}</button>
+        <div class="v2-eld-month"><b>${m} 月回報</b><span>${state.cloudMode === 'firebase' ? '已自動儲存' : '已存在這支手機'}</span></div>
+        <button type="button" aria-label="下個月" data-action="elder-month" data-delta="1" ${m >= 12 ? 'disabled' : ''}>${icon('right', '')}</button>
+      </div>`;
+    if (state.elderStep === list.length) {
+      const pend = list.filter(({ kr }) => !hasVal(kr, m)).length;
+      return `${head}
+        <div class="v2-eld-card" style="text-align:center;align-items:center;">
+          <h2>${pend ? `還有 ${pend} 項沒填` : `${m} 月都回報完了`}</h2>
+          <div class="v2-eld-q">${pend ? '可以按「從頭再看一次」補填。' : '感恩您的用心，下個月再來記錄。'}</div>
         </div>
-
-        <div class="print-sheet stack">
-          <div style="text-align:center;border-bottom:2px solid var(--moss);padding-bottom:10px;">
-            <h2 style="margin:0;color:var(--text);font-size:19px;">講 師 精 進 愿 力 表</h2>
-            <div class="text-xs" style="color:var(--text-sub);margin-top:4px;">
-              單位：${esc(lec.unit)} ｜ 講師：${esc(lec.name)} ｜ 總評：${overall.starText} (${overall.stars.toFixed(1)}星 / ${overall.rate}%)
-            </div>
-          </div>
-          <div style="font-size:13px;"><strong>核心精進愿景：</strong>${esc(lec.coreVision)}</div>
-          ${goalSummaries}
-          <div class="text-xs" style="border-top:1px solid var(--border);padding-top:10px;color:var(--muted);">
-            專屬綁定碼：<strong>${esc(lec.bindCode || lec.id)}</strong> ｜ 親筆簽名：＿＿＿＿＿＿＿＿
-          </div>
+        <button type="button" class="v2-eld-btn" data-action="elder-restart">從頭再看一次</button>
+        <button type="button" class="v2-eld-next" data-action="go-tab" data-tab="overview">回到總覽</button>`;
+    }
+    const { goal, kr } = list[state.elderStep];
+    const bars = list.map((x, i) => `<i class="${i === state.elderStep ? 'cur' : (hasVal(x.kr, m) ? 'on' : '')}"></i>`).join('');
+    const refText = (kr.reflections && kr.reflections[m]) || '';
+    return `${head}
+      <div class="v2-eld-prog"><span>第 <strong>${state.elderStep + 1}</strong> 項，共 ${list.length} 項</span><span class="bars" aria-hidden="true">${bars}</span></div>
+      <article class="v2-eld-card">
+        <div>
+          <div style="font-size:16px;color:var(--v-ink-2);">目標：${esc(goal.title)}</div>
+          <h2>${esc(kr.title)}</h2>
         </div>
-      </div>
-    `;
+        ${elderControl(goal.id, kr)}
+      </article>
+      <button type="button" class="v2-eld-btn" data-action="voice-reflection" ${dataAttrs(goal.id, kr)}>${icon('mic', '')} ${refText ? '重新用說的寫心得' : '用說的寫心得'}</button>
+      ${refText ? `<div class="v2-card" style="font-size:17px;line-height:1.7;">心得：${esc(refText)}</div>` : ''}
+      <div style="display:flex;gap:10px;">
+        ${state.elderStep > 0 ? `<button type="button" class="v2-eld-btn" style="width:auto;padding:0 20px;" data-action="elder-prev">上一項</button>` : ''}
+        <button type="button" class="v2-eld-next" data-action="elder-next">${state.elderStep === list.length - 1 ? '完成' : '下一項'} ${icon('right', '')}</button>
+      </div>`;
   }
 
+  /* ---------------- new KR ---------------- */
+  function renderNew(lec) {
+    const goals = lec.goals || [];
+    const goalRadios = goals.map((g, i) => `
+      <label class="v2-radio"><input type="radio" name="mGoal" value="${esc(g.id)}" ${i === state.activeGoalIndex ? 'checked' : ''}><span class="dot"></span>${String(i + 1).padStart(2, '0')}　${esc(g.title)}</label>`).join('');
+    const types = [
+      ['PERCENT', '%', '百分比進度', '自己估計完成多少，0～100%', '#2C465A', '#EAF0F5'],
+      ['COUNT', '次', '累積次數', '累計做了幾次，例：讀 40 篇、講 12 堂', '#3F4D39', '#EFF3ED'],
+      ['PERIODIC', '月', '週期達成', '每月回報有沒有做到，期限 3～12 個月', '#4E3F6B', '#F1EEF6'],
+      ['MILESTONE', '階', '階段里程碑', '分成幾個階段，一步步打勾完成', '#6A4813', '#F7F0E2'],
+      ['QUALITATIVE', '評', '心得自評', '每月給自己 1～5 分，搭配心得', '#6E3333', '#F6ECEC']
+    ];
+    return `
+      <form id="mobileAddForm" class="v2-form" novalidate>
+        <h1 class="v2-h2" style="font-size:20px;">新增關鍵成果</h1>
+        <fieldset>
+          <legend>1　放在哪個愿力目標底下</legend>
+          ${goalRadios}
+          <label class="v2-radio"><input type="radio" name="mGoal" value="NEW" ${goals.length ? '' : 'checked'}><span class="dot"></span>＋ 建立新的愿力目標</label>
+          <input id="mNewGoalInput" class="v2-input ${goals.length ? 'hidden' : ''}" type="text" aria-label="新的愿力目標名稱" placeholder="例：對道義問題能夠思考" />
+        </fieldset>
+
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <label class="v2-q" for="mKrTitle">2　關鍵成果（要做到什麼）</label>
+          <input id="mKrTitle" class="v2-input" type="text" placeholder="例如：讀一貫道疑問解答" />
+        </div>
+
+        <fieldset>
+          <legend>3　怎麼衡量進度</legend>
+          ${types.map(([k, b, n, d, c, bg]) => `
+            <label class="v2-radio v2-type-card"><input type="radio" name="mKrType" value="${k}" ${k === 'COUNT' ? 'checked' : ''}>
+              <span class="badge" style="color:${c};background:${bg};">${b}</span>
+              <span class="t"><b>${n}</b><span>${d}</span></span>
+            </label>`).join('')}
+        </fieldset>
+
+        <section class="v2-setup">
+          <div class="v2-setup-t" id="mSetupTitle">設定目標數量</div>
+          <div data-setup="COUNT" class="v2-setup-row">
+            <label style="flex:1;">目標數量<input id="mKrTarget" class="v2-input" type="number" min="1" value="12" inputmode="numeric" /></label>
+            <label style="width:96px;">單位<input id="mKrUnit" class="v2-input" type="text" value="次" style="text-align:center;" /></label>
+          </div>
+          <div data-setup="PERIODIC" class="hidden">
+            <div class="v2-seg c6" role="radiogroup" aria-label="完成期限（月）">
+              ${[3, 4, 5, 6, 9, 12].map((d) => `<label><input type="radio" name="mDur" value="${d}" ${d === 6 ? 'checked' : ''}><span>${d}</span></label>`).join('')}
+            </div>
+            <div class="v2-label" style="margin-top:8px;">單位：個月。達成率 = 已達成月數 ÷ 期限</div>
+          </div>
+          <div data-setup="MILESTONE" class="hidden" style="display:flex;flex-direction:column;gap:6px;">
+            ${['資料準備', '初稿撰寫', '演練修正', '正式圓滿'].map((s, i) => `<input class="v2-input" type="text" id="mMs${i + 1}" aria-label="階段 ${i + 1} 名稱" value="${s}" />`).join('')}
+          </div>
+          <div data-setup="SIMPLE" class="hidden v2-mute" style="font-size:13px;line-height:1.6;" id="mSimpleNote"></div>
+        </section>
+
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <label class="v2-q" for="mKrAction">4　實際做法<small>選填</small></label>
+          <textarea id="mKrAction" class="v2-input" rows="2" placeholder="例：每週讀一篇，寫下看法與心得"></textarea>
+          <label class="v2-q" for="mKrReason" style="margin-top:6px;">5　原因與考量<small>選填</small></label>
+          <textarea id="mKrReason" class="v2-input" rows="2" placeholder="例：從已有的文本開始練習"></textarea>
+        </div>
+      </form>
+      <div class="v2-actionbar no-print">
+        <div class="v2-actionbar-in">
+          <button type="button" class="v2-btn v2-btn-line" data-action="go-tab" data-tab="overview">取消</button>
+          <button type="submit" form="mobileAddForm" class="v2-btn v2-btn-primary" style="flex:1;">確認新增</button>
+        </div>
+      </div>`;
+  }
+
+  /* ---------------- print ---------------- */
+  function renderPrint(lec) {
+    const lay = state.printLayout;
+    return `
+      <section class="v2-card no-print" style="display:flex;flex-direction:column;gap:12px;">
+        <div>
+          <h1 class="v2-h2">母堂呈表</h1>
+          <div class="v2-label" style="margin-top:4px;">可在法會現場直接列印，或存成 PDF。</div>
+        </div>
+        <div class="v2-printbar">
+          <div class="v2-segtog" role="radiogroup" aria-label="列印版型">
+            <button type="button" role="radio" aria-checked="${lay === 'single'}" class="${lay === 'single' ? 'on' : ''}" data-action="set-print-layout" data-layout="single">單聯 · A4 橫</button>
+            <button type="button" role="radio" aria-checked="${lay === 'dual'}" class="${lay === 'dual' ? 'on' : ''}" data-action="set-print-layout" data-layout="dual">雙聯 · A4 直</button>
+          </div>
+          <button type="button" class="v2-btn v2-btn-primary" style="height:44px;margin-left:auto;" data-action="do-print">${icon('print')} 列印 / 存 PDF</button>
+        </div>
+        <div class="v2-label">${lay === 'dual' ? '雙聯：上半張呈母堂、下半張講師留存，沿虛線裁開。' : '單聯：一張 A4 橫式，含做法與考量完整欄位。'}</div>
+      </section>
+      <div class="vp-preview" id="vpPreview">${global.VowPrint.render([lec], { layout: lay, blank: false })}</div>`;
+  }
+
+  function fitPreview() {
+    const box = document.getElementById('vpPreview');
+    if (!box) return;
+    const sheetPx = state.printLayout === 'dual' ? 794 : 1123;
+    const z = Math.min(1, (box.clientWidth - 32) / sheetPx);
+    box.querySelectorAll('.vp-sheet').forEach((s) => { s.style.zoom = String(z); });
+  }
+
+  /* ---------------- render ---------------- */
   function render() {
     const root = document.getElementById('pwaApp');
+    document.body.classList.toggle('v2-elder', state.elderMode);
+    document.body.classList.remove('elder-mode');
     const lec = getMyLecturer();
     if (!lec) {
       root.innerHTML = renderOnboarding();
       bindEvents();
       return;
     }
+    if (state.elderMode && (state.tab === 'new' || state.tab === 'print')) state.tab = 'overview';
 
-    let bodyHtml = '';
-    if (state.tab === 'overview') bodyHtml = renderOverviewTab(lec);
-    else if (state.tab === 'monthly') bodyHtml = renderMonthlyTab(lec);
-    else if (state.tab === 'new') bodyHtml = renderNewGoalTab(lec);
-    else if (state.tab === 'print') bodyHtml = renderPrintTab(lec);
+    let body = '';
+    if (state.tab === 'overview') body = renderOverview(lec);
+    else if (state.tab === 'monthly') body = state.elderMode ? renderElderMonthly(lec) : renderMonthly(lec);
+    else if (state.tab === 'new') body = renderNew(lec);
+    else if (state.tab === 'print') body = renderPrint(lec);
 
     root.innerHTML = `
-      <div class="pwa-shell">
-        <header class="pwa-topbar no-print">
-          <div class="pwa-topbar-inner">
-            <div class="row-wrap">
-              <div class="brand-logo" style="width:32px;height:32px;font-size:15px;">愿</div>
-              <div>
-                <div style="font-weight:700;font-size:14px;">${esc(lec.name)} 講師愿力表</div>
-                <div style="font-size:11px;color:var(--muted);">${esc(lec.unit)} ‧ ${state.cloudMode === 'firebase' ? '雲端已同步' : '本機儲存'}</div>
-              </div>
-            </div>
-
-            <nav class="pwa-desktop-nav" aria-label="電腦版功能導覽">
-              <button type="button" class="nav-tab ${state.tab === 'overview' ? 'active' : ''}" data-action="go-tab" data-tab="overview">🌟 總覽</button>
-              <button type="button" class="nav-tab ${state.tab === 'monthly' ? 'active' : ''}" data-action="go-tab" data-tab="monthly">📅 月度回報</button>
-              <button type="button" class="nav-tab ${state.tab === 'new' ? 'active' : ''}" data-action="go-tab" data-tab="new">➕ 新增目標</button>
-              <button type="button" class="nav-tab ${state.tab === 'print' ? 'active' : ''}" data-action="go-tab" data-tab="print">🖨️ 呈表列印</button>
-            </nav>
-
-            <button type="button" class="btn btn-ghost ${state.elderMode ? 'active-elder' : ''}" style="padding:5px 11px;font-size:12px;" data-action="toggle-elder">🔍 ${state.elderMode ? '標準字' : '大字版'}</button>
-          </div>
-        </header>
-
-        <main class="pwa-body">${bodyHtml}</main>
-
-        <!-- Minimalist Zen Outline SVG Bottom Nav -->
-        <nav class="bottom-nav no-print" aria-label="手機功能導覽">
-          <button type="button" class="bottom-nav-btn ${state.tab === 'overview' ? 'active' : ''}" data-action="go-tab" data-tab="overview">
-            <svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1v-9.5z"/></svg>
-            <span>總覽</span>
-          </button>
-          <button type="button" class="bottom-nav-btn ${state.tab === 'monthly' ? 'active' : ''}" data-action="go-tab" data-tab="monthly">
-            <svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5"/></svg>
-            <span>回報</span>
-          </button>
-          <button type="button" class="bottom-nav-btn ${state.tab === 'new' ? 'active' : ''}" data-action="go-tab" data-tab="new">
-            <svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15"/></svg>
-            <span>新增</span>
-          </button>
-          <button type="button" class="bottom-nav-btn ${state.tab === 'print' ? 'active' : ''}" data-action="go-tab" data-tab="print">
-            <svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6.72 13.829c-.24.03-.48.062-.72.096m.72-.096a42.415 42.415 0 0110.56 0m-10.56 0L6.34 18m10.94-4.171c.24.03.48.062.72.096m-.72-.096L17.66 18m0 0l.229 2.523a1.125 1.125 0 01-1.12 1.227H7.231c-.662 0-1.18-.568-1.12-1.227L6.34 18m11.318 0h1.091A2.25 2.25 0 0021 15.75V9.456c0-1.081-.768-2.015-1.837-2.175a48.055 48.055 0 00-1.913-.247M6.34 18H5.25A2.25 2.25 0 013 15.75V9.456c0-1.081.768-2.015 1.837-2.175a48.041 48.041 0 011.913-.247m10.5 0a48.536 48.536 0 00-10.5 0m10.5 0V3.375c0-.621-.504-1.125-1.125-1.125h-8.25c-.621 0-1.125.504-1.125 1.125v3.659"/></svg>
-            <span>呈表</span>
-          </button>
-        </nav>
-      </div>
-    `;
+      <div class="v2 v2-shell">
+        ${renderTop(lec)}
+        <main class="v2-main">${body}</main>
+        ${state.tab === 'new' ? '' : renderNav(lec)}
+      </div>`;
     bindEvents();
+    if (state.tab === 'print') fitPreview();
+    const strip = root.querySelector('.v2-mstrip');
+    const onM = strip && strip.querySelector('.v2-m.on');
+    if (onM) strip.scrollLeft = Math.max(0, onM.offsetLeft - strip.clientWidth / 2 + onM.clientWidth / 2);
   }
 
   function mutateKr(goalId, krId, updater, toastMsg) {
@@ -594,6 +714,20 @@
     if (toastMsg) showToast(toastMsg);
   }
 
+  function updateSetupFor(type) {
+    const titles = { PERCENT: '設定完成', COUNT: '設定目標數量', PERIODIC: '設定完成期限', MILESTONE: '設定各階段名稱', QUALITATIVE: '設定完成' };
+    const notes = { PERCENT: '不需其他設定。每月回報時拖動滑桿調整進度即可。', QUALITATIVE: '不需其他設定。每月回報時點選 1～5 分，並可寫下心得。' };
+    const t = document.getElementById('mSetupTitle');
+    if (t) t.textContent = titles[type] || '';
+    document.querySelectorAll('[data-setup]').forEach((el) => {
+      const k = el.dataset.setup;
+      const show = k === type || (k === 'SIMPLE' && (type === 'PERCENT' || type === 'QUALITATIVE'));
+      el.classList.toggle('hidden', !show);
+    });
+    const note = document.getElementById('mSimpleNote');
+    if (note) note.textContent = notes[type] || '';
+  }
+
   function bindEvents() {
     const root = document.getElementById('pwaApp');
 
@@ -601,7 +735,9 @@
     if (claimForm) {
       claimForm.onsubmit = (e) => {
         e.preventDefault();
-        const code = document.getElementById('claimCodeInput').value.trim().toUpperCase();
+        let code = document.getElementById('claimCodeInput').value.trim().toUpperCase().replace(/\s+/g, '');
+        if (!code) { showToast('請輸入綁定碼'); return; }
+        if (!code.startsWith('VOW-') && !code.startsWith('L_')) code = 'VOW-' + code.replace(/^VOW/, '');
         const found = global.VowStore.getLecturers().find((l) => (l.bindCode || '').toUpperCase() === code || l.id.toUpperCase() === code);
         if (!found) {
           showToast('找不到此綁定碼，請確認後再試');
@@ -614,6 +750,7 @@
         }
         state.myId = found.id;
         localStorage.setItem(MY_ID_KEY, found.id);
+        state.tab = 'overview';
         render();
         showToast(`已成功認領「${found.name}」講師愿力表！`);
       };
@@ -623,17 +760,20 @@
     if (createForm) {
       createForm.onsubmit = (e) => {
         e.preventDefault();
+        const name = document.getElementById('selfName').value.trim();
+        const vision = document.getElementById('selfVision').value.trim();
+        if (!name || !vision) { showToast('請填寫姓名與年度愿景'); return; }
         const newId = 'L_' + Date.now();
         const newLec = {
           id: newId,
-          name: document.getElementById('selfName').value.trim(),
+          name,
           unit: document.getElementById('selfUnit').value,
           role: 'lecturer',
           inputMode: 'digital',
           lineBound: Boolean(state.cloudUid),
           lineUid: state.cloudUid || '',
           bindCode: 'VOW-' + String(Date.now()).slice(-4),
-          coreVision: document.getElementById('selfVision').value.trim(),
+          coreVision: vision,
           goals: []
         };
         global.VowStore.saveLecturer(newLec);
@@ -645,80 +785,65 @@
       };
     }
 
-    const mGoalSel = document.getElementById('mGoalSelect');
-    const mNewGoalInp = document.getElementById('mNewGoalInput');
-    const mKrType = document.getElementById('mKrType');
-    if (mGoalSel && mNewGoalInp) {
-      mGoalSel.onchange = (e) => {
-        const isNew = e.target.value === 'NEW';
-        mNewGoalInp.classList.toggle('hidden', !isNew);
-        mNewGoalInp.required = isNew;
-      };
-    }
-    if (mKrType) {
-      mKrType.onchange = (e) => {
-        const t = e.target.value;
-        const targetInp = document.getElementById('mKrTarget');
-        const unitInp = document.getElementById('mKrUnit');
-        const label = document.getElementById('mTargetLabel');
-        if (t === 'PERIODIC') {
-          label.textContent = '完成期限 (3~12月) 與單位';
-          targetInp.min = 3;
-          targetInp.max = 12;
-          targetInp.value = 6;
-          unitInp.value = '月';
-        } else {
-          label.textContent = '目標數值與單位';
-          targetInp.min = 1;
-          targetInp.removeAttribute('max');
-          if (t === 'PERCENT') { targetInp.value = 100; unitInp.value = '%'; }
-          else if (t === 'COUNT') { targetInp.value = 12; unitInp.value = '次'; }
-          else if (t === 'MILESTONE') { targetInp.value = 4; unitInp.value = '階段'; }
-          else if (t === 'QUALITATIVE') { targetInp.value = 5; unitInp.value = '分'; }
-        }
-      };
-    }
+    const addForm = document.getElementById('mobileAddForm');
+    if (addForm) {
+      const newGoalInp = document.getElementById('mNewGoalInput');
+      addForm.querySelectorAll('input[name="mGoal"]').forEach((r) => {
+        r.onchange = () => {
+          const isNew = addForm.querySelector('input[name="mGoal"]:checked').value === 'NEW';
+          newGoalInp.classList.toggle('hidden', !isNew);
+          if (isNew) newGoalInp.focus();
+        };
+      });
+      addForm.querySelectorAll('input[name="mKrType"]').forEach((r) => {
+        r.onchange = () => {
+          const t = addForm.querySelector('input[name="mKrType"]:checked').value;
+          updateSetupFor(t);
+        };
+      });
+      updateSetupFor('COUNT');
 
-    const mobileAddForm = document.getElementById('mobileAddForm');
-    if (mobileAddForm) {
-      mobileAddForm.onsubmit = async (e) => {
+      addForm.onsubmit = (e) => {
         e.preventDefault();
         const lec = getMyLecturer();
-        if (!lec) {
-          showToast('請先建立或認領講師身分');
-          return;
-        }
+        if (!lec) { showToast('請先建立或認領講師身分'); return; }
         if (!Array.isArray(lec.goals)) lec.goals = [];
-
-        const choice = document.getElementById('mGoalSelect').value;
+        const choice = (addForm.querySelector('input[name="mGoal"]:checked') || {}).value || 'NEW';
         const krTitle = document.getElementById('mKrTitle').value.trim();
-        if (!krTitle) {
-          showToast('請輸入關鍵成果（小目標）名稱');
-          return;
-        }
-        const type = document.getElementById('mKrType').value;
-        const rawTarget = Number(document.getElementById('mKrTarget').value || 100);
+        if (!krTitle) { showToast('請輸入關鍵成果（小目標）名稱'); document.getElementById('mKrTitle').focus(); return; }
+        const type = addForm.querySelector('input[name="mKrType"]:checked').value;
         const newKr = {
           id: 'KR_' + Date.now(),
           title: krTitle,
-          action: document.getElementById('mKrAction').value.trim() || '依計畫持續精進',
-          reason: document.getElementById('mKrReason').value.trim() || '自我道學成長',
+          action: document.getElementById('mKrAction').value.trim(),
+          reason: document.getElementById('mKrReason').value.trim(),
           type,
-          targetValue: type === 'PERIODIC' ? Math.min(12, Math.max(3, rawTarget)) : rawTarget,
-          unitLabel: document.getElementById('mKrUnit').value.trim() || '%',
-          monthlyValues: { [state.activeMonth]: type === 'PERCENT' ? 0 : (type === 'PERIODIC' ? 100 : 0) },
+          targetValue: 100,
+          unitLabel: '%',
+          monthlyValues: {},
           reflections: {}
         };
-        if (type === 'PERIODIC') {
-          newKr.durationMonths = newKr.targetValue;
+        if (type === 'COUNT') {
+          newKr.targetValue = Math.max(1, Number(document.getElementById('mKrTarget').value || 12));
+          newKr.unitLabel = document.getElementById('mKrUnit').value.trim() || '次';
+        } else if (type === 'PERIODIC') {
+          const dur = Number((addForm.querySelector('input[name="mDur"]:checked') || {}).value || 6);
+          newKr.targetValue = dur;
+          newKr.durationMonths = dur;
+          newKr.unitLabel = '月';
+        } else if (type === 'MILESTONE') {
+          newKr.milestones = [1, 2, 3, 4].map((i) => document.getElementById(`mMs${i}`).value.trim()).filter(Boolean);
+          if (!newKr.milestones.length) newKr.milestones = ['階段 1'];
+          newKr.targetValue = newKr.milestones.length;
+          newKr.unitLabel = '階段';
+        } else if (type === 'QUALITATIVE') {
+          newKr.targetValue = 5;
+          newKr.unitLabel = '分';
         }
 
         if (choice === 'NEW') {
-          const gTitle = document.getElementById('mNewGoalInput').value.trim();
-          if (!gTitle) {
-            showToast('請輸入新的愿力大目標名稱');
-            return;
-          }
+          const gTitle = newGoalInp.value.trim();
+          if (!gTitle) { showToast('請輸入新的愿力目標名稱'); newGoalInp.focus(); return; }
           lec.goals.push({ id: 'G_' + Date.now(), title: gTitle, krs: [newKr] });
           state.activeGoalIndex = lec.goals.length - 1;
         } else {
@@ -727,26 +852,27 @@
             if (!Array.isArray(lec.goals[idx].krs)) lec.goals[idx].krs = [];
             lec.goals[idx].krs.push(newKr);
             state.activeGoalIndex = idx;
-          } else {
-            lec.goals.push({ id: 'G_' + Date.now(), title: '我的精進目標', krs: [newKr] });
-            state.activeGoalIndex = lec.goals.length - 1;
           }
         }
         state.tab = 'monthly';
+        global.VowStore.saveLecturer(lec);
         render();
         global.scrollTo({ top: 0, behavior: 'smooth' });
         showToast(`已新增「${newKr.title}」`);
-        global.VowStore.saveLecturer(lec);
       };
     }
 
     root.querySelectorAll('input[data-action="range-kr"]').forEach((inp) => {
+      inp.oninput = (e) => {
+        const out = inp.closest('.v2-range') && inp.closest('.v2-range').querySelector('[data-range-out]');
+        if (out) out.textContent = `${e.target.value}%`;
+      };
       inp.onchange = (e) => {
         const val = Number(e.target.value);
         mutateKr(inp.dataset.goal, inp.dataset.kr, (kr) => {
           if (!kr.monthlyValues) kr.monthlyValues = {};
           kr.monthlyValues[state.activeMonth] = val;
-        }, `已更新 ${state.activeMonth}月進度 ${val}%`);
+        }, `已更新 ${state.activeMonth} 月進度 ${val}%`);
       };
     });
 
@@ -760,33 +886,63 @@
       };
     });
 
-    root.querySelectorAll('input[data-action="reflection-input"]').forEach((inp) => {
+    root.querySelectorAll('[data-action="reflection-input"]').forEach((inp) => {
       inp.onchange = (e) => {
         const txt = e.target.value;
         mutateKr(inp.dataset.goal, inp.dataset.kr, (kr) => {
           if (!kr.reflections) kr.reflections = {};
           kr.reflections[state.activeMonth] = txt;
-        }, `已儲存 ${state.activeMonth}月心得`);
+        }, `已儲存 ${state.activeMonth} 月心得`);
       };
     });
 
+    root.onkeydown = (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.v2-goal[data-action]')) {
+        e.preventDefault();
+        e.target.click();
+      }
+    };
+
     root.onclick = (e) => {
+      // 點「⋯」選單或「做法與考量」只開合，不觸發外層卡片
+      const summary = e.target.closest('summary');
+      if (summary) return;
       const btn = e.target.closest('[data-action]');
       if (!btn) return;
+      if (btn.tagName === 'INPUT' || btn.tagName === 'SELECT' || btn.tagName === 'TEXTAREA') return;
       const action = btn.dataset.action;
 
       if (action === 'line-login') {
         if (!global.VowStore.startLineLogin()) showToast('尚未設定 LINE Channel ID');
       } else if (action === 'go-tab') {
         state.tab = btn.dataset.tab;
+        if (state.tab === 'monthly') state.elderStep = 0;
         render();
+        global.scrollTo({ top: 0 });
+      } else if (action === 'go-report-now') {
+        state.activeMonth = NOW_M;
+        state.tab = 'monthly';
+        const lec = getMyLecturer();
+        if (lec) {
+          const list = allKrs(lec);
+          const firstPending = list.findIndex(({ kr }) => !hasVal(kr, NOW_M));
+          state.elderStep = Math.max(0, firstPending);
+          if (firstPending >= 0) {
+            const gi = (lec.goals || []).indexOf(list[firstPending].goal);
+            if (gi >= 0) state.activeGoalIndex = gi;
+          }
+        }
+        render();
+        global.scrollTo({ top: 0 });
       } else if (action === 'select-goal-tab') {
         state.activeGoalIndex = Number(btn.dataset.idx);
         render();
       } else if (action === 'open-goal-monthly') {
         state.activeGoalIndex = Number(btn.dataset.idx);
         state.tab = 'monthly';
+        state.elderStep = 0;
         render();
+        global.scrollTo({ top: 0 });
       } else if (action === 'delete-goal') {
         e.stopPropagation();
         const lec = getMyLecturer();
@@ -794,14 +950,12 @@
         const gId = btn.dataset.id;
         const target = lec.goals.find((g) => g.id === gId);
         if (!target) return;
-        if (!global.confirm(`確定要刪除目標「${target.title}」嗎？`)) return;
+        if (!global.confirm(`確定要刪除目標「${target.title}」嗎？底下的小目標也會一起刪除。`)) return;
         lec.goals = lec.goals.filter((g) => g.id !== gId);
-        if (state.activeGoalIndex >= lec.goals.length) {
-          state.activeGoalIndex = Math.max(0, lec.goals.length - 1);
-        }
+        if (state.activeGoalIndex >= lec.goals.length) state.activeGoalIndex = Math.max(0, lec.goals.length - 1);
+        global.VowStore.saveLecturer(lec);
         render();
         showToast('已刪除目標');
-        global.VowStore.saveLecturer(lec);
       } else if (action === 'delete-kr') {
         const lec = getMyLecturer();
         if (!lec || !Array.isArray(lec.goals)) return;
@@ -813,13 +967,11 @@
         goal.krs = goal.krs.filter((k) => k.id !== btn.dataset.kr);
         if (goal.krs.length === 0) {
           lec.goals = lec.goals.filter((g) => g.id !== goal.id);
-          if (state.activeGoalIndex >= lec.goals.length) {
-            state.activeGoalIndex = Math.max(0, lec.goals.length - 1);
-          }
+          if (state.activeGoalIndex >= lec.goals.length) state.activeGoalIndex = Math.max(0, lec.goals.length - 1);
         }
+        global.VowStore.saveLecturer(lec);
         render();
         showToast('已刪除小目標');
-        global.VowStore.saveLecturer(lec);
       } else if (action === 'select-month') {
         state.activeMonth = Number(btn.dataset.month);
         render();
@@ -827,12 +979,31 @@
         const krId = btn.dataset.kr;
         state.openReflectionIds[krId] = !state.openReflectionIds[krId];
         render();
+        if (state.openReflectionIds[krId]) {
+          const ta = document.getElementById(`ref_${krId}`);
+          if (ta) ta.focus();
+        }
       } else if (action === 'set-kr-val') {
         const val = Number(btn.dataset.val);
         mutateKr(btn.dataset.goal, btn.dataset.kr, (kr) => {
           if (!kr.monthlyValues) kr.monthlyValues = {};
           kr.monthlyValues[state.activeMonth] = val;
-        }, `已更新 ${state.activeMonth}月進度`);
+        }, `已記錄 ${state.activeMonth} 月進度`);
+      } else if (action === 'elder-next') {
+        state.elderStep += 1;
+        render();
+        global.scrollTo({ top: 0 });
+      } else if (action === 'elder-prev') {
+        state.elderStep = Math.max(0, state.elderStep - 1);
+        render();
+        global.scrollTo({ top: 0 });
+      } else if (action === 'elder-restart') {
+        state.elderStep = 0;
+        render();
+      } else if (action === 'elder-month') {
+        state.activeMonth = Math.min(12, Math.max(1, state.activeMonth + Number(btn.dataset.delta)));
+        state.elderStep = 0;
+        render();
       } else if (action === 'voice-reflection') {
         const SpeechRec = global.SpeechRecognition || global.webkitSpeechRecognition;
         if (SpeechRec) {
@@ -843,12 +1014,12 @@
             mutateKr(btn.dataset.goal, btn.dataset.kr, (kr) => {
               if (!kr.reflections) kr.reflections = {};
               kr.reflections[state.activeMonth] = spoken;
-            }, '語音已轉文字並儲存');
+            }, '語音已轉成文字並儲存');
           };
           rec.start();
-          showToast('請說話（語音辨識中…）');
+          showToast('請開始說話…');
         } else {
-          showToast('此瀏覽器不支援即時麥克風語音辨識');
+          showToast('這個瀏覽器不支援語音輸入，請改用鍵盤');
         }
       } else if (action === 'edit-vision') {
         const lec = getMyLecturer();
@@ -861,17 +1032,27 @@
         }
       } else if (action === 'toggle-elder') {
         state.elderMode = !state.elderMode;
-        document.body.classList.toggle('elder-mode', state.elderMode);
+        localStorage.setItem(ELDER_KEY, state.elderMode ? '1' : '0');
+        state.elderStep = 0;
         render();
+        global.scrollTo({ top: 0 });
       } else if (action === 'switch-identity') {
+        if (!global.confirm('要切換成別的講師身分嗎？目前的資料仍會保留。')) return;
         localStorage.removeItem(MY_ID_KEY);
         state.myId = '';
         render();
+      } else if (action === 'set-print-layout') {
+        state.printLayout = btn.dataset.layout === 'dual' ? 'dual' : 'single';
+        render();
       } else if (action === 'do-print') {
-        global.print();
+        const lec = getMyLecturer();
+        if (!lec) return;
+        global.VowPrint.print(global.VowPrint.render([lec], { layout: state.printLayout, blank: false }), state.printLayout);
       }
     };
   }
+
+  global.addEventListener('resize', () => { if (state.tab === 'print') fitPreview(); });
 
   async function boot() {
     if ('serviceWorker' in navigator) {
