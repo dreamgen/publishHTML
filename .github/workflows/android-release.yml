@@ -6,6 +6,7 @@ on:
     paths:
       - "pureReader/index.html"
       - "pureReader/extractor.js"
+      - "pureReader/tailwind.min.css"
       - "pureReader/manifest.webmanifest"
       - "pureReader/icons/**"
       - "pureReader-android/**"

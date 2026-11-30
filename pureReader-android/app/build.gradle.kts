@@ -9,7 +9,7 @@ val syncPureReaderWebAssets by tasks.registering(Sync::class) {
     val webSourceDir = rootProject.projectDir.resolve("../pureReader")
     into(layout.projectDirectory.dir("src/main/assets/www"))
     from(webSourceDir) {
-        include("index.html", "extractor.js", "manifest.webmanifest", "icons/**")
+        include("index.html", "extractor.js", "tailwind.min.css", "manifest.webmanifest", "icons/**")
     }
 }
 

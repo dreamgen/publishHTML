@@ -114,6 +114,7 @@ class TtsForegroundService : Service(), TextToSpeech.OnInitListener {
 
                 isPlaying = true
                 isRunning = true
+                isActivelyPlaying = true
                 acquireWakeLock()
                 startForegroundCompat()
                 emitState()
@@ -129,6 +130,7 @@ class TtsForegroundService : Service(), TextToSpeech.OnInitListener {
             ACTION_PAUSE -> {
                 if (isPlaying) {
                     isPlaying = false
+                    isActivelyPlaying = false
                     activeUtteranceSeq++
                     tts?.stop()
                     releaseWakeLock()
@@ -141,6 +143,7 @@ class TtsForegroundService : Service(), TextToSpeech.OnInitListener {
                 if (!isPlaying && paragraphs.isNotEmpty()) {
                     isPlaying = true
                     isRunning = true
+                    isActivelyPlaying = true
                     acquireWakeLock()
                     emitState()
                     updateNotification()
@@ -164,6 +167,7 @@ class TtsForegroundService : Service(), TextToSpeech.OnInitListener {
                 if (paragraphs.isNotEmpty() && currentIndex > 0) {
                     currentIndex--
                     isPlaying = true
+                    isActivelyPlaying = true
                     acquireWakeLock()
                     emitState()
                     emitProgress()
@@ -177,6 +181,7 @@ class TtsForegroundService : Service(), TextToSpeech.OnInitListener {
                     if (currentIndex < paragraphs.size - 1) {
                         currentIndex++
                         isPlaying = true
+                        isActivelyPlaying = true
                         acquireWakeLock()
                         emitState()
                         emitProgress()
@@ -230,6 +235,7 @@ class TtsForegroundService : Service(), TextToSpeech.OnInitListener {
     private fun stopPlaybackAndSelf() {
         isPlaying = false
         isRunning = false
+        isActivelyPlaying = false
         pendingStart = false
         activeUtteranceSeq++
         try {
@@ -378,6 +384,7 @@ class TtsForegroundService : Service(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         isRunning = false
+        isActivelyPlaying = false
         releaseWakeLock()
         try {
             tts?.stop()
@@ -410,6 +417,10 @@ class TtsForegroundService : Service(), TextToSpeech.OnInitListener {
 
         @Volatile
         var isRunning: Boolean = false
+            private set
+
+        @Volatile
+        var isActivelyPlaying: Boolean = false
             private set
 
         @Volatile

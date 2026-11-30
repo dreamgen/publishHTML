@@ -84,6 +84,7 @@ class MainActivity : AppCompatActivity(), PureReaderJsBridge.BridgeHost, NativeP
     private var stableReadableHits = 0
     private var lastInAppOrigin: String = ""
     private var captureInProgress = false
+    private var activeSameOriginFetches = 0
 
     // Cached TTS engine purely for enumerating available Chinese voices
     private var voiceQueryTts: TextToSpeech? = null
@@ -161,7 +162,9 @@ class MainActivity : AppCompatActivity(), PureReaderJsBridge.BridgeHost, NativeP
         super.onResume()
         readerWebView.onResume()
         readerWebView.resumeTimers()
-        inAppWebView.onResume()
+        if (sheetVisible || activeSameOriginFetches > 0) {
+            inAppWebView.onResume()
+        }
         readerWebView.settings.cacheMode =
             if (isNetworkAvailable()) WebSettings.LOAD_DEFAULT else WebSettings.LOAD_CACHE_ELSE_NETWORK
         appUpdater.onHostResume()
@@ -170,8 +173,8 @@ class MainActivity : AppCompatActivity(), PureReaderJsBridge.BridgeHost, NativeP
     override fun onPause() {
         inAppWebView.onPause()
         CookieManager.getInstance().flush()
-        // Keep readerWebView timers alive when background TTS is running so lock-screen chapter transitions work
-        if (!TtsForegroundService.isRunning) {
+        // Keep readerWebView timers alive only while background TTS is actively speaking
+        if (!TtsForegroundService.isActivelyPlaying) {
             readerWebView.onPause()
             readerWebView.pauseTimers()
         }
@@ -442,6 +445,8 @@ class MainActivity : AppCompatActivity(), PureReaderJsBridge.BridgeHost, NativeP
                 }
             }
         }
+        // Keep secondary WebView paused until needed by In-App Browser or Tier-1 fetch
+        inAppWebView.onPause()
     }
 
     private fun serveLocalAsset(rawPath: String): WebResourceResponse {
@@ -524,6 +529,7 @@ class MainActivity : AppCompatActivity(), PureReaderJsBridge.BridgeHost, NativeP
             } catch (_: Exception) {
             }
 
+            inAppWebView.onResume()
             inAppWebView.loadUrl(url)
             if (autoCapture) {
                 mainHandler.removeCallbacks(rescuePollRunnable)
@@ -536,6 +542,7 @@ class MainActivity : AppCompatActivity(), PureReaderJsBridge.BridgeHost, NativeP
         mainHandler.removeCallbacks(rescuePollRunnable)
         sheetVisible = false
         sheetAutoCapture = false
+        freezeInAppWebViewForIdle()
         val targetY = sheetContainer.height.takeIf { it > 0 }?.toFloat() ?: 2200f
         sheetScrim.animate().alpha(0f).setDuration(180).withEndAction {
             sheetScrim.visibility = View.GONE
@@ -543,6 +550,44 @@ class MainActivity : AppCompatActivity(), PureReaderJsBridge.BridgeHost, NativeP
         sheetContainer.animate().translationY(targetY).setDuration(200).withEndAction {
             sheetContainer.visibility = View.GONE
         }.start()
+    }
+
+    /**
+     * Stop third-party timers, media, and DOM scripts when the In-App Browser closes,
+     * while preserving location.origin so Tier 1 same-origin fetch() keeps working.
+     */
+    private fun freezeInAppWebViewForIdle() {
+        inAppWebView.stopLoading()
+        val currentUrl = inAppWebView.url
+        if (currentUrl.isNullOrBlank() || currentUrl == "about:blank") {
+            if (!sheetVisible && activeSameOriginFetches == 0) {
+                inAppWebView.onPause()
+            }
+            return
+        }
+        val cleanupJs = """
+            (() => {
+              try {
+                window.stop();
+                const maxId = setTimeout(() => {}, 0);
+                const startId = Math.max(1, maxId - 5000);
+                for (let i = startId; i <= maxId; i++) {
+                  clearTimeout(i);
+                  clearInterval(i);
+                }
+                document.querySelectorAll('video, audio').forEach(m => { try { m.pause(); m.src = ''; } catch (e) {} });
+                document.querySelectorAll('iframe').forEach(f => f.remove());
+                if (document.body) document.body.innerHTML = '';
+                if (document.head) document.head.innerHTML = '';
+              } catch (e) {}
+              return true;
+            })();
+        """.trimIndent()
+        inAppWebView.evaluateJavascript(cleanupJs) {
+            if (!sheetVisible && activeSameOriginFetches == 0) {
+                inAppWebView.onPause()
+            }
+        }
     }
 
     private fun cancelAndCloseSheet() {
@@ -682,6 +727,19 @@ class MainActivity : AppCompatActivity(), PureReaderJsBridge.BridgeHost, NativeP
                 return@post
             }
 
+            activeSameOriginFetches++
+            inAppWebView.onResume()
+            var completed = false
+            fun finish(res: NativePageFetcher.WebViewFetchResult?) {
+                if (completed) return
+                completed = true
+                activeSameOriginFetches = (activeSameOriginFetches - 1).coerceAtLeast(0)
+                if (!sheetVisible && activeSameOriginFetches == 0) {
+                    inAppWebView.onPause()
+                }
+                callback(res)
+            }
+
             val urlJson = JSONObject.quote(url)
             val cacheMode = if (fresh) "reload" else "default"
             val script = """
@@ -712,10 +770,10 @@ class MainActivity : AppCompatActivity(), PureReaderJsBridge.BridgeHost, NativeP
             inAppWebView.evaluateJavascript(script) { rawSlot ->
                 val slot = parseEvalJsonString(rawSlot)
                 if (slot.isNullOrBlank()) {
-                    callback(null)
+                    finish(null)
                     return@evaluateJavascript
                 }
-                pollWebViewFetchSlot(slot, attempts = 0, callback = callback)
+                pollWebViewFetchSlot(slot, attempts = 0, callback = ::finish)
             }
         }
     }
@@ -920,6 +978,10 @@ class MainActivity : AppCompatActivity(), PureReaderJsBridge.BridgeHost, NativeP
                     })
                 }
                 cachedVoicesJson = arr.toString()
+            }
+            mainHandler.post {
+                runCatching { voiceQueryTts?.shutdown() }
+                voiceQueryTts = null
             }
         }
     }

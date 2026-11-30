@@ -16,40 +16,8 @@
     <meta name="apple-mobile-web-app-title" content="淨讀器">
     <meta name="theme-color" content="#3b82f6">
 
-    <!-- Tailwind CSS with Typography Plugin -->
-    <script src="https://cdn.tailwindcss.com?plugins=typography"></script>
-    <script>
-        tailwind.config = {
-            darkMode: 'class',
-            theme: {
-                extend: {
-                    colors: {
-                        primary: '#3b82f6',
-                    },
-                    typography: {
-                        '3xl': {
-                            css: {
-                                fontSize: '1.875rem', /* 30px */
-                                lineHeight: '1.6',
-                                h1: { fontSize: '2.5rem' },
-                                h2: { fontSize: '2rem' },
-                                h3: { fontSize: '1.75rem' },
-                            },
-                        },
-                        '4xl': {
-                            css: {
-                                fontSize: '2.25rem', /* 36px */
-                                lineHeight: '1.5',
-                                h1: { fontSize: '3rem' },
-                                h2: { fontSize: '2.5rem' },
-                                h3: { fontSize: '2rem' },
-                            },
-                        }
-                    }
-                }
-            }
-        }
-    </script>
+    <!-- Precompiled Tailwind CSS (replaces runtime Play CDN compiler to eliminate MutationObserver overhead) -->
+    <link rel="stylesheet" href="./tailwind.min.css">
 
     <!-- Mozilla Readability (Extracts article content) -->
     <script src="https://unpkg.com/@mozilla/readability/Readability.js"></script>
@@ -128,21 +96,31 @@
         /* ─── Novel Mode Styles ─────────────────────────────────────── */
         /* Bottom Sheet Overlay */
         #novel-overlay {
-            transition: opacity 0.3s ease;
+            visibility: hidden;
+            transition: opacity 0.3s ease, visibility 0s linear 0.3s;
             pointer-events: none;
             opacity: 0;
         }
         #novel-overlay.active {
+            visibility: visible;
+            transition: opacity 0.3s ease, visibility 0s linear 0s;
             pointer-events: auto;
             opacity: 1;
         }
         /* Bottom Sheet Panel */
         #novel-settings-panel {
+            visibility: hidden;
             transform: translateY(100%);
-            transition: transform 0.35s cubic-bezier(0.32, 0.72, 0, 1);
+            transition: transform 0.35s cubic-bezier(0.32, 0.72, 0, 1), visibility 0s linear 0.35s;
         }
         #novel-settings-panel.active {
+            visibility: visible;
             transform: translateY(0);
+            transition: transform 0.35s cubic-bezier(0.32, 0.72, 0, 1), visibility 0s linear 0s;
+        }
+        #novel-toc-drawer.translate-y-full {
+            visibility: hidden;
+            pointer-events: none;
         }
         /* Novel chapter separator */
         .novel-chapter-sep {
@@ -236,15 +214,13 @@
         }
         #novel-top-tab {
             top: 6px;
-            background: rgba(99,102,241,0.92);
+            background: rgba(99,102,241,0.95);
             color: #fff;
-            backdrop-filter: blur(8px);
         }
         #novel-bottom-tab {
             bottom: 6px;
-            background: rgba(99,102,241,0.92);
+            background: rgba(99,102,241,0.95);
             color: #fff;
-            backdrop-filter: blur(8px);
         }
         /* The tabs are only visible when bars are hidden */
         body.novel-bar-hidden #novel-top-tab,
@@ -268,9 +244,8 @@
             border-radius: 9999px;
             font-size: 0.7rem;
             font-weight: 600;
-            background: rgba(245,158,11,0.92); /* amber-500 */
+            background: rgba(245,158,11,0.95); /* amber-500 */
             color: #fff;
-            backdrop-filter: blur(8px);
             box-shadow: 0 4px 12px rgba(0,0,0,0.18);
             user-select: none;
         }
@@ -392,31 +367,40 @@
         }
         /* ─── Novel Time Limit ─────────────────────────────────────── */
         #novel-time-limit-overlay {
-            transition: opacity 0.3s ease;
+            visibility: hidden;
+            transition: opacity 0.3s ease, visibility 0s linear 0.3s;
             opacity: 0;
             pointer-events: none;
         }
         #novel-time-limit-overlay.active {
+            visibility: visible;
+            transition: opacity 0.3s ease, visibility 0s linear 0s;
             opacity: 1;
             pointer-events: auto;
         }
         #novel-tl-settings-overlay {
-            transition: opacity 0.3s ease;
+            visibility: hidden;
+            transition: opacity 0.3s ease, visibility 0s linear 0.3s;
             pointer-events: none;
             opacity: 0;
         }
         #novel-tl-settings-overlay.active {
+            visibility: visible;
+            transition: opacity 0.3s ease, visibility 0s linear 0s;
             pointer-events: auto;
             opacity: 1;
         }
         #novel-tl-settings-panel {
+            visibility: hidden;
             transform: translateY(100%);
-            transition: transform 0.35s cubic-bezier(.4,0,.2,1);
+            transition: transform 0.35s cubic-bezier(.4,0,.2,1), visibility 0s linear 0.35s;
         }
         #novel-tl-settings-panel.active {
+            visibility: visible;
             transform: translateY(0);
+            transition: transform 0.35s cubic-bezier(.4,0,.2,1), visibility 0s linear 0s;
         }
-        .novel-tl-countdown-ring {
+        #novel-time-limit-overlay.active .novel-tl-countdown-ring {
             animation: novelTlPulse 1s ease-in-out infinite;
         }
         @keyframes novelTlPulse {
@@ -424,11 +408,14 @@
             50% { transform: scale(1.05); }
         }
         #novel-tl-pause-overlay {
-            transition: opacity 0.3s ease;
+            visibility: hidden;
+            transition: opacity 0.3s ease, visibility 0s linear 0.3s;
             opacity: 0;
             pointer-events: none;
         }
         #novel-tl-pause-overlay.active {
+            visibility: visible;
+            transition: opacity 0.3s ease, visibility 0s linear 0s;
             opacity: 1;
             pointer-events: auto;
         }
@@ -437,7 +424,7 @@
 <body class="bg-gray-50 text-gray-900 dark:bg-gray-900 dark:text-gray-100 min-h-screen flex flex-col font-sans">
 
     <!-- Navigation / Header -->
-    <header class="sticky top-0 z-10 bg-white/80 dark:bg-gray-800/80 backdrop-blur-md border-b border-gray-200 dark:border-gray-700 shadow-sm">
+    <header class="sticky top-0 z-10 bg-white/95 dark:bg-gray-800/95 border-b border-gray-200 dark:border-gray-700 shadow-sm">
         <div class="max-w-3xl lg:max-w-4xl xl:max-w-5xl mx-auto px-4 py-3 flex items-center justify-between">
             <h1 class="text-xl font-bold tracking-tight text-blue-500 flex items-center gap-2 cursor-pointer" onclick="resetView()">
                 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1014,15 +1001,15 @@
         </div>
 
         <!-- Novel Controls Bar (visible during novel reading) -->
-        <div id="novel-controls" class="hidden fixed bottom-0 left-0 right-0 z-30 bg-white/90 dark:bg-gray-800/90 backdrop-blur-md border-t border-gray-200 dark:border-gray-700 shadow-lg">
+        <div id="novel-controls" class="hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-gray-800/95 border-t border-gray-200 dark:border-gray-700 shadow-lg">
             <div class="max-w-3xl lg:max-w-4xl xl:max-w-5xl mx-auto px-4 py-3">
                 <!-- TTS Control Panel -->
-                <div id="novel-tts-panel" class="hidden mb-3 p-3 bg-indigo-50/80 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-900/30 rounded-xl flex flex-col md:flex-row md:items-center justify-between gap-3 backdrop-blur-md">
+                <div id="novel-tts-panel" class="hidden mb-3 p-3 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/30 rounded-xl flex flex-col md:flex-row md:items-center justify-between gap-3">
                     <!-- left/top: Status and Voice Select -->
                     <div class="flex flex-wrap items-center gap-3">
                         <div class="flex items-center gap-1.5 text-xs font-bold text-indigo-700 dark:text-indigo-400">
                             <span class="relative flex h-2 w-2">
-                                <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-indigo-400 opacity-75"></span>
+                                <span id="novel-tts-ping" class="animate-ping absolute inline-flex h-full w-full rounded-full bg-indigo-400 opacity-75"></span>
                                 <span class="relative inline-flex rounded-full h-2 w-2 bg-indigo-500"></span>
                             </span>
                             <span>朗讀中</span>
@@ -1165,7 +1152,7 @@
         </div>
 
         <!-- Table of Contents Drawer -->
-        <div id="novel-toc-drawer" class="fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-gray-800/95 backdrop-blur-md border-t border-gray-200 dark:border-gray-700 shadow-2xl transition-transform duration-300 transform translate-y-full max-h-[50vh] flex flex-col">
+        <div id="novel-toc-drawer" class="fixed bottom-0 left-0 right-0 z-40 bg-white dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700 shadow-2xl transition-transform duration-300 transform translate-y-full max-h-[50vh] flex flex-col">
             <div class="max-w-3xl lg:max-w-4xl xl:max-w-5xl w-full mx-auto px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
                 <h4 class="text-sm font-bold text-indigo-600 dark:text-indigo-400">已載入章節目錄</h4>
                 <button onclick="NovelMode.toggleTOC(event)" class="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 font-semibold px-2 py-1">✕ 關閉</button>
@@ -1176,7 +1163,7 @@
         </div>
 
         <!-- Novel Time Limit Overlay -->
-        <div id="novel-time-limit-overlay" class="fixed inset-0 z-50 bg-gray-900/80 dark:bg-black/85 backdrop-blur-sm flex items-center justify-center">
+        <div id="novel-time-limit-overlay" class="fixed inset-0 z-50 bg-gray-900/85 dark:bg-black/90 flex items-center justify-center">
             <div class="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl p-6 sm:p-8 mx-4 max-w-sm w-full text-center border border-gray-200 dark:border-gray-700">
                 <div class="novel-tl-countdown-ring inline-flex items-center justify-center w-20 h-20 rounded-full bg-amber-50 dark:bg-amber-900/30 border-4 border-amber-300 dark:border-amber-700 mb-4">
                     <span class="text-3xl">⏰</span>
@@ -1201,7 +1188,7 @@
         </div>
 
         <!-- Novel Time Limit Pause Overlay -->
-        <div id="novel-tl-pause-overlay" class="fixed inset-0 z-50 bg-gray-900/80 dark:bg-black/85 backdrop-blur-sm flex items-center justify-center">
+        <div id="novel-tl-pause-overlay" class="fixed inset-0 z-50 bg-gray-900/85 dark:bg-black/90 flex items-center justify-center">
             <div class="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl p-6 sm:p-8 mx-4 max-w-sm w-full text-center border border-gray-200 dark:border-gray-700">
                 <div class="inline-flex items-center justify-center w-20 h-20 rounded-full bg-indigo-50 dark:bg-indigo-900/30 border-4 border-indigo-300 dark:border-indigo-700 mb-4">
                     <span class="text-3xl">⏸</span>
@@ -2530,7 +2517,19 @@
         }
 
         // ─── UI State Helpers ─────────────────────────────────────────────────
+        let _currentSectionId = 'input-section';
+        function syncAndroidKeepScreenOn(forceOff = false) {
+            if (!IS_ANDROID_APP || typeof window.PureReaderAndroid?.setKeepScreenOn !== 'function') return;
+            const isTlPaused = typeof NovelTimeLimit !== 'undefined' && NovelTimeLimit.isPaused();
+            const isTlLimited = document.getElementById('novel-time-limit-overlay')?.classList.contains('active') || false;
+            const shouldKeepOn = !forceOff && _currentSectionId === 'article-section' && !isTlPaused && !isTlLimited;
+            try {
+                window.PureReaderAndroid.setKeepScreenOn(shouldKeepOn);
+            } catch (e) {}
+        }
+
         function showSection(id) {
+            _currentSectionId = id;
             ['input-section', 'loading-section', 'error-section', 'article-section'].forEach(s => {
                 const el = document.getElementById(s);
                 el.classList.add('hidden');
@@ -2541,11 +2540,7 @@
             if (id === 'input-section' || id === 'loading-section') {
                 target.classList.add('flex');
             }
-            if (IS_ANDROID_APP && typeof window.PureReaderAndroid.setKeepScreenOn === 'function') {
-                try {
-                    window.PureReaderAndroid.setKeepScreenOn(id === 'article-section');
-                } catch (e) {}
-            }
+            syncAndroidKeepScreenOn();
         }
 
         function showLoading() {
@@ -3982,19 +3977,20 @@
                 }
 
                 // Save current page content to novel-pages —— 優先使用 _currentArticleData
-                // 的原始擷取內容（未經反排修復），並帶入剛取得的 rawHtml 讓預載不必重抓第一章。
+                // 的原始擷取內容（未經反排修復），並從剛取得的 rawHtml 預先解析 nextUrl 讓預載不必重抓第一章。
                 const contentEl = document.getElementById('article-content');
                 const pristineContent = (_currentArticleData && currentArticleUrl === currentUrl)
                     ? _currentArticleData.content
                     : (contentEl?.innerHTML || '');
                 const initialRawHtml = (_lastFetchedRawHtml?.html && _lastFetchedRawHtml.url === currentUrl)
                     ? _lastFetchedRawHtml.html
-                    : undefined;
+                    : null;
+                const initialNextUrl = initialRawHtml ? _findNextUrl(initialRawHtml, currentUrl, _session) : null;
                 await idbPut('novel-pages', {
                     url:       currentUrl,
                     title:     document.getElementById('article-title')?.textContent || '',
                     content:   pristineContent,
-                    ...(initialRawHtml ? { rawHtml: initialRawHtml } : {}),
+                    ...(initialNextUrl ? { nextUrl: initialNextUrl } : {}),
                     fetchedAt: Date.now(),
                     sessionId: _session.id
                 });
@@ -4230,6 +4226,34 @@
             }
 
             // ── Prefetch engine ──────────────────────────────────────────────
+            async function _resolveNextPageUrl(pageUrl, lastPageData, session, signal) {
+                if (lastPageData?.nextUrl) {
+                    return lastPageData.nextUrl;
+                }
+                if (lastPageData?.rawHtml) {
+                    const found = _findNextUrl(lastPageData.rawHtml, pageUrl, session);
+                    if (found) {
+                        lastPageData.nextUrl = found;
+                        delete lastPageData.rawHtml;
+                        await idbPut('novel-pages', lastPageData).catch(() => {});
+                    }
+                    return found;
+                }
+                const html = await _fetchHtml(pageUrl, signal);
+                if (signal?.aborted) return null;
+                if (!html) {
+                    console.warn('[NovelMode] Failed to fetch', pageUrl);
+                    return null;
+                }
+                const found = _findNextUrl(html, pageUrl, session);
+                if (lastPageData && found) {
+                    lastPageData.nextUrl = found;
+                    delete lastPageData.rawHtml;
+                    await idbPut('novel-pages', lastPageData).catch(() => {});
+                }
+                return found;
+            }
+
             async function prefetch() {
                 if (_prefetching || !_active || !_session) return;
 
@@ -4250,38 +4274,12 @@
                 while (fetched < needed && _active) {
                     if (activeCtrl.signal.aborted) break;
                     try {
-                        // Get raw HTML of the last page to find its "next" link
                         const lastPageData = await idbGet('novel-pages', nextUrl).catch(() => null);
                         if (activeCtrl.signal.aborted) break;
-                        let html = null;
 
-                        if (lastPageData?.rawHtml) {
-                            html = lastPageData.rawHtml;
-                        } else {
-                            html = await _fetchHtml(nextUrl, activeCtrl.signal);
-                            if (activeCtrl.signal.aborted) break;
-                            if (html && lastPageData) {
-                                lastPageData.rawHtml = html;
-                                await idbPut('novel-pages', lastPageData);
-                            }
-                        }
-
-                        if (!html) { console.warn('[NovelMode] Failed to fetch', nextUrl); break; }
+                        // Resolve next link (nextUrl fast-path -> legacy rawHtml -> network fetch)
+                        const foundNextUrl = await _resolveNextPageUrl(nextUrl, lastPageData, _session, activeCtrl.signal);
                         if (activeCtrl.signal.aborted) break;
-
-                        // First page: also store its raw HTML for auto-detect
-                        if (fetched === 0 && nextUrl === _session.pages[0]) {
-                            const firstPage = await idbGet('novel-pages', nextUrl).catch(() => null);
-                            if (activeCtrl.signal.aborted) break;
-                            if (firstPage && !firstPage.rawHtml) {
-                                firstPage.rawHtml = html;
-                                await idbPut('novel-pages', firstPage);
-                            }
-                        }
-                        if (activeCtrl.signal.aborted) break;
-
-                        // Find next link from this page
-                        const foundNextUrl = _findNextUrl(html, nextUrl);
                         if (!foundNextUrl) {
                             console.info('[NovelMode] No next link found, stopping prefetch');
                             _session.isEnded = true;
@@ -4374,12 +4372,13 @@
                         }
 
                         const cleanContent = sanitizeArticleHtml(article.content);
+                        const parsedNextUrl = _findNextUrl(nextHtml, foundNextUrl, _session) || null;
 
                         await idbPut('novel-pages', {
                             url:       foundNextUrl,
                             title:     article.title || '',
                             content:   cleanContent,
-                            rawHtml:   nextHtml,
+                            ...(parsedNextUrl ? { nextUrl: parsedNextUrl } : {}),
                             fetchedAt: Date.now(),
                             sessionId: _session.id
                         });
@@ -4673,16 +4672,14 @@
                 // Sync TTS state for page transition
                 _handleTtsPageTransition();
 
-                // Sliding window: abort any running prefetch, then refill buffer
-                if (navigator.onLine) {
-                    if (_prefetching) {
-                        if (_abortCtrl) {
-                            _abortCtrl.abort();
-                            _abortCtrl = null;
-                        }
-                        _prefetching = false;
+                // Low-watermark batch prefetch: only wake network/parser when buffer drops below threshold
+                if (navigator.onLine && !_prefetching && !_session.isEnded) {
+                    const pagesAhead = _session.pages.length - _session.currentIdx - 1;
+                    const targetCount = _session.prefetchCount || 10;
+                    const lowWatermark = Math.max(2, Math.floor(targetCount * 0.3));
+                    if (pagesAhead <= lowWatermark) {
+                        prefetch();
                     }
-                    prefetch(); // fire and forget — recalculates needed from new currentIdx
                 }
             }
 
@@ -5101,11 +5098,12 @@
                             const article = extractCleanArticleFromHtml(html, currentUrl, { mode: 'novel' });
                             if (article?.content) {
                                 const cleanContent = sanitizeArticleHtml(article.content);
+                                const parsedNextUrl = _findNextUrl(html, currentUrl) || null;
                                 await idbPut('novel-pages', {
                                     url:       currentUrl,
                                     title:     article.title || '',
                                     content:   cleanContent,
-                                    rawHtml:   html,
+                                    ...(parsedNextUrl ? { nextUrl: parsedNextUrl } : {}),
                                     fetchedAt: Date.now(),
                                     sessionId: _session.id
                                 });
@@ -5130,10 +5128,11 @@
 
                     const foundNextUrl = _findNextUrl(html, lastUrl);
                     if (foundNextUrl && !_session.pages.includes(foundNextUrl) && !_isEndOrIndexUrl(foundNextUrl, _session.startUrl)) {
-                        // Update the raw HTML of the last page to save the new next link
+                        // Update nextUrl of the last page so prefetch picks up the new link without storing rawHtml
                         const lastPageData = await idbGet('novel-pages', lastUrl).catch(() => null);
                         if (lastPageData) {
-                            lastPageData.rawHtml = html;
+                            lastPageData.nextUrl = foundNextUrl;
+                            delete lastPageData.rawHtml;
                             await idbPut('novel-pages', lastPageData);
                         }
 
@@ -5169,21 +5168,7 @@
                 while (fetched < needed) {
                     try {
                         const lastPageData = await idbGet('novel-pages', nextUrl).catch(() => null);
-                        let html = null;
-
-                        if (lastPageData?.rawHtml) {
-                            html = lastPageData.rawHtml;
-                        } else {
-                            html = await _fetchHtml(nextUrl);
-                            if (html && lastPageData) {
-                                lastPageData.rawHtml = html;
-                                await idbPut('novel-pages', lastPageData);
-                            }
-                        }
-
-                        if (!html) break;
-
-                        const foundNextUrl = _findNextUrl(html, nextUrl, session);
+                        const foundNextUrl = await _resolveNextPageUrl(nextUrl, lastPageData, session, undefined);
                         if (!foundNextUrl) {
                             session.isEnded = true;
                             await idbPut('novel-sessions', session);
@@ -5246,12 +5231,13 @@
                         }
 
                         const cleanContent = sanitizeArticleHtml(article.content);
+                        const parsedNextUrl = _findNextUrl(nextHtml, foundNextUrl, session) || null;
 
                         await idbPut('novel-pages', {
                             url:       foundNextUrl,
                             title:     article.title || '',
                             content:   cleanContent,
-                            rawHtml:   nextHtml,
+                            ...(parsedNextUrl ? { nextUrl: parsedNextUrl } : {}),
                             fetchedAt: Date.now(),
                             sessionId: session.id
                         });
@@ -5582,10 +5568,11 @@
 
                     const foundNextUrl = _findNextUrl(html, lastUrl, session);
                     if (foundNextUrl && !session.pages.includes(foundNextUrl) && !_isEndOrIndexUrl(foundNextUrl, session.startUrl)) {
-                        // Update rawHtml of the last page to save the new next link
+                        // Update nextUrl of the last page to save the new next link without storing rawHtml
                         const lastPageData = await idbGet('novel-pages', lastUrl).catch(() => null);
                         if (lastPageData) {
-                            lastPageData.rawHtml = html;
+                            lastPageData.nextUrl = foundNextUrl;
+                            delete lastPageData.rawHtml;
                             await idbPut('novel-pages', lastPageData);
                         }
 
@@ -5636,7 +5623,8 @@
                                 if (foundNextUrl && !s.pages.includes(foundNextUrl) && !_isEndOrIndexUrl(foundNextUrl, s.startUrl)) {
                                     const lastPageData = await idbGet('novel-pages', lastUrl).catch(() => null);
                                     if (lastPageData) {
-                                        lastPageData.rawHtml = html;
+                                        lastPageData.nextUrl = foundNextUrl;
+                                        delete lastPageData.rawHtml;
                                         await idbPut('novel-pages', lastPageData);
                                     }
 
@@ -5658,6 +5646,16 @@
                             }
                         })();
                     }
+                }
+            }
+
+            function _maybePrefetchAtLowWatermark() {
+                if (!navigator.onLine || !_session || _prefetching || _session.isEnded) return;
+                const pagesAhead = _session.pages.length - _session.currentIdx - 1;
+                const targetCount = _session.prefetchCount || 10;
+                const lowWatermark = Math.max(2, Math.floor(targetCount * 0.3));
+                if (pagesAhead <= lowWatermark) {
+                    prefetch();
                 }
             }
 
@@ -5691,7 +5689,7 @@
                         delete _session.skipNextPrefetch;
                         await _saveSession();
                     } else {
-                        prefetch();
+                        _maybePrefetchAtLowWatermark();
                     }
                     return;
                 }
@@ -5718,7 +5716,7 @@
                     if (NovelTimeLimit.checkLimit()) return;
                     NovelTimeLimit.startTimer();
 
-                    prefetch();
+                    _maybePrefetchAtLowWatermark();
                 } else {
                     // Doesn't belong to any session, deactivate novel mode
                     deactivate();
@@ -6155,17 +6153,26 @@
                 const btnText = document.getElementById('novel-tts-play-text');
                 const ttsStatusText = document.querySelector('#novel-tts-panel span.relative');
                 const ttsStatusLabel = ttsStatusText?.nextElementSibling;
+                const ttsPing = document.getElementById('novel-tts-ping');
                 
                 if (_ttsPlaying) {
                     if (btnIcon) btnIcon.innerHTML = '<path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>';
                     if (btnText) btnText.textContent = '暫停';
                     if (ttsStatusText) ttsStatusText.parentElement.classList.remove('opacity-50');
                     if (ttsStatusLabel) ttsStatusLabel.textContent = '朗讀中';
+                    if (ttsPing) {
+                        ttsPing.classList.remove('hidden');
+                        ttsPing.classList.add('animate-ping');
+                    }
                 } else {
                     if (btnIcon) btnIcon.innerHTML = '<path d="M8 5v14l11-7z"/>';
                     if (btnText) btnText.textContent = '播放';
                     if (ttsStatusText) ttsStatusText.parentElement.classList.add('opacity-50');
                     if (ttsStatusLabel) ttsStatusLabel.textContent = '已暫停';
+                    if (ttsPing) {
+                        ttsPing.classList.remove('animate-ping');
+                        ttsPing.classList.add('hidden');
+                    }
                 }
             }
 
@@ -6271,16 +6278,22 @@
 
         // ─── Novel Time Limit ─────────────────────────────────────────────────
         const NovelTimeLimit = (() => {
-            const STORAGE_TIMER = 'pureReader_novel_timer';
-            const STORAGE_LOG   = 'pureReader_novel_usage_log';
-            const RESET_HOUR    = 8;
-            const COOLDOWN_SEC  = 60;
+            const STORAGE_TIMER       = 'pureReader_novel_timer';
+            const STORAGE_LOG         = 'pureReader_novel_usage_log';
+            const RESET_HOUR          = 8;
+            const COOLDOWN_SEC        = 60;
+            const TICK_INTERVAL_MS    = 10000;
+            const PERSIST_INTERVAL_MS = 30000;
 
-            let _tickInterval   = null;
-            let _cooldownTimer  = null;
-            let _cooldownLeft   = 0;
-            let _isPaused       = false;
-            let _idleTimer      = null;
+            let _tickInterval      = null;
+            let _cooldownTimer     = null;
+            let _cooldownLeft      = 0;
+            let _isPaused          = false;
+            let _state             = null;
+            let _lastTickAt        = 0;
+            let _lastPersistAt     = 0;
+            let _lastActivityAt    = 0;
+            let _listenersAttached = false;
 
             // ── Helpers ──────────────────────────────────────────────────────
             function _getTodayKey() {
@@ -6295,19 +6308,41 @@
             }
 
             function _getState() {
-                try { 
-                    const s = JSON.parse(localStorage.getItem(STORAGE_TIMER)); 
+                try {
+                    const s = JSON.parse(localStorage.getItem(STORAGE_TIMER));
                     if (s) {
                         if (s.autoPauseMinutes === undefined) s.autoPauseMinutes = 5;
                         return s;
                     }
-                    return _defaultState(); 
+                    return _defaultState();
                 }
                 catch(e) { return _defaultState(); }
             }
 
+            function _ensureState() {
+                if (!_state) _state = _getState();
+                return _state;
+            }
+
             function _saveState(s) {
+                _state = s;
                 localStorage.setItem(STORAGE_TIMER, JSON.stringify(s));
+                _lastPersistAt = Date.now();
+            }
+
+            function _commitElapsed(now, { persist = false } = {}) {
+                const s = _ensureState();
+                if (_lastTickAt > 0 && now > _lastTickAt) {
+                    const delta = Math.min(now - _lastTickAt, 15000);
+                    s.todayUsedMs += delta;
+                }
+                s.lastTickAt = now;
+                _lastTickAt = now;
+                if (persist || (now - _lastPersistAt >= PERSIST_INTERVAL_MS)) {
+                    _saveState(s);
+                    _archiveDay(s);
+                }
+                return s;
             }
 
             function _getLog() {
@@ -6375,7 +6410,7 @@
 
             // ── Overlay ──────────────────────────────────────────────────────
             function _showOverlay() {
-                const state = _checkAndResetDay(_getState());
+                const state = _checkAndResetDay(_ensureState());
                 const el = document.getElementById('novel-time-limit-overlay');
                 if (!el) return;
 
@@ -6392,6 +6427,7 @@
                 if (extLabel) extLabel.textContent = state.extensionsUsed === 0 ? '再延長 30 分鐘' : '再延長 10 分鐘';
 
                 el.classList.add('active');
+                syncAndroidKeepScreenOn(true);
                 _startCooldown();
             }
 
@@ -6399,6 +6435,7 @@
                 const el = document.getElementById('novel-time-limit-overlay');
                 if (el) el.classList.remove('active');
                 if (_cooldownTimer) { clearInterval(_cooldownTimer); _cooldownTimer = null; }
+                syncAndroidKeepScreenOn();
             }
 
             function _startCooldown() {
@@ -6424,52 +6461,66 @@
             }
 
             // ── Idle Detection & Pause ───────────────────────────────────────
-            function _resetIdleTimer() {
-                if (_idleTimer) clearTimeout(_idleTimer);
-                const state = _getState();
-                if (state.autoPauseMinutes > 0 && !_isPaused && state.dailyLimitHours > 0 && !_isDisabledToday(state)) {
-                    _idleTimer = setTimeout(() => {
-                        pause();
-                    }, state.autoPauseMinutes * 60000);
+            function _idleListener() {
+                _lastActivityAt = Date.now();
+            }
+
+            function _onVisibilityChange() {
+                if (!_tickInterval || _isPaused) return;
+                const now = Date.now();
+                const ttsPlaying = Boolean(NovelMode.isTtsActive && NovelMode.isTtsActive());
+                if (document.visibilityState === 'hidden') {
+                    _commitElapsed(now, { persist: true });
+                    if (!ttsPlaying) {
+                        _lastTickAt = 0;
+                    }
+                } else {
+                    if (_lastTickAt === 0) _lastTickAt = now;
+                    _lastActivityAt = now;
                 }
             }
 
-            function _idleListener() {
-                if (_isPaused) return;
-                _resetIdleTimer();
+            function _onPageHide() {
+                if (!_tickInterval || _isPaused) return;
+                _commitElapsed(Date.now(), { persist: true });
             }
 
             function _setupIdleListeners() {
+                _lastActivityAt = Date.now();
+                if (_listenersAttached) return;
+                _listenersAttached = true;
                 window.addEventListener('touchstart', _idleListener, {passive: true});
                 window.addEventListener('mousedown', _idleListener, {passive: true});
                 window.addEventListener('keydown', _idleListener, {passive: true});
                 window.addEventListener('scroll', _idleListener, {passive: true});
-                _resetIdleTimer();
+                document.addEventListener('visibilitychange', _onVisibilityChange);
+                window.addEventListener('pagehide', _onPageHide);
             }
 
             function _removeIdleListeners() {
+                if (!_listenersAttached) return;
+                _listenersAttached = false;
                 window.removeEventListener('touchstart', _idleListener);
                 window.removeEventListener('mousedown', _idleListener);
                 window.removeEventListener('keydown', _idleListener);
                 window.removeEventListener('scroll', _idleListener);
-                if (_idleTimer) { clearTimeout(_idleTimer); _idleTimer = null; }
+                document.removeEventListener('visibilitychange', _onVisibilityChange);
+                window.removeEventListener('pagehide', _onPageHide);
             }
 
             function pause() {
                 if (_isPaused) return;
                 _isPaused = true;
-                
+
                 // Immediately commit any pending time to state
                 if (_tickInterval) {
-                    let s = _getState();
-                    const now = Date.now();
-                    const elapsed = s.lastTickAt ? now - s.lastTickAt : 0;
-                    s.todayUsedMs += Math.min(elapsed, 5000);
+                    const s = _commitElapsed(Date.now(), { persist: true });
                     s.lastTickAt = null;
+                    _lastTickAt = 0;
                     _saveState(s);
                 }
 
-                const s = _checkAndResetDay(_getState());
+                const s = _checkAndResetDay(_ensureState());
                 const usageEl = document.getElementById('novel-tl-pause-usage');
                 if (usageEl) {
                     usageEl.textContent = `今日已累積：${_formatMs(s.todayUsedMs)}`;
@@ -6483,22 +6534,27 @@
                         window.speechSynthesis.pause();
                     }
                 }
-                
+
                 const el = document.getElementById('novel-tl-pause-overlay');
                 if (el) el.classList.add('active');
+                syncAndroidKeepScreenOn(true);
             }
 
             function resume() {
                 if (!_isPaused) return;
                 _isPaused = false;
-                
-                let s = _getState();
-                s.lastTickAt = Date.now();
+
+                const now = Date.now();
+                let s = _ensureState();
+                s.lastTickAt = now;
+                _lastTickAt = now;
+                _lastActivityAt = now;
                 _saveState(s);
 
                 const el = document.getElementById('novel-tl-pause-overlay');
                 if (el) el.classList.remove('active');
-                
+                syncAndroidKeepScreenOn();
+
                 _setupIdleListeners();
                 if (NovelMode.isTtsActive && NovelMode.isTtsActive()) {
                     if (IS_ANDROID_APP && window.PureReaderAndroid?.resumeNativeTts) {
@@ -6512,8 +6568,11 @@
             // ── Timer ────────────────────────────────────────────────────────
             function startTimer() {
                 if (_tickInterval) return;
+                const now = Date.now();
                 let state = _checkAndResetDay(_getState());
-                state.lastTickAt = _isPaused ? null : Date.now();
+                state.lastTickAt = _isPaused ? null : now;
+                _lastTickAt = _isPaused ? 0 : now;
+                _lastActivityAt = now;
                 _saveState(state);
 
                 document.body.classList.add('novel-tl-active');
@@ -6521,24 +6580,30 @@
 
                 _tickInterval = setInterval(() => {
                     if (_isPaused) return;
-                    let s = _getState();
-                    const now = Date.now();
-                    const elapsed = s.lastTickAt ? now - s.lastTickAt : 1000;
-                    s.todayUsedMs += Math.min(elapsed, 5000); // cap delta to 5s to avoid jumps
-                    s.lastTickAt = now;
-                    _saveState(s);
+                    const ttsPlaying = Boolean(NovelMode.isTtsActive && NovelMode.isTtsActive());
+                    if (document.visibilityState === 'hidden' && !ttsPlaying) return;
 
-                    // Periodic archive (every 30s)
-                    if (Math.floor(s.todayUsedMs / 30000) !== Math.floor((s.todayUsedMs - elapsed) / 30000)) {
-                        _archiveDay(s);
+                    const tickNow = Date.now();
+                    let s = _checkAndResetDay(_ensureState());
+
+                    // Check idle auto-pause without reading localStorage on scroll
+                    if (!ttsPlaying && s.autoPauseMinutes > 0 && s.dailyLimitHours > 0 && !_isDisabledToday(s)) {
+                        if (tickNow - _lastActivityAt >= s.autoPauseMinutes * 60000) {
+                            pause();
+                            return;
+                        }
                     }
+
+                    s = _commitElapsed(tickNow, { persist: false });
 
                     // Check limit
                     if (_isOverLimit(s)) {
+                        _saveState(s);
+                        _archiveDay(s);
                         _showOverlay();
                         stopTimer();
                     }
-                }, 1000);
+                }, TICK_INTERVAL_MS);
             }
 
             function stopTimer() {
@@ -6548,17 +6613,18 @@
                 }
                 _removeIdleListeners();
                 document.body.classList.remove('novel-tl-active');
-                
+
                 // Final save
-                let s = _getState();
+                let s = _commitElapsed(Date.now(), { persist: true });
                 s.lastTickAt = null;
+                _lastTickAt = 0;
                 _saveState(s);
                 _archiveDay(s);
             }
 
             // ── Actions ──────────────────────────────────────────────────────
             function extend() {
-                let state = _getState();
+                let state = _ensureState();
                 const addMs = state.extensionsUsed === 0 ? 30 * 60000 : 10 * 60000;
                 state.extensionMs += addMs;
                 state.extensionsUsed++;
@@ -6578,7 +6644,7 @@
             }
 
             function disableForToday() {
-                let state = _getState();
+                let state = _ensureState();
                 // Set disabledUntil to tomorrow at RESET_HOUR
                 const now = new Date();
                 const tomorrow = new Date(now);
@@ -6594,11 +6660,11 @@
             }
 
             function setLimit(hours) {
-                let state = _getState();
+                let state = _ensureState();
                 state.dailyLimitHours = hours;
                 _saveState(state);
                 _updateSettingsUI();
-                if (_tickInterval && !_isPaused) _resetIdleTimer();
+                if (_tickInterval && !_isPaused) _lastActivityAt = Date.now();
                 // If now within limit, hide overlay
                 if (!_isOverLimit(_checkAndResetDay(state))) {
                     _hideOverlay();
@@ -6606,17 +6672,18 @@
             }
 
             function setAutoPause(min) {
-                let state = _getState();
+                let state = _ensureState();
                 state.autoPauseMinutes = min;
                 _saveState(state);
                 if (_tickInterval && !_isPaused) {
-                    _resetIdleTimer();
+                    _lastActivityAt = Date.now();
                 }
             }
 
             // ── Check (called by NovelMode) ──────────────────────────────────
             function checkLimit() {
                 let state = _checkAndResetDay(_getState());
+                _state = state;
                 if (_isOverLimit(state)) {
                     _showOverlay();
                     stopTimer();
@@ -6627,6 +6694,9 @@
 
             // ── Settings Panel ───────────────────────────────────────────────
             function openSettings() {
+                if (_tickInterval && !_isPaused) {
+                    _commitElapsed(Date.now(), { persist: true });
+                }
                 _updateSettingsUI();
                 renderChart();
                 document.getElementById('novel-tl-settings-overlay').classList.add('active');
@@ -6639,7 +6709,7 @@
             }
 
             function _updateSettingsUI() {
-                const state = _checkAndResetDay(_getState());
+                const state = _checkAndResetDay(_ensureState());
                 const select = document.getElementById('novel-tl-limit-select');
                 if (select) select.value = String(state.dailyLimitHours);
 
@@ -6695,7 +6765,7 @@
 
                 // Build 30-day data
                 const log = _getLog();
-                const state = _getState();
+                const state = _ensureState();
                 const today = _getTodayKey();
                 const days = [];
                 for (let i = 29; i >= 0; i--) {
