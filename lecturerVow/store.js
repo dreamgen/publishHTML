@@ -1,20 +1,62 @@
-/* 講師愿力表系統 — 資料持久層 (localStorage + 全新 Firebase RTDB + LINE Login / Push API) */
+/* 講師愿力表系統 — 資料持久層（localStorage 試用模式 + Firebase Realtime Database + LINE Login / Push）
+ *
+ * 節點（皆在 VOW_CONFIG.root 之下，例如 vow2026/）：
+ *   lecturers/{id}            講師與目標、月度進度
+ *   settings                  後台參數（單位、星級門檻、期程、文案…）
+ *   admins/{uid}              管理帳號 { name, lineName, role, units:{單位:true}, status }
+ *   invites/{code}            管理帳號邀請
+ *   bindRequests/{lecId}/{uid} 講師 LINE 綁定申請（待審核）
+ *   reviews/{unit}/{month}    單位檢閱 { seen:{lecId}, notes:{lecId}, signedBy, signedAt }
+ *   audit/{id}                操作紀錄
+ *   printLogs/{id}            列印紀錄
+ *   reminderRules/{id}        LINE 提醒排程規則（Worker 依此發送）
+ *   reminderLogs/{id}         LINE 提醒發送紀錄
+ */
 (function (global) {
   'use strict';
 
   const STORAGE_KEY = 'lecturer_vow_pwa_v1';
+  const NODES_KEY = 'lecturer_vow_nodes_v1';
+  const NAME_KEY = 'lecturer_vow_line_name';
   const cfg = global.VOW_CONFIG || {};
   const rootPath = cfg.root || 'vow2026';
+  const NODE_NAMES = ['settings', 'admins', 'invites', 'bindRequests', 'reviews', 'audit', 'printLogs', 'reminderRules', 'reminderLogs'];
 
   let lecturers = [];
+  let nodes = {};
   let fbApp = null;
   let fbDb = null;
   let fbAuth = null;
   let currentUid = null;
+  let currentLineName = localStorage.getItem(NAME_KEY) || '';
+  let mode = 'local';
   let onDataChangeCb = null;
+  let notifyTimer = null;
+
+  function clone(v) {
+    return v === undefined ? undefined : JSON.parse(JSON.stringify(v));
+  }
 
   function cloneDefaults() {
-    return JSON.parse(JSON.stringify(global.VowEngine.DEFAULT_LECTURERS));
+    return clone(global.VowEngine.DEFAULT_LECTURERS);
+  }
+
+  function defaultNodes() {
+    return {
+      settings: null,
+      admins: {},
+      invites: {},
+      bindRequests: {},
+      reviews: {},
+      audit: {},
+      printLogs: {},
+      reminderRules: {
+        r1: { name: '每月提醒未回報', day: 25, hour: 19, target: 'pending', kind: 'reminder', active: true },
+        r2: { name: '截止前一天提醒', day: 'deadline-1', hour: 19, target: 'pending', kind: 'reminder', active: true },
+        r3: { name: '每季星級卡', day: 'quarter', hour: 9, target: 'all', kind: 'stars', active: false }
+      },
+      reminderLogs: {}
+    };
   }
 
   function loadLocal() {
@@ -24,15 +66,31 @@
     } catch {
       lecturers = cloneDefaults();
     }
+    lecturers = lecturers.map(normalizeLecturer);
+    try {
+      const rawN = localStorage.getItem(NODES_KEY);
+      nodes = { ...defaultNodes(), ...(rawN ? JSON.parse(rawN) : {}) };
+    } catch {
+      nodes = defaultNodes();
+    }
+    global.VowEngine.setSettings(nodes.settings);
     return lecturers;
   }
 
   function saveLocal() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(lecturers));
+      localStorage.setItem(NODES_KEY, JSON.stringify(nodes));
     } catch {
       // Ignore quota errors
     }
+  }
+
+  function notify() {
+    clearTimeout(notifyTimer);
+    notifyTimer = setTimeout(() => {
+      if (typeof onDataChangeCb === 'function') onDataChangeCb(lecturers);
+    }, 30);
   }
 
   function loadScript(src) {
@@ -45,11 +103,26 @@
     });
   }
 
-  async function initCloudIfConfigured(onChange) {
+  function waitForAuth() {
+    return new Promise((resolve) => {
+      const off = fbAuth.onAuthStateChanged((u) => {
+        off();
+        resolve(u);
+      });
+    });
+  }
+
+  /**
+   * @param {Function} onChange 資料變更時呼叫
+   * @param {{nodes?: string[]}} opts 要即時同步的節點（管理端全部；講師端只要部分）
+   */
+  async function initCloudIfConfigured(onChange, opts) {
     onDataChangeCb = onChange;
     loadLocal();
+    const wanted = (opts && opts.nodes) || ['settings', 'reviews', 'bindRequests'];
     if (!cfg.firebase || !cfg.firebase.apiKey) {
-      return { mode: 'local', uid: null };
+      mode = 'local';
+      return { mode, uid: null };
     }
 
     try {
@@ -61,6 +134,7 @@
       fbApp = global.firebase.apps.length ? global.firebase.app() : global.firebase.initializeApp(cfg.firebase);
       fbAuth = global.firebase.auth();
       fbDb = global.firebase.database();
+      mode = 'firebase';
 
       // 若網址帶有 LINE Login OAuth 回傳的 code，向 Worker 交換 Firebase Custom Token
       const params = new URLSearchParams(global.location.search);
@@ -68,14 +142,22 @@
       if (code && cfg.lineWorkerUrl) {
         const cleanRedirect = global.location.origin + global.location.pathname;
         global.history.replaceState({}, '', cleanRedirect);
-        const res = await fetch(`${cfg.lineWorkerUrl.replace(/\/$/, '')}/auth/line`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code, redirectUri: cleanRedirect })
-        });
-        const data = await res.json();
-        if (data.token) {
-          await fbAuth.signInWithCustomToken(data.token);
+        try {
+          const res = await fetch(`${cfg.lineWorkerUrl.replace(/\/$/, '')}/auth/line`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code, redirectUri: cleanRedirect })
+          });
+          const data = await res.json();
+          if (data.token) {
+            await fbAuth.signInWithCustomToken(data.token);
+            if (data.name) {
+              currentLineName = data.name;
+              localStorage.setItem(NAME_KEY, data.name);
+            }
+          }
+        } catch {
+          // 登入失敗時維持未登入
         }
       }
 
@@ -94,6 +176,10 @@
               });
               const data = await res.json();
               if (data.token) await fbAuth.signInWithCustomToken(data.token);
+              if (data.name) {
+                currentLineName = data.name;
+                localStorage.setItem(NAME_KEY, data.name);
+              }
             }
           }
         } catch {
@@ -101,22 +187,29 @@
         }
       }
 
-      if (fbAuth.currentUser) {
-        currentUid = fbAuth.currentUser.uid;
+      // 重新整理後 Firebase 需要一點時間還原登入狀態
+      const user = fbAuth.currentUser || await waitForAuth();
+      // settings 對所有人公開，先同步
+      subscribeNode('settings');
+      if (user) {
+        currentUid = user.uid;
         subscribeCloudLecturers();
+        wanted.filter((n) => n !== 'settings').forEach(subscribeNode);
       }
-      return { mode: 'firebase', uid: currentUid };
+      return { mode, uid: currentUid };
     } catch {
-      return { mode: 'local-fallback', uid: null };
+      mode = 'local-fallback';
+      return { mode, uid: null };
     }
   }
 
   function normalizeLecturer(lec) {
     if (!lec || typeof lec !== 'object') return lec;
-    if (!Array.isArray(lec.goals)) lec.goals = [];
+    if (!Array.isArray(lec.goals)) lec.goals = lec.goals && typeof lec.goals === 'object' ? Object.values(lec.goals) : [];
     lec.goals.forEach((g) => {
-      if (!Array.isArray(g.krs)) g.krs = [];
+      if (!Array.isArray(g.krs)) g.krs = g.krs && typeof g.krs === 'object' ? Object.values(g.krs) : [];
     });
+    if (!lec.status) lec.status = 'active';
     return lec;
   }
 
@@ -124,11 +217,22 @@
     if (!fbDb) return;
     fbDb.ref(`${rootPath}/lecturers`).on('value', (snap) => {
       const val = snap.val();
-      if (val && typeof val === 'object') {
-        lecturers = Object.values(val).map(normalizeLecturer);
-        saveLocal();
-        if (typeof onDataChangeCb === 'function') onDataChangeCb(lecturers);
-      }
+      lecturers = val && typeof val === 'object' ? Object.values(val).map(normalizeLecturer) : [];
+      saveLocal();
+      notify();
+    }, () => {});
+  }
+
+  function subscribeNode(name) {
+    if (!fbDb) return;
+    fbDb.ref(`${rootPath}/${name}`).on('value', (snap) => {
+      nodes[name] = snap.val() || (name === 'settings' ? null : {});
+      if (name === 'settings') global.VowEngine.setSettings(nodes.settings);
+      saveLocal();
+      notify();
+    }, () => {
+      // 沒有讀取權限：保持空值
+      if (name !== 'settings') nodes[name] = {};
     });
   }
 
@@ -142,7 +246,7 @@
   }
 
   async function saveLecturer(lec) {
-    const clean = normalizeLecturer(JSON.parse(JSON.stringify(lec)));
+    const clean = normalizeLecturer(clone(lec));
     const idx = lecturers.findIndex((item) => item.id === clean.id);
     if (idx >= 0) lecturers[idx] = clean;
     else lecturers.push(clean);
@@ -151,10 +255,126 @@
     if (fbDb && fbAuth && fbAuth.currentUser) {
       try {
         await fbDb.ref(`${rootPath}/lecturers/${clean.id}`).set(clean);
+        return { ok: true };
       } catch (err) {
         console.error('Firebase save error:', err);
+        return { ok: false, error: err };
       }
     }
+    notify();
+    return { ok: true, local: true };
+  }
+
+  /* ---------- 通用節點存取 ---------- */
+  function splitPath(path) {
+    return String(path).split('/').filter(Boolean);
+  }
+  function getIn(obj, parts) {
+    return parts.reduce((o, k) => (o && typeof o === 'object' ? o[k] : undefined), obj);
+  }
+  function setIn(obj, parts, val) {
+    let o = obj;
+    parts.slice(0, -1).forEach((k) => {
+      if (!o[k] || typeof o[k] !== 'object') o[k] = {};
+      o = o[k];
+    });
+    const last = parts[parts.length - 1];
+    if (val === null || val === undefined) delete o[last];
+    else o[last] = val;
+  }
+
+  /** 讀取節點，例如 get('reviews/台北一區/11') */
+  function get(path) {
+    const parts = splitPath(path);
+    return clone(getIn(nodes, parts));
+  }
+
+  /** 寫入節點；value 為 null 代表刪除 */
+  async function set(path, value) {
+    const parts = splitPath(path);
+    setIn(nodes, parts, clone(value));
+    if (parts[0] === 'settings') global.VowEngine.setSettings(nodes.settings);
+    saveLocal();
+    if (fbDb && fbAuth && fbAuth.currentUser) {
+      try {
+        await fbDb.ref(`${rootPath}/${parts.join('/')}`).set(value === undefined ? null : value);
+        return { ok: true };
+      } catch (err) {
+        console.error('Firebase set error:', path, err);
+        return { ok: false, error: err };
+      }
+    }
+    notify();
+    return { ok: true, local: true };
+  }
+
+  /** 一次寫入多個路徑（Firebase 為原子操作） */
+  async function update(map) {
+    Object.entries(map).forEach(([path, value]) => setIn(nodes, splitPath(path), clone(value)));
+    if (Object.keys(map).some((p) => p.startsWith('settings'))) global.VowEngine.setSettings(nodes.settings);
+    saveLocal();
+    if (fbDb && fbAuth && fbAuth.currentUser) {
+      try {
+        const payload = {};
+        Object.entries(map).forEach(([p, v]) => { payload[`${rootPath}/${splitPath(p).join('/')}`] = v === undefined ? null : v; });
+        await fbDb.ref().update(payload);
+        return { ok: true };
+      } catch (err) {
+        console.error('Firebase update error:', err);
+        return { ok: false, error: err };
+      }
+    }
+    notify();
+    return { ok: true, local: true };
+  }
+
+  function newId() {
+    if (fbDb) return fbDb.ref().push().key;
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  }
+
+  /** 新增一筆（id 自動產生） */
+  async function push(path, value) {
+    const id = newId();
+    const res = await set(`${path}/${id}`, value);
+    return { ...res, id };
+  }
+
+  /** 寫到另一個年度根節點（年度結轉用） */
+  async function writeRoot(newRoot, data) {
+    if (fbDb && fbAuth && fbAuth.currentUser) {
+      try {
+        await fbDb.ref(newRoot).set(data);
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err };
+      }
+    }
+    return { ok: false, local: true };
+  }
+
+  function exportAll() {
+    return { root: rootPath, exportedAt: new Date().toISOString(), lecturers: clone(lecturers), ...clone(nodes) };
+  }
+
+  function getUid() {
+    return currentUid;
+  }
+  function getLineName() {
+    return currentLineName;
+  }
+  function getMode() {
+    return mode;
+  }
+  function getRoot() {
+    return rootPath;
+  }
+
+  async function signOut() {
+    if (fbAuth) {
+      try { await fbAuth.signOut(); } catch { /* ignore */ }
+    }
+    currentUid = null;
   }
 
   function startLineLogin() {
@@ -174,9 +394,12 @@
     }
     try {
       // extra：{ kind: 'reminder' | 'stars', lecturerId, month } → 由 Worker 讀取講師資料後組成 Flex 卡片
+      // 附上 Firebase 登入憑證，Worker 據此確認發送者是管理者
+      const headers = { 'Content-Type': 'application/json' };
+      if (fbAuth && fbAuth.currentUser) headers.Authorization = `Bearer ${await fbAuth.currentUser.getIdToken()}`;
       const res = await fetch(`${cfg.lineWorkerUrl.replace(/\/$/, '')}/line/push`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ toLineUserId, messageText, ...(extra || {}) })
       });
       return { ok: res.ok, simulated: false };
@@ -186,10 +409,23 @@
   }
 
   global.VowStore = {
+    NODE_NAMES,
     initCloudIfConfigured,
     getLecturers,
     setLecturers,
     saveLecturer,
+    get,
+    set,
+    update,
+    push,
+    newId,
+    writeRoot,
+    exportAll,
+    getUid,
+    getLineName,
+    getMode,
+    getRoot,
+    signOut,
     startLineLogin,
     sendSinglePush
   };

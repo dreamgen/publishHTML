@@ -35,3 +35,33 @@
 - **LINE Bot `worker/worker.js`**：回覆改為 Flex 卡片（星級卡、本月回報卡、綁定歡迎卡、說明卡）＋快速回覆；關鍵字「回報」「星級」「呈表」「怎麼用」；加好友自動歡迎；`LINE_MESSAGING_SECRET` 設定後驗證 Webhook 簽章；管理端提醒以 `kind:'reminder'` 由 Worker 讀 Firebase 組 Flex 卡，且只推給該講師本人綁定的 LINE。
   - 新增選填變數：`APP_URL`（預設 `${ALLOWED_ORIGIN}/publishHTML/lecturerVow/pwa.html`）、`FIREBASE_DATABASE_URL`、`VOW_ROOT`。
 - **圖文選單**：新圖 `assets/rich-menu.png`（2500×1686）與區塊定義 `worker/richmenu.json`，執行 `LINE_MESSAGING_TOKEN=xxx worker/setup-richmenu.sh` 套用。
+
+## 管理端 v3（2026-12）
+
+管理端（`index.html`）依角色顯示功能，每個帳號只看得到自己負責的單位。
+
+| 角色 | 可以做的事 |
+|---|---|
+| 系統管理員 `sys` | 全部功能，含使用者與權限、後台參數、資料備份、年度結轉 |
+| 總管理員 `super` | 跨單位檢閱、名冊、代登、列印、提醒；參數唯讀 |
+| 單位負責人 `unit` | 本單位檢閱與簽核、名冊、綁定審核、代登、列印、LINE 提醒 |
+| 代登服務員 `paper` | 本單位紙本建檔、月度代登、列印（看不到心得） |
+| 檢閱者 `viewer` | 本單位檢閱、留勉勵、列印 |
+
+功能模組：首頁今日待辦、單位檢閱（月份熱力圖、已看、勉勵、簽核）、講師名冊（綁定審核、轉單位、重發綁定碼、停用）、紙本代登（三步驟建檔＋月度批次輸入）、呈表列印中心（依單位／勾選／空白表、單位彙總頁、印上勉勵、列印紀錄與重印）、LINE 提醒中心（條件篩選、未綁定名單、自動排程）、使用者與權限（邀請連結 7 天一次性、啟用、至少保留一位系統管理員）、後台參數（回報期程、單位、星級門檻、小目標類型、列印標題、LINE 文字）、操作紀錄（篩選、CSV、JSON 備份、年度結轉）。
+
+### 第一次上線
+
+1. 部署新版 `database.rules.json`（Firebase 主控台 → Realtime Database → 規則）。
+2. 第一位用 LINE 登入管理端的人會看到「設定第一位系統管理員」，按下後成為 `sys`；之後的人一律要用邀請連結。
+3. 舊資料中講師的 `lineUid` 不受影響；新綁定改為「講師輸入綁定碼 → 單位負責人在名冊確認」。
+
+### Worker（LINE 機器人）
+
+- `wrangler.toml` 新增每小時 Cron，依 `reminderRules` 自動推播（台北時間；同一規則一天只跑一次，紀錄寫入 `reminderLogs/auto_*`）。
+- `/line/push` 需要管理端登入憑證（Firebase ID Token），單位負責人只能推自己單位的講師；純文字只能傳給自己測試。
+- 需要的 Secrets：`LINE_MESSAGING_TOKEN`、`LINE_MESSAGING_SECRET`、`FIREBASE_CLIENT_EMAIL`、`FIREBASE_PRIVATE_KEY`；`FIREBASE_API_KEY` 已寫在 `wrangler.toml` 的 `[vars]`。
+
+### 試用模式
+
+`config.js` 的 `firebase` 設為 `null` 時，管理端左下角可切換五種角色，資料存在瀏覽器。

@@ -9,7 +9,12 @@
   const ELDER_KEY = 'vow_elder_mode_v2';
   const YEAR = (global.VOW_CONFIG && global.VOW_CONFIG.year) || new Date().getFullYear();
   const NOW_M = new Date().getMonth() + 1;
-  const UNITS = ['台北一區', '台北二區', '教學組', '成全組'];
+  const PENDING_BIND_KEY = 'lecturer_vow_pending_bind';
+  function unitsList() {
+    const E = global.VowEngine;
+    const list = E && E.activeUnits ? E.activeUnits() : [];
+    return list.length ? list : ['台北一區', '台北二區', '教學組', '成全組'];
+  }
 
   const urlTab = new URLSearchParams(global.location.search).get('tab');
   const state = {
@@ -102,6 +107,31 @@
     return null;
   }
 
+  function enabledType(k) {
+    const st = global.VowEngine.getSettings ? global.VowEngine.getSettings() : null;
+    return !st || !st.types || st.types[k] !== false;
+  }
+  /** 最近一則檢閱者勉勵（reviews/{單位}/{月}/notes/{講師}） */
+  function latestNote(lec) {
+    const byUnit = global.VowStore.get ? global.VowStore.get(`reviews/${lec.unit}`) : null;
+    let best = null;
+    Object.entries(byUnit || {}).forEach(([m, r]) => {
+      const n = r && r.notes && r.notes[lec.id];
+      if (n && n.text && (!best || Number(m) > best.m)) best = { m: Number(m), ...n };
+    });
+    return best;
+  }
+  /** 這個 LINE 帳號送出、尚待審核的綁定申請 */
+  function pendingBind() {
+    if (!state.cloudUid) return null;
+    const lecId = localStorage.getItem(PENDING_BIND_KEY);
+    if (!lecId) return null;
+    const lec = global.VowStore.getLecturers().find((l) => l.id === lecId);
+    const req = global.VowStore.get(`bindRequests/${lecId}/${state.cloudUid}`);
+    if (!lec || lec.lineUid || !req) return null;
+    return { lec, req };
+  }
+
   function hasVal(kr, m) {
     const mv = kr.monthlyValues || {};
     return mv[m] !== undefined && mv[m] !== null && mv[m] !== '';
@@ -191,7 +221,7 @@
                   <input id="selfName" class="v2-input" type="text" required placeholder="請輸入您的姓名" />
                 </label>
                 <label style="display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:700;">所屬單位
-                  <select id="selfUnit" class="v2-input">${UNITS.map((u) => `<option value="${u}">${u}</option>`).join('')}</select>
+                  <select id="selfUnit" class="v2-input">${unitsList().map((u) => `<option value="${esc(u)}">${esc(u)}</option>`).join('')}</select>
                 </label>
                 <label style="display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:700;">${YEAR} 年度核心精進愿景
                   <input id="selfVision" class="v2-input" type="text" required placeholder="例如：讓自己的道學更精進" />
@@ -205,6 +235,23 @@
         </div>
       </div>
     `;
+  }
+
+  function renderBindWaiting(pb) {
+    return `
+      <div class="v2 v2-onb">
+        <section class="v2-onb-hero"><div class="v2-onb-hero-in">
+          <div class="v2-logo">愿</div>
+          <h1>綁定申請已送出</h1>
+          <p>已請 ${esc(pb.lec.unit)} 的負責人確認「${esc(pb.lec.name)}」是您本人。確認後這個畫面會自動進入您的愿力表，通常一兩天內完成。</p>
+        </div></section>
+        <div class="v2-onb-body"><div class="v2-onb-body-in">
+          <div class="v2-card" style="padding:16px;line-height:1.8;font-size:15px;">
+            <strong>為什麼要確認？</strong><br>避免有人輸入錯誤的綁定碼，看到或改到別人的愿力表。
+          </div>
+          <button type="button" class="v2-btn v2-btn-line" data-action="cancel-bind">輸入錯了，重新輸入綁定碼</button>
+        </div></div>
+      </div>`;
   }
 
   /* ---------------- shell ---------------- */
@@ -309,6 +356,12 @@
           <button type="button" class="v2-iconbtn" data-action="edit-vision" aria-label="修改愿景">${icon('edit')}</button>
         </div>
       </section>
+
+      ${(() => { const n = latestNote(lec); return n ? `
+      <section class="v2-card v2-encourage">
+        <div class="v2-label">${n.m} 月 · ${esc(n.by || '單位負責人')} 給您的勉勵</div>
+        <div class="v2-encourage-t">${esc(n.text)}</div>
+      </section>` : ''; })()}
 
       ${krList.length ? `
       <section class="v2-cta ${pend === 0 ? 'done' : ''}">
@@ -601,8 +654,8 @@
 
         <fieldset>
           <legend>3　怎麼衡量進度</legend>
-          ${types.map(([k, b, n, d, c, bg]) => `
-            <label class="v2-radio v2-type-card"><input type="radio" name="mKrType" value="${k}" ${k === 'COUNT' ? 'checked' : ''}>
+          ${types.filter(([k]) => enabledType(k)).map(([k, b, n, d, c, bg], i, arr) => `
+            <label class="v2-radio v2-type-card"><input type="radio" name="mKrType" value="${k}" ${(arr.some((x) => x[0] === 'COUNT') ? k === 'COUNT' : i === 0) ? 'checked' : ''}>
               <span class="badge" style="color:${c};background:${bg};">${b}</span>
               <span class="t"><b>${n}</b><span>${d}</span></span>
             </label>`).join('')}
@@ -677,6 +730,12 @@
     document.body.classList.remove('elder-mode');
     const lec = getMyLecturer();
     if (!lec) {
+      const pb = pendingBind();
+      if (pb) {
+        root.innerHTML = renderBindWaiting(pb);
+        bindEvents();
+        return;
+      }
       root.innerHTML = renderOnboarding();
       bindEvents();
       return;
@@ -708,7 +767,33 @@
     const goal = (lec.goals || []).find((g) => g.id === goalId);
     const kr = goal && (goal.krs || []).find((k) => k.id === krId);
     if (!kr) return;
-    updater(kr);
+    const m = state.activeMonth;
+    const snap = (k) => JSON.stringify([(k.monthlyValues || {})[m], (k.reflections || {})[m]]);
+    const draft = JSON.parse(JSON.stringify(kr));
+    updater(draft);
+    const E = global.VowEngine;
+    if (snap(draft) !== snap(kr) && E.isMonthLocked && E.isMonthLocked(YEAR, m)) {
+      const policy = (E.getSettings().lateEditPolicy) || 'reason';
+      const dl = E.deadlineOf(YEAR, m);
+      if (policy === 'lock') {
+        render();
+        showToast(`${m} 月已於 ${dl.getMonth() + 1}/${dl.getDate()} 截止，需要修改請洽單位負責人`);
+        return;
+      }
+      if (policy === 'reason') {
+        state.lateReason = state.lateReason || {};
+        let reason = state.lateReason[m];
+        if (!reason) {
+          reason = (global.prompt(`${m} 月的回報已於 ${dl.getMonth() + 1}/${dl.getDate()} 截止。\n請簡單寫下補登或修改的原因（單位負責人會看到）：`) || '').trim();
+          if (!reason) { render(); showToast('沒有填原因，這次修改未儲存'); return; }
+          state.lateReason[m] = reason;
+          if (!lec.lateEdits || typeof lec.lateEdits !== 'object') lec.lateEdits = {};
+          lec.lateEdits[`e${Date.now().toString(36)}`] = { m, kr: kr.title, reason, at: Date.now() };
+        }
+      }
+    }
+    Object.keys(kr).forEach((k) => { delete kr[k]; });
+    Object.assign(kr, draft);
     global.VowStore.saveLecturer(lec);
     render();
     if (toastMsg) showToast(toastMsg);
@@ -744,9 +829,14 @@
           return;
         }
         if (state.cloudUid) {
-          found.lineUid = state.cloudUid;
-          found.lineBound = true;
-          global.VowStore.saveLecturer(found);
+          // 雲端模式：送出綁定申請，由單位負責人在管理端確認後才生效
+          if (found.lineUid && found.lineUid !== state.cloudUid) { showToast('這組綁定碼已被其他 LINE 帳號使用，請洽單位負責人'); return; }
+          global.VowStore.set(`bindRequests/${found.id}/${state.cloudUid}`, { name: global.VowStore.getLineName() || '', at: Date.now() }).then((r) => {
+            if (r && r.ok === false) { showToast('送出失敗，請稍後再試'); return; }
+            localStorage.setItem(PENDING_BIND_KEY, found.id);
+            render();
+          });
+          return;
         }
         state.myId = found.id;
         localStorage.setItem(MY_ID_KEY, found.id);
@@ -771,11 +861,12 @@
           role: 'lecturer',
           inputMode: 'digital',
           lineBound: Boolean(state.cloudUid),
-          lineUid: state.cloudUid || '',
-          bindCode: 'VOW-' + String(Date.now()).slice(-4),
+          bindCode: 'V' + Math.random().toString(36).slice(2, 6).toUpperCase(),
+          status: 'active',
           coreVision: vision,
           goals: []
         };
+        if (state.cloudUid) newLec.lineUid = state.cloudUid;
         global.VowStore.saveLecturer(newLec);
         state.myId = newId;
         state.tab = 'new';
@@ -801,7 +892,7 @@
           updateSetupFor(t);
         };
       });
-      updateSetupFor('COUNT');
+      updateSetupFor((addForm.querySelector('input[name="mKrType"]:checked') || {}).value || 'COUNT');
 
       addForm.onsubmit = (e) => {
         e.preventDefault();
@@ -908,6 +999,13 @@
       const summary = e.target.closest('summary');
       if (summary) return;
       const btn = e.target.closest('[data-action]');
+      if (btn && btn.dataset.action === 'cancel-bind') {
+        const lecId = localStorage.getItem(PENDING_BIND_KEY);
+        if (lecId && state.cloudUid) global.VowStore.set(`bindRequests/${lecId}/${state.cloudUid}`, null);
+        localStorage.removeItem(PENDING_BIND_KEY);
+        render();
+        return;
+      }
       if (!btn) return;
       if (btn.tagName === 'INPUT' || btn.tagName === 'SELECT' || btn.tagName === 'TEXTAREA') return;
       const action = btn.dataset.action;

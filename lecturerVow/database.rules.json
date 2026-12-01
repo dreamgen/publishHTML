@@ -1,28 +1,85 @@
 {
   "rules": {
-    "vow2026": {
-      "admins": {
-        ".read": "auth != null",
-        ".write": false
+    "$root": {
+      "settings": {
+        ".read": true,
+        ".write": "((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && root.child($root).child('admins').child(auth.uid).child('role').val() === 'sys')"
       },
-      "unitLeaders": {
-        ".read": "auth != null",
-        "$unit": {
-          "$uid": {
-            ".write": "auth != null && root.child('vow2026/admins').child(auth.uid).exists()"
+      "admins": {
+        ".read": "(auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active')",
+        "$uid": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".write": "((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && root.child($root).child('admins').child(auth.uid).child('role').val() === 'sys') || (auth != null && auth.uid === $uid && !data.exists() && ((!root.child($root).child('admins').exists() && newData.child('role').val() === 'sys' && newData.child('status').val() === 'active') || (newData.child('status').val() === 'pending' && root.child($root).child('invites').child(newData.child('inviteCode').val()).child('usedBy').val() === auth.uid && root.child($root).child('invites').child(newData.child('inviteCode').val()).child('role').val() === newData.child('role').val())))",
+          "lastLogin": {
+            ".write": "auth != null && auth.uid === $uid && data.parent().exists()"
+          }
+        }
+      },
+      "invites": {
+        ".read": "((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && root.child($root).child('admins').child(auth.uid).child('role').val() === 'sys')",
+        "$code": {
+          ".read": "auth != null",
+          ".write": "((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && root.child($root).child('admins').child(auth.uid).child('role').val() === 'sys')",
+          "usedBy": {
+            ".write": "auth != null && !data.exists() && newData.val() === auth.uid && data.parent().child('expiresAt').val() > now"
           }
         }
       },
       "lecturers": {
         ".read": "auth != null",
+        ".indexOn": [
+          "lineUid",
+          "bindCode"
+        ],
         "$lecturerId": {
-          ".write": "auth != null && (root.child('vow2026/admins').child(auth.uid).exists() || data.child('lineUid').val() === auth.uid || (!data.exists() && newData.child('lineUid').val() === auth.uid) || (root.child('vow2026/unitLeaders').child(data.exists() ? data.child('unit').val() : newData.child('unit').val()).child(auth.uid).exists()))"
+          ".write": "(((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && (root.child($root).child('admins').child(auth.uid).child('role').val() === 'sys' || root.child($root).child('admins').child(auth.uid).child('role').val() === 'super')) || ((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && (root.child($root).child('admins').child(auth.uid).child('role').val() === 'unit' || root.child($root).child('admins').child(auth.uid).child('role').val() === 'paper') && ((data.exists() && root.child($root).child('admins').child(auth.uid).child('units').child(data.child('unit').val()).val() === true) || (!data.exists() && root.child($root).child('admins').child(auth.uid).child('units').child(newData.child('unit').val()).val() === true)))) || (auth != null && ((data.exists() && data.child('lineUid').val() === auth.uid && newData.child('lineUid').val() === auth.uid && newData.child('unit').val() === data.child('unit').val()) || (!data.exists() && newData.child('lineUid').val() === auth.uid)))"
         }
       },
-      "bindCodes": {
+      "bindRequests": {
         ".read": "auth != null",
-        "$code": {
-          ".write": "auth != null && (root.child('vow2026/admins').child(auth.uid).exists() || root.child('vow2026/unitLeaders').child(newData.child('unit').val()).child(auth.uid).exists() || (data.exists() && newData.child('claimedBy').val() === auth.uid))"
+        "$lecturerId": {
+          ".write": "((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && (root.child($root).child('admins').child(auth.uid).child('role').val() === 'sys' || root.child($root).child('admins').child(auth.uid).child('role').val() === 'super')) || ((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && root.child($root).child('admins').child(auth.uid).child('role').val() === 'unit' && root.child($root).child('admins').child(auth.uid).child('units').child(root.child($root).child('lecturers').child($lecturerId).child('unit').val()).val() === true)",
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && root.child($root).child('lecturers').child($lecturerId).exists() && !root.child($root).child('lecturers').child($lecturerId).child('lineUid').exists()"
+          }
+        }
+      },
+      "reviews": {
+        ".read": "auth != null",
+        "$unit": {
+          "$month": {
+            ".write": "(((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && (root.child($root).child('admins').child(auth.uid).child('role').val() === 'sys' || root.child($root).child('admins').child(auth.uid).child('role').val() === 'super')) || ((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && root.child($root).child('admins').child(auth.uid).child('role').val() === 'unit' && root.child($root).child('admins').child(auth.uid).child('units').child($unit).val() === true))",
+            "notes": {
+              "$lecId": {
+                ".write": "((((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && (root.child($root).child('admins').child(auth.uid).child('role').val() === 'sys' || root.child($root).child('admins').child(auth.uid).child('role').val() === 'super')) || ((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && root.child($root).child('admins').child(auth.uid).child('role').val() === 'unit' && root.child($root).child('admins').child(auth.uid).child('units').child($unit).val() === true)) || ((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && root.child($root).child('admins').child(auth.uid).child('role').val() === 'viewer' && root.child($root).child('admins').child(auth.uid).child('units').child($unit).val() === true))"
+              }
+            }
+          }
+        }
+      },
+      "audit": {
+        ".read": "(auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && (root.child($root).child('admins').child(auth.uid).child('role').val() === 'sys' || root.child($root).child('admins').child(auth.uid).child('role').val() === 'super' || root.child($root).child('admins').child(auth.uid).child('role').val() === 'unit')",
+        ".indexOn": [
+          "t"
+        ],
+        "$id": {
+          ".write": "(auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && !data.exists()"
+        }
+      },
+      "printLogs": {
+        ".read": "(auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active')",
+        "$id": {
+          ".write": "(auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && !data.exists()"
+        }
+      },
+      "reminderRules": {
+        ".read": "(auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active')",
+        ".write": "((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && (root.child($root).child('admins').child(auth.uid).child('role').val() === 'sys' || root.child($root).child('admins').child(auth.uid).child('role').val() === 'super'))"
+      },
+      "reminderLogs": {
+        ".read": "(auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active')",
+        "$id": {
+          ".write": "(auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && !data.exists()"
         }
       }
     }

@@ -60,12 +60,22 @@
     return `<span class="vp-line" style="width:${width}"></span>`;
   }
 
+  // 目前這次列印的選項（標題、勉勵等），由 render() 設定
+  let cur = { title: '講師精進愿力表', subtitle: `${YEAR} 年度 · 法會呈表`, notes: {} };
+  function subtitleText() {
+    return String(cur.subtitle || '').replace(/\{年度\}/g, String(cur.year || YEAR));
+  }
+  function noteHtml(lec, blank) {
+    const t = !blank && cur.notes && lec && cur.notes[lec.id];
+    return t ? `<div class="vp-note">${esc(t)}</div>` : '';
+  }
+
   function headerHtml(lec, blank, tag) {
     const overall = blank ? null : computeLecturerStats(lec);
     return `
       <div class="vp-head">
-        <div class="vp-head-l">${YEAR} 年度 · 法會呈表</div>
-        <h1 class="vp-title">講師精進愿力表</h1>
+        <div class="vp-head-l">${esc(subtitleText())}</div>
+        <h1 class="vp-title">${esc(cur.title || '講師精進愿力表')}</h1>
         <div class="vp-head-r"><span class="vp-tag">${esc(tag)}</span></div>
       </div>
       <div class="vp-info">
@@ -153,7 +163,7 @@
             <strong>平時回報</strong>
             <div>加入 LINE 官方帳號「講師愿力表」，輸入綁定碼 <b>${code}</b>，每月即可自行更新進度與心得。</div>
           </div>
-          <div class="vp-box"><strong>點傳師／單位負責人勉勵</strong></div>
+          <div class="vp-box"><strong>點傳師／單位負責人勉勵</strong>${noteHtml(lec, blank)}</div>
           <div class="vp-box vp-sign">
             <strong>立愿講師親筆簽名（呈上母堂）</strong>
             <div class="vp-sign-row"><span class="vp-sign-line"></span><span>${YEAR} 年 ＿＿ 月 ＿＿ 日</span></div>
@@ -183,7 +193,7 @@
     const code = blank ? 'VOW-＿＿＿' : esc(lec.bindCode || lec.id);
     const foot = which === 1
       ? `<div class="vp-foot vp-foot-2">
-           <div class="vp-box"><strong>點傳師／單位負責人勉勵</strong></div>
+           <div class="vp-box"><strong>點傳師／單位負責人勉勵</strong>${noteHtml(lec, blank)}</div>
            <div class="vp-box vp-sign"><strong>立愿講師親筆簽名</strong><div class="vp-sign-row"><span class="vp-sign-line"></span><span>${YEAR} 年 ＿ 月 ＿ 日</span></div></div>
          </div>`
       : `<div class="vp-foot vp-box vp-keep">
@@ -218,15 +228,75 @@
       </section>`;
   }
 
+  /** 單位彙總頁：人數、回報率、星級分布與名單 */
+  function summarySheet(unit, list, layout) {
+    const rows = list.map((l) => ({ l, st: computeLecturerStats(l) }));
+    const avg = rows.length ? Math.round(rows.reduce((a, r) => a + r.st.rate, 0) / rows.length) : 0;
+    const dist = [5, 4, 3, 2, 1, 0].map((n) => ({ n, c: rows.filter((r) => Math.floor(r.st.stars) === n).length }));
+    const now = new Date();
+    const lastM = Math.max(1, now.getMonth());
+    const reported = list.filter((l) => {
+      const st = global.VowEngine.reportStatus ? global.VowEngine.reportStatus(l, lastM) : 'todo';
+      return st === 'done' || st === 'part';
+    }).length;
+    return `
+      <section class="vp-sheet vp-${layout === 'dual' ? 'dual' : 'single'} vp-summary">
+        <div class="vp-head">
+          <div class="vp-head-l">${esc(subtitleText())}</div>
+          <h1 class="vp-title">${esc(unit)} · 單位彙總</h1>
+          <div class="vp-head-r"><span class="vp-tag">彙總頁</span></div>
+        </div>
+        <div class="vp-sum-kpis">
+          <div><span>立愿講師</span><b>${list.length}</b><small>位</small></div>
+          <div><span>平均達成率</span><b>${avg}</b><small>%</small></div>
+          <div><span>${lastM} 月有回報</span><b>${reported}</b><small>/ ${list.length} 位</small></div>
+          <div class="vp-sum-dist"><span>星級分布</span>${dist.map((d) => `<em>${d.n ? '★'.repeat(d.n) : '未滿 1 星'}　${d.c} 位</em>`).join('')}</div>
+        </div>
+        <table class="vp-table vp-sum-table">
+          <thead><tr><th>#</th><th>講師</th><th>立愿方式</th><th>目標數</th><th>小目標數</th><th>年度達成率</th><th>星級</th><th>稱號</th></tr></thead>
+          <tbody>${rows.map((r, i) => `<tr><td class="vp-n">${i + 1}</td><td>${esc(r.l.name)}</td><td>${r.l.inputMode === 'paper' ? '紙本組' : '電子'}</td><td class="vp-p">${(r.l.goals || []).length}</td><td class="vp-p">${(r.l.goals || []).reduce((a, g) => a + (g.krs || []).length, 0)}</td><td class="vp-p">${r.st.rate}%</td><td>${starStr(r.st.stars)}</td><td>${esc(r.st.badge)}</td></tr>`).join('')}</tbody>
+        </table>
+        <div class="vp-legend">列印日期 ${now.getFullYear()}/${now.getMonth() + 1}/${now.getDate()}　共 ${list.length} 份個人呈表附後</div>
+      </section>`;
+  }
+
+  function sortList(list, sort) {
+    const out = list.slice();
+    if (sort === 'name') out.sort((a, b) => String(a.name).localeCompare(String(b.name), 'zh-Hant-TW-u-co-stroke'));
+    else if (sort === 'rate') out.sort((a, b) => computeLecturerStats(b).rate - computeLecturerStats(a).rate);
+    else out.sort((a, b) => String(a.unit).localeCompare(String(b.unit), 'zh-Hant') || String(a.name).localeCompare(String(b.name), 'zh-Hant'));
+    return out;
+  }
+
   /**
    * @param {Array} lecturers 講師陣列（空白版可傳 [{}]）
-   * @param {{layout:'single'|'dual', blank:boolean}} opts
+   * @param {{layout:'single'|'dual', blank:boolean, copies?:number, sort?:string, summary?:boolean,
+   *          notes?:Object, title?:string, subtitle?:string, year?:number}} opts
    */
   function render(lecturers, opts) {
-    const layout = (opts && opts.layout) === 'dual' ? 'dual' : 'single';
-    const blank = Boolean(opts && opts.blank);
-    const list = blank ? [lecturers[0] || {}] : lecturers;
-    return list.map((lec) => (layout === 'dual' ? dualSheet(lec, blank) : singleSheet(lec, blank))).join('');
+    const o = opts || {};
+    const layout = o.layout === 'dual' ? 'dual' : 'single';
+    const blank = Boolean(o.blank);
+    const s = global.VowEngine && global.VowEngine.getSettings ? global.VowEngine.getSettings() : null;
+    cur = {
+      title: o.title || (s && s.print && s.print.title) || '講師精進愿力表',
+      subtitle: o.subtitle || (s && s.print && s.print.subtitle) || '{年度} 年度 · 法會呈表',
+      year: o.year || YEAR,
+      notes: o.notes || {}
+    };
+    const sheet = (lec) => (layout === 'dual' ? dualSheet(lec, blank) : singleSheet(lec, blank));
+    if (blank) {
+      const n = Math.min(200, Math.max(1, Number(o.copies) || 1));
+      return Array.from({ length: n }, () => sheet({})).join('');
+    }
+    const list = sortList(lecturers.filter((l) => l && l.name), o.sort);
+    if (!o.summary) return list.map(sheet).join('');
+    const units = [];
+    list.forEach((l) => { if (!units.includes(l.unit)) units.push(l.unit); });
+    return units.map((u) => {
+      const inU = list.filter((l) => l.unit === u);
+      return summarySheet(u, inU, layout) + inU.map(sheet).join('');
+    }).join('');
   }
 
   /** 依版型設定 @page 方向（單聯橫式、雙聯直式） */

@@ -108,6 +108,141 @@ async function fetchLecturers(env) {
   return Object.entries(data).map(([id, v]) => ({ id, ...(v || {}) }));
 }
 
+function dbBase(env) {
+  return `${(env.FIREBASE_DATABASE_URL || DEFAULT_DB_URL).replace(/\/$/, '')}/${env.VOW_ROOT || 'vow2026'}`;
+}
+async function dbGet(env, path) {
+  const token = await getGoogleAccessToken(env);
+  const res = await fetch(`${dbBase(env)}/${path}.json?access_token=${encodeURIComponent(token)}`);
+  if (!res.ok) throw new Error('db read failed');
+  return res.json();
+}
+async function dbPut(env, path, value) {
+  const token = await getGoogleAccessToken(env);
+  const res = await fetch(`${dbBase(env)}/${path}.json?access_token=${encodeURIComponent(token)}`, { method: 'PUT', body: JSON.stringify(value) });
+  return res.ok;
+}
+async function loadSettings(env) {
+  try {
+    const st = (await dbGet(env, 'settings')) || {};
+    const arr = Array.isArray(st.stars) ? st.stars : (st.stars ? Object.values(st.stars) : null);
+    if (arr && arr.length) STAR_TABLE = arr.map((r) => ({ from: Number(r.from) || 0, stars: Number(r.stars) || 0, badge: String(r.badge || '') })).sort((a, b) => a.from - b.from);
+    if (st.zeroBadge) ZERO_BADGE = st.zeroBadge;
+    return st;
+  } catch {
+    return {};
+  }
+}
+
+/** 驗證網頁送來的 Firebase ID Token，回傳 uid（例：line:Uxxxx） */
+async function verifyFirebaseIdToken(env, idToken) {
+  if (!idToken || !env.FIREBASE_API_KEY) return null;
+  try {
+    const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(env.FIREBASE_API_KEY)}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return (data.users && data.users[0] && data.users[0].localId) || null;
+  } catch {
+    return null;
+  }
+}
+
+function fillTpl(tpl, lec, m, deadline) {
+  const pending = pendingKrs(lec, m).length;
+  return String(tpl || '')
+    .replace(/\{姓名\}/g, lec.name || '')
+    .replace(/\{單位\}/g, lec.unit || '')
+    .replace(/\{月份\}/g, `${m} 月`)
+    .replace(/\{未回報數\}/g, String(pending))
+    .replace(/\{截止日\}/g, deadline ? `${deadline.getUTCMonth() + 1}/${deadline.getUTCDate()}` : '');
+}
+
+async function linePush(env, to, messages) {
+  const res = await fetch('https://api.line.me/v2/bot/message/push', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.LINE_MESSAGING_TOKEN}` },
+    body: JSON.stringify({ to, messages: messages.map((msg, i) => (i === messages.length - 1 ? { ...msg, quickReply: QUICK_REPLY } : msg)) }),
+  });
+  return res;
+}
+
+/* ---------------- 自動提醒排程（Cron 每小時） ---------------- */
+function taipeiNow() {
+  const d = new Date(Date.now() + 8 * 3600 * 1000);
+  return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, day: d.getUTCDate(), hour: d.getUTCHours(), ymd: `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}` };
+}
+/** 某回報月的截止日（以台北日期表示，存成 UTC 欄位） */
+function deadlineOf(st, y, m) {
+  if (st.deadlineMode === 'monthEnd') return new Date(Date.UTC(y, m, 0));
+  return new Date(Date.UTC(y, m, Math.max(1, Number(st.deadlineDay) || 5)));
+}
+function reportStatus(lec, m) {
+  const krs = [];
+  (lec.goals || []).forEach((g) => (g.krs || []).forEach((k) => krs.push(k)));
+  if (!krs.length) return 'none';
+  const n = krs.filter((k) => hasVal(k, m)).length;
+  return n === 0 ? 'todo' : (n === krs.length ? 'done' : 'part');
+}
+/** 這個排程今天這個小時要不要跑？回傳目標回報月份或 null */
+function ruleTargetMonth(rule, st, now) {
+  if (!rule || !rule.active) return null;
+  if (Number(rule.hour || 19) !== now.hour) return null;
+  if (rule.day === 'quarter') return [1, 4, 7, 10].includes(now.m) && now.day === 1 ? now.m : null;
+  if (rule.day === 'deadline-1') {
+    // 找出截止日是「明天」的回報月份
+    const tomorrow = new Date(Date.UTC(now.y, now.m - 1, now.day + 1));
+    for (const cand of [now.m - 1, now.m]) {
+      const yy = cand < 1 ? now.y - 1 : now.y;
+      const mm = cand < 1 ? 12 : cand;
+      const dl = deadlineOf(st, yy, mm);
+      if (dl.getUTCFullYear() === tomorrow.getUTCFullYear() && dl.getUTCMonth() === tomorrow.getUTCMonth() && dl.getUTCDate() === tomorrow.getUTCDate()) return mm;
+    }
+    return null;
+  }
+  return Number(rule.day) === now.day ? now.m : null;
+}
+async function runSchedules(env, force) {
+  if (!env.LINE_MESSAGING_TOKEN || !env.FIREBASE_CLIENT_EMAIL) return { skipped: true };
+  const now = taipeiNow();
+  const st = await loadSettings(env);
+  const rules = (await dbGet(env, 'reminderRules')) || {};
+  const lecturers = (await fetchLecturers(env)) || [];
+  const greeting = (st.line && st.line.greeting) || '{姓名} 講師吉祥';
+  const body = (st.line && st.line.body) || '這個月還有 {未回報數} 項尚未回報，花一分鐘記錄一下吧。';
+  const results = [];
+  for (const [id, rule] of Object.entries(rules)) {
+    const m = force && force.ruleId === id ? (force.month || now.m) : ruleTargetMonth(rule, st, now);
+    if (!m) continue;
+    const logKey = `auto_${id}_${now.ymd}`;
+    if (!force && (await dbGet(env, `reminderLogs/${logKey}`))) continue; // 今天已跑過
+    const kind = rule.kind === 'stars' ? 'stars' : 'reminder';
+    const targets = lecturers.filter((l) => l.lineUid && l.status !== 'disabled').filter((l) => {
+      if (rule.target === 'all') return true;
+      const s = reportStatus(l, m);
+      return rule.target === 'todo' ? s === 'todo' : (s === 'todo' || s === 'part');
+    });
+    const dl = deadlineOf(st, m > now.m ? now.y - 1 : now.y, m);
+    let ok = 0;
+    let fail = 0;
+    for (const l of targets) {
+      const msgs = kind === 'stars'
+        ? [starsCard(env, l)]
+        : [{ type: 'text', text: fillTpl(`${greeting}\n${body}`, l, m, dl).slice(0, 1000) }, reportCard(env, l, m, true)];
+      try {
+        const r = await linePush(env, stripLine(l.lineUid), msgs);
+        if (r.ok) ok += 1; else fail += 1;
+      } catch {
+        fail += 1;
+      }
+    }
+    await dbPut(env, `reminderLogs/${logKey}`, { t: Date.now(), who: '自動排程', what: `${rule.name || id}（${m} 月）`, ok, fail, ids: targets.map((l) => l.id).join(','), kind, ruleId: id });
+    results.push({ id, m, ok, fail });
+  }
+  return { results };
+}
+
 function stripLine(uid) {
   return String(uid || '').replace(/^line:/, '');
 }
@@ -177,7 +312,16 @@ function krProgress(kr) {
   const last = vals.pop();
   return last ? Math.min(100, Math.max(0, Math.round(last[1]))) : 0;
 }
+// 後台參數的星級門檻（排程或推播前由 loadSettings 更新）
+let STAR_TABLE = null;
+let ZERO_BADGE = '尚未啟動';
 function rateToStars(rate) {
+  if (STAR_TABLE && STAR_TABLE.length) {
+    if (rate <= 0) return { stars: 0, badge: ZERO_BADGE };
+    let hit = null;
+    STAR_TABLE.forEach((r) => { if (rate >= r.from) hit = r; });
+    return hit ? { stars: hit.stars, badge: hit.badge } : { stars: 0, badge: ZERO_BADGE };
+  }
   if (rate <= 0) return { stars: 0, badge: '尚未啟動' };
   if (rate < 20) return { stars: 1, badge: '發心起步' };
   if (rate < 40) return { stars: 2, badge: '持續精進' };
@@ -393,13 +537,17 @@ async function lineReply(env, replyToken, messages) {
 }
 
 export default {
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(runSchedules(env).catch(() => {}));
+  },
+
   async fetch(request, env) {
     const url = new URL(request.url);
     const origin = request.headers.get('Origin') || '';
     const cors = {
       'Access-Control-Allow-Origin': origin === env.ALLOWED_ORIGIN ? origin : env.ALLOWED_ORIGIN,
       'Access-Control-Allow-Methods': 'POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
       Vary: 'Origin',
     };
     const json = (obj, status = 200) =>
@@ -485,35 +633,38 @@ export default {
         if (!to) return json({ error: 'missing parameters' }, 400);
         if (!env.LINE_MESSAGING_TOKEN) return json({ error: 'LINE_MESSAGING_TOKEN not configured' }, 501);
 
+        // 只有已登入的管理者可以推播：驗證 Firebase ID Token → 查 admins/{uid}
+        const idToken = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+        const uid = await verifyFirebaseIdToken(env, idToken);
+        if (!uid) return json({ error: '請先登入' }, 401);
+        const admin = await dbGet(env, `admins/${encodeURIComponent(uid)}`).catch(() => null);
+        const isSelf = stripLine(uid) === to;
+        if (!admin || admin.status !== 'active') {
+          if (!isSelf) return json({ error: '沒有推播權限' }, 403);
+        }
+        const wide = admin && (admin.role === 'sys' || admin.role === 'super');
+        if (admin && !wide && admin.role !== 'unit' && !isSelf) return json({ error: '你的角色不能發送提醒' }, 403);
+
+        await loadSettings(env);
         let messages = null;
         if (kind && lecturerId) {
-          try {
-            const list = await fetchLecturers(env);
-            const lec = list && list.find((l) => l.id === lecturerId);
-            // 只允許推給該講師本人綁定的 LINE 帳號
-            if (lec && stripLine(lec.lineUid) === to) {
-              const m = Math.min(12, Math.max(1, Number(month) || taipeiMonth()));
-              messages = [kind === 'stars' ? starsCard(env, lec) : reportCard(env, lec, m, true)];
-            } else if (lec) {
-              return json({ error: '收件者與講師綁定的 LINE 帳號不符' }, 403);
-            }
-          } catch {
-            messages = null;
-          }
-        }
-        if (!messages) {
+          const list = await fetchLecturers(env);
+          const lec = list && list.find((l) => l.id === lecturerId);
+          if (!lec) return json({ error: '找不到講師' }, 404);
+          // 只允許推給該講師本人綁定的 LINE 帳號，且單位負責人只能推自己單位
+          if (stripLine(lec.lineUid) !== to) return json({ error: '收件者與講師綁定的 LINE 帳號不符' }, 403);
+          if (!wide && !(admin && admin.units && admin.units[lec.unit])) return json({ error: '不是你負責的單位' }, 403);
+          const m = Math.min(12, Math.max(1, Number(month) || taipeiMonth()));
+          const card = kind === 'stars' ? starsCard(env, lec) : reportCard(env, lec, m, true);
+          messages = messageText ? [{ type: 'text', text: String(messageText).slice(0, 1000) }, card] : [card];
+        } else {
+          // 純文字只允許傳給自己（「先傳給自己看」測試用）
+          if (!isSelf) return json({ error: '純文字訊息只能傳給自己測試' }, 403);
           if (!messageText) return json({ error: 'missing parameters' }, 400);
           messages = [{ type: 'text', text: String(messageText).slice(0, 1000) }];
         }
 
-        const pushRes = await fetch('https://api.line.me/v2/bot/message/push', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${env.LINE_MESSAGING_TOKEN}`,
-          },
-          body: JSON.stringify({ to, messages: messages.map((msg, i) => (i === messages.length - 1 ? { ...msg, quickReply: QUICK_REPLY } : msg)) }),
-        });
+        const pushRes = await linePush(env, to, messages);
         if (!pushRes.ok) {
           const errBody = await pushRes.text();
           return json({ error: 'LINE Push 失敗', detail: errBody }, pushRes.status);
@@ -529,4 +680,4 @@ export default {
 };
 
 // 供本機測試使用（Cloudflare 不會呼叫）
-export const __test = { starsCard, reportCard, welcomeCard, unboundCard, helpCard, printCard, buildReply, krProgress, lecturerStats };
+export const __test = { ruleTargetMonth, deadlineOf, reportStatus, fillTpl, rateToStars, setStarTable: (t, z) => { STAR_TABLE = t; ZERO_BADGE = z || ZERO_BADGE; }, starsCard, reportCard, welcomeCard, unboundCard, helpCard, printCard, buildReply, krProgress, lecturerStats };

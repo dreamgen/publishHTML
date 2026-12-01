@@ -67,24 +67,100 @@
     return 0;
   }
 
+  /** 後台參數預設值（settings 節點未設定時使用） */
+  const DEFAULT_SETTINGS = {
+    openDay: 1,
+    deadlineMode: 'next',      // next = 次月 deadlineDay 日；monthEnd = 當月最後一天
+    deadlineDay: 5,
+    lateEditPolicy: 'reason',  // reason = 可改但需填理由；lock = 不可修改
+    units: [
+      { name: '台北一區', lead: '', active: true },
+      { name: '台北二區', lead: '', active: true },
+      { name: '教學組', lead: '', active: true },
+      { name: '成全組', lead: '', active: true }
+    ],
+    stars: [
+      { from: 1, stars: 1.0, badge: '發心起步' },
+      { from: 20, stars: 2.0, badge: '持續精進' },
+      { from: 40, stars: 3.0, badge: '穩步前行' },
+      { from: 60, stars: 3.5, badge: '漸入佳境' },
+      { from: 75, stars: 4.0, badge: '精進標竿' },
+      { from: 85, stars: 4.5, badge: '即將圓滿' },
+      { from: 100, stars: 5.0, badge: '功德圓滿' }
+    ],
+    zeroBadge: '尚未啟動',
+    types: { PERCENT: true, COUNT: true, PERIODIC: true, MILESTONE: true, QUALITATIVE: true },
+    print: { title: '講師精進愿力表', subtitle: '{年度} 年度 · 法會呈表', defaultLayout: 'single' },
+    line: { greeting: '{姓名} 講師吉祥', body: '這個月還有 {未回報數} 項尚未回報，花一分鐘記錄一下吧。' }
+  };
+
+  let settings = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+
+  /** 合併雲端 settings 與預設值（缺的欄位用預設） */
+  function mergeSettings(raw) {
+    const base = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+    if (!raw || typeof raw !== 'object') return base;
+    const out = { ...base, ...raw };
+    out.types = { ...base.types, ...(raw.types || {}) };
+    out.print = { ...base.print, ...(raw.print || {}) };
+    out.line = { ...base.line, ...(raw.line || {}) };
+    const toArr = (v) => (Array.isArray(v) ? v : (v && typeof v === 'object' ? Object.values(v) : null));
+    out.units = (toArr(raw.units) || base.units).filter(Boolean);
+    out.stars = (toArr(raw.stars) || base.stars).filter(Boolean).map((r) => ({ from: Number(r.from) || 0, stars: Number(r.stars) || 0, badge: String(r.badge || '') }))
+      .sort((a, b) => a.from - b.from);
+    return out;
+  }
+
+  function setSettings(raw) {
+    settings = mergeSettings(raw);
+    return settings;
+  }
+
+  function getSettings() {
+    return settings;
+  }
+
+  function activeUnits() {
+    return settings.units.filter((u) => u.active !== false).map((u) => u.name);
+  }
+
   function rateToStars(rate) {
     let stars = 0;
-    let badge = '尚未啟動';
-    if (rate <= 0) { stars = 0.0; badge = '尚未啟動'; }
-    else if (rate < 20) { stars = 1.0; badge = '發心起步'; }
-    else if (rate < 40) { stars = 2.0; badge = '持續精進'; }
-    else if (rate < 60) { stars = 3.0; badge = '穩步前行'; }
-    else if (rate < 75) { stars = 3.5; badge = '漸入佳境'; }
-    else if (rate < 85) { stars = 4.0; badge = '精進標竿'; }
-    else if (rate < 100) { stars = 4.5; badge = '即將圓滿'; }
-    else { stars = 5.0; badge = '功德圓滿'; }
-
+    let badge = settings.zeroBadge || '尚未啟動';
+    if (rate > 0) {
+      settings.stars.forEach((row) => {
+        if (rate >= row.from) { stars = row.stars; badge = row.badge; }
+      });
+    }
     const full = Math.floor(stars);
     const half = (stars % 1) >= 0.5 ? 1 : 0;
-    const empty = 5 - full - half;
+    const empty = Math.max(0, 5 - full - half);
     // 半顆星改用「½」，避免與空心星 ☆ 混淆
     const starText = '★'.repeat(full) + (half ? '½' : '') + '☆'.repeat(empty);
     return { stars, starText, badge, hasHalf: half === 1 };
+  }
+
+  /** 某年某月回報的截止時間（當地時間，該日 23:59:59） */
+  function deadlineOf(year, month) {
+    if (settings.deadlineMode === 'monthEnd') return new Date(year, month, 0, 23, 59, 59);
+    return new Date(year, month, Math.max(1, Number(settings.deadlineDay) || 5), 23, 59, 59);
+  }
+
+  function isMonthLocked(year, month, now) {
+    return (now || new Date()) > deadlineOf(year, month);
+  }
+
+  /** 講師某月回報狀態：done 全部 / part 部分 / todo 未回報 / none 沒有關鍵成果 */
+  function reportStatus(lec, m) {
+    const krs = [];
+    (lec.goals || []).forEach((g) => (g.krs || []).forEach((k) => krs.push(k)));
+    if (!krs.length) return 'none';
+    const n = krs.filter((k) => {
+      const v = (k.monthlyValues || {})[m];
+      return v !== undefined && v !== null && v !== '';
+    }).length;
+    if (n === 0) return 'todo';
+    return n === krs.length ? 'done' : 'part';
   }
 
   function computeGoalStats(goal) {
@@ -302,6 +378,14 @@
 
   global.VowEngine = {
     METRIC_META,
+    DEFAULT_SETTINGS,
+    mergeSettings,
+    setSettings,
+    getSettings,
+    activeUnits,
+    deadlineOf,
+    isMonthLocked,
+    reportStatus,
     computeKrProgress,
     rateToStars,
     computeGoalStats,
