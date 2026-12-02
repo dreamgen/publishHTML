@@ -81,11 +81,14 @@ const queue = createUploadQueue({
   onDone: showDone,
 });
 
-function showMsg(title, text, retry) {
+function showMsg(title, text, retry, albumUrl) {
   $('msg-title').textContent = title;
   $('msg-text').textContent = text;
   $('msg-event').textContent = info?.event?.name || '活動照片上傳';
   $('msg-retry').hidden = !retry;
+  // 有開放相簿時，以「開啟活動相簿」為主要動作
+  $('msg-album').hidden = !albumUrl;
+  if (albumUrl) $('msg-album').href = albumUrl;
   show('msg');
 }
 $('msg-retry').addEventListener('click', () => { show('loading'); boot(); });
@@ -111,6 +114,9 @@ async function boot() {
     if (info.stage === 'planning') {
       const when = info.opens_at ? fmtDateTime(info.opens_at) : '';
       return showMsg('尚未開放', when ? `尚未開放，將於 ${when} 開放。` : '尚未開放，請等主辦者通知。');
+    }
+    if (info.album_url) {
+      return showMsg('上傳已結束', '上傳已結束，謝謝你的參與。大家拍的照片都整理在活動相簿，歡迎去看看！', false, info.album_url);
     }
     return showMsg('上傳已結束', '上傳已結束，謝謝你的參與。');
   }
