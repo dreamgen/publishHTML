@@ -82,6 +82,8 @@
   let M = null, ISS = [], bySlot = {}, byPid = {}, slotProps = {};
   // #20：模型只在「會影響排班模型的資料」變動時重算（presence、log 等變動不重算）
   const MODEL_KEYS = ['rules', 'groups', 'assign', 'edits', 'extra', 'addedPeople', 'pov', 'acks', 'proposals', 'sysadmins', 'admins', 'sched'];
+  MODEL_KEYS.push('hold'); // v23 排人狀態
+  MODEL_KEYS.push('slotMeta'); // v23 忠恕輪值職務（指定小組長影響 P12）
   let lastModelSig = null;
   function dataSigs() {
     const d = D(), parts = {};
@@ -109,6 +111,8 @@
     // P-01：與資料庫讀取規則一致，只有總召或排班人員（sched）才把 pov 放進模型；否則公開畫面不會出現暫停／不方便的訊息
     st.pov = me() && (isAdmin() || (d.sched || {})[me().uid]) ? (d.pov || {}) : {};
     st.acks = normAcks();
+    st.hold = cleanHold(d.hold); // v23
+    st.slotMeta = cleanSlotMeta(d.slotMeta); // v23 忠恕輪值職務
     E.setState(st);
     M = E.buildModel();
     ISS = E.allIssues(M);
@@ -234,16 +238,21 @@
   const RITUAL_POST_SET = new Set(['操持', '燒香禮', '請壇禮', '辦道禮', '獻供人員', '填表／掛號']);
   function pathInfo(p) {
     const k = String(p).split('/');
+    if (k[0] === 'hold' && k.length === 3 && ((k[1] === 's' && RE_SID.test(k[2]) && M && M.byId[k[2]] && !M.byId[k[2]].groupKey) || (k[1] === 'g' && gmOf(k[2])))) return { type: 'hold', area: k[1] === 's' ? M.byId[k[2]].area : gmOf(k[2]).area, kind: k[1] === 's' ? 'jz' : kindOfGroup(k[2]) }; // v23
     if (k[0] === 'groups' && k.length === 3 && gmOf(k[1]) && RE_PID.test(k[2])) return { type: 'rec', area: gmOf(k[1]).area, kind: kindOfGroup(k[1]) };
     if (k[0] === 'assign' && k.length === 3 && RE_SID.test(k[1]) && RE_PID.test(k[2]) && M && M.byId[k[1]]) return { type: 'rec', area: M.byId[k[1]].area, kind: 'jz' };
     if (k[0] === 'groupMeta' && gmOf(k[1]) && ((k.length === 3 && k[2] === 'leadPid') || (k.length === 4 && k[2] === 'posts' && RITUAL_POST_SET.has(k[3])))) return { type: 'meta', area: gmOf(k[1]).area, kind: kindOfGroup(k[1]) };
+    if (k[0] === 'groupMeta' && gmOf(k[1]) && k.length === 4 && k[2] === 'roles' && RE_PID.test(k[3])) return { type: 'role', area: gmOf(k[1]).area, kind: kindOfGroup(k[1]) }; // v23 負責角色
+    if (k[0] === 'slotMeta' && RE_SID.test(k[1] || '') && M && M.byId[k[1]] && !M.byId[k[1]].groupKey && ((k.length === 3 && k[2] === 'leadPid') || (k.length === 4 && k[2] === 'roles' && RE_PID.test(k[3])))) return { type: k[2] === 'leadPid' ? 'meta' : 'role', area: M.byId[k[1]].area, kind: 'jz' }; // v23 忠恕輪值職務
     return null;
   }
   const canPath = (p) => { const i = pathInfo(p); return !!(i && can(i.area, i.kind)); };
   // undo 的舊值只接受排班紀錄的形狀（避免被塞入任意資料）
   const REC_KEYS = { by: 'string', n: 'string', at: 'number', pre: 'boolean', okBy: 'string', okAt: 'number', byAuto: 'string' };
   function undoValueOk(info, v) {
+    if (info.type === 'hold') return v == null || holdValOk(v); // v23
     if (v == null) return true;
+    if (info.type === 'role') return typeof v === 'string' && v.length <= 80; // v23 負責角色
     if (info.type === 'meta') return typeof v === 'number' && Number.isFinite(v);
     if (typeof v !== 'object' || Array.isArray(v)) return false;
     return Object.keys(v).every((k) => REC_KEYS[k] && typeof v[k] === REC_KEYS[k]) && (v.pre === undefined || v.pre === true);
@@ -294,6 +303,72 @@
   const groupSlots = (gk) => M.slots.filter((s) => s.groupKey === gk && !s.cancel);
   const areaGroups = (area) => BASE.groupsMeta.filter((g) => g.area === area);
   const areaDated = (area) => M.slots.filter((s) => !s.groupKey && s.area === area && !s.cancel);
+
+  /* ---------------- v23 排人狀態（不預排／後補 N 人）：hold/s/{sid}、hold/g/{gk} ---------------- */
+  const HOLD_KEYS = { m: 'string', n: 'number', by: 'string', name: 'string', at: 'number', note: 'string' };
+  function holdValOk(v) {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+    if (!Object.keys(v).every((k) => HOLD_KEYS[k] && typeof v[k] === HOLD_KEYS[k])) return false;
+    if (v.m === 'np') return v.n === undefined;
+    return v.m === 'later' && Number.isInteger(v.n) && v.n >= 1 && v.n <= 99;
+  }
+  // 讀入清理：只收合法 sid／組別與合法形狀
+  function cleanHold(src) {
+    const out = { s: {}, g: {} };
+    const one = (r) => {
+      if (!r || typeof r !== 'object' || (r.m !== 'np' && r.m !== 'later')) return null;
+      const o = { m: r.m, by: str(r.by, 128), name: str(r.name, 40), at: Number.isFinite(+r.at) ? +r.at : 0 };
+      if (r.m === 'later') { const n = +r.n; if (!Number.isInteger(n) || n < 1 || n > 99) return null; o.n = n; }
+      if (r.note) o.note = str(r.note, 100);
+      return o;
+    };
+    const S = src && typeof src === 'object' ? src : {};
+    for (const sid in (S.s && typeof S.s === 'object' ? S.s : {})) if (RE_SID.test(sid)) { const o = one(S.s[sid]); if (o) out.s[sid] = o; }
+    for (const gk in (S.g && typeof S.g === 'object' ? S.g : {})) if (gmOf(gk)) { const o = one(S.g[gk]); if (o) out.g[gk] = o; }
+    return out;
+  }
+  const holdRaw = (kind, key) => ((((E.getState() || {}).hold || {})[kind]) || {})[key] || null;
+  const holdTag = (h) => (h ? tag('hold', E.holdLabel(h)) : '');
+  const slotGap = (s, got, nd) => E.holdGap(E.holdOf(s), got, nd);
+  // 誰能設定：與排人相同（依日期格 can(區,'jz')；組別 can(區, 組別種類)）；已取消的格只能清除
+  function holdCanEdit(kind, key, clearing) {
+    if (!M) return false;
+    if (kind === 's') { const s = M.byId[key]; return !!(s && !s.groupKey && (clearing || !s.cancel) && can(s.area, 'jz')); }
+    if (kind === 'g') { const gm = gmOf(key); return !!(gm && can(gm.area, kindOfGroup(key))); }
+    return false;
+  }
+  function holdBlock(kind, key, nd, got) {
+    const h = holdRaw(kind, key), ed = holdCanEdit(kind, key, false);
+    if (!h && !ed) return '';
+    const gap = Math.max(1, Math.min(99, (nd || 0) - (got || 0) || 1));
+    const who = h ? `<span class="muted small">${esc(h.name || '')}${h.at ? ' · ' + esc(ago(h.at)) : ''}${h.note ? ' · ' + esc(h.note) : ''}</span>` : '';
+    const btn = (on, act, m, txt, dis) => `<button type="button" class="btn sm ${on ? 'pri' : ''}" data-act="${act}" data-hk="${kind}" data-key="${esc(key)}"${m ? ` data-m="${m}"` : ''}${dis ? ' disabled' : ''}>${txt}</button>`;
+    return `<section class="card hold-box"><div class="row-h"><h2>排人狀態</h2><div>${h ? holdTag(h) : '<span class="muted small">正常排人</span>'} ${who}</div></div>
+      ${ed ? `<div class="muted small">設為「不預排」或「後補 N 人」即算完成排人任務、不列缺人，保留本區之後補人的彈性；之後仍可加人，取消請按「正常排人」。</div>
+      <div class="hold-acts">${btn(!h, 'hold-clear', '', '正常排人', !h)}${btn(h && h.m === 'np', 'hold-set', 'np', '不預排')}
+        <span class="hold-later">${btn(h && h.m === 'later', 'hold-set', 'later', '後補')}<input id="holdN" type="number" min="1" max="99" step="1" value="${h && h.m === 'later' ? +h.n : gap}" aria-label="後補人數"> 人</span></div>
+      <label class="small hold-note">備註（選填）<input id="holdNote" type="text" maxlength="100" value="${esc((h && h.note) || '')}"></label>` : ''}</section>`;
+  }
+  function holdSave(kind, key, m) {
+    if (kind !== 's' && kind !== 'g') return;
+    if (!need(holdCanEdit(kind, key, !m), '沒有權限，或這一格已取消')) return;
+    const s0 = kind === 's' ? M.byId[key] : null, gm = kind === 'g' ? gmOf(key) : null;
+    const area = s0 ? s0.area : gm.area, label = s0 ? slotName(s0) : gm.name;
+    let v = null;
+    if (m === 'np' || m === 'later') {
+      v = { m, by: me().uid, name: String(me().name || '').slice(0, 40), at: Date.now() };
+      if (m === 'later') {
+        const n = Number((($('#holdN') || {}).value) || 0);
+        if (!Number.isInteger(n) || n < 1 || n > 99) return toast('後補人數請填 1～99 的整數');
+        v.n = n;
+      }
+      const note = String((($('#holdNote') || {}).value) || '').trim().slice(0, 100);
+      if (note) v.note = note;
+    } else if (!(getPath(D(), `hold/${kind}/${key}`))) return;
+    const up = { [`hold/${kind}/${key}`]: v };
+    store.update(Object.assign(up, logOp(area, v ? `${label} 設為「${E.holdLabel(v)}」` : `${label} 取消排人狀態`, mkUndo(up)), touchArea(area)));
+    toast(v ? `已設為「${E.holdLabel(v)}」` : '已恢復正常排人');
+  }
 
   /* ---------------- v22 合作格（jtReq 請求、補充權限、顯示用小工具） ---------------- */
   // 合作單位標示：廚務「6組（基隆）」，其餘為區名
@@ -935,11 +1010,12 @@
     const up = {}, meta = (D().groupMeta || {})[gk] || {};
     if (meta.leadPid != null && +meta.leadPid === +pid) up[`groupMeta/${gk}/leadPid`] = null;
     for (const post of RITUAL_POSTS) if (meta.posts && meta.posts[post] != null && +meta.posts[post] === +pid) up[`groupMeta/${gk}/posts/${post}`] = null;
+    if (meta.roles && typeof meta.roles === 'object' && meta.roles[pid] != null) up[`groupMeta/${gk}/roles/${+pid}`] = null; // v23 負責角色
     return up;
   }
   function removePerson(kind, key, pid, area, label) {
     const p = M.pById[pid], path = `${kind}/${key}/${pid}`;
-    const up = Object.assign({ [path]: null }, kind === 'groups' ? metaCleanup(key, pid) : {});
+    const up = Object.assign({ [path]: null }, kind === 'groups' ? metaCleanup(key, pid) : {}, kind === 'assign' ? slotMetaNulls(D(), key, pid) : {});
     store.update(Object.assign(up, logOp(area, `${label} 移出 ${p ? p.n : pid}`, mkUndo(up)), touchArea(area)));
     toast(`已移出 ${p ? p.n : ''}`);
   }
@@ -1181,20 +1257,186 @@
     store.update(Object.assign(up, logOp(gm.area, `${gm.name} 帶入${fromNote} ${ids.length} 人`), touchArea(gm.area)));
     toast(`已補上 ${ids.length} 人（${fromNote}）`);
   }
-  function autoAssignRitualPosts(gk) {
-    const gm = gmOf(gk); if (!gm || gm.cat !== '禮節' || !need(can(gm.area, 'lj'))) return;
+  /* ---------------- v23 職務設定（負責角色／負責職掌） ----------------
+   * 依服務手冊「負責角色」「負責職掌」欄：groupMeta/{gk}/leadPid＝負責職掌「組長」；
+   * groupMeta/{gk}/roles/{pid}＝負責角色（多個以「、」串接，≤80 字）。舊版 posts（6 大崗位）只讀相容。 */
+  const GROUP_ROLES = {
+    '廚務': { multi: false, list: [['主廚'], ['大廚'], ['二廚']] },
+    '禮節': { multi: true, list: [['操持'], ['參駕'], ['燒香禮', ['乾', '坤']], ['請壇禮', ['上', '下']], ['辦道禮', ['上', '下']], ['獻供人員', ['上執', '下執', '立接', '跪接', '助端', '端果']], ['三寶講述'], ['道義開釋'], ['填表/掛號']] },
+    '服務': { multi: true, list: [] },
+    '交通': { multi: true, list: [['司機'], ['指揮']] },
+    '忠恕': { multi: true, list: [['導覽'], ['接駁']] } // 忠恕輪值依日期勤務（slotMeta）
+  };
+  const ROLE_MAX = 80, ROLE_OTHER_MAX = 20;
+  const roleCatOf = (cat) => GROUP_ROLES[cat] || { multi: true, list: [] };
+  const splitRoles = (str) => String(str == null ? '' : str).split(/[、,，;；\n]+/).map((x) => x.trim()).filter(Boolean);
+  // 「請壇禮上)」「請壇禮（上）」→「請壇禮(上)」；「填表／掛號」→「填表/掛號」
+  function normRole(r) {
+    let t = String(r == null ? '' : r).replace(/[（]/g, '(').replace(/[）]/g, ')').replace(/／/g, '/').replace(/\s+/g, '').replace(/×\d*$/, '');
+    for (const cat in GROUP_ROLES) for (const [base, subs] of GROUP_ROLES[cat].list) {
+      if (!subs || !t.startsWith(base) || t === base) continue;
+      const sub = t.slice(base.length).replace(/[()]/g, '');
+      if (subs.includes(sub)) return `${base}(${sub})`;
+    }
+    if (/\)$/.test(t) && !t.includes('(')) t = t.replace(/\)+$/, '');
+    return t.slice(0, ROLE_OTHER_MAX * 2);
+  }
+  const roleBase = (r) => String(r || '').replace(/\(.*\)$/, '');
+  function joinRoles(list) {
+    const out = [];
+    for (const r of list || []) { const t = normRole(r); if (t && !out.includes(t)) out.push(t); }
+    while (out.length && out.join('、').length > ROLE_MAX) out.pop();
+    return out.join('、');
+  }
+  // 讀取某組負責角色：roles 優先；沒有 roles 的人才看舊版 posts（只讀相容）
+  function rolesFromMeta(meta, memIds) {
+    const out = {}, ids = new Set((memIds || []).map(Number));
+    const roles = meta && meta.roles && typeof meta.roles === 'object' ? meta.roles : {};
+    for (const k of Object.keys(roles)) if (RE_PID.test(k) && ids.has(+k) && typeof roles[k] === 'string' && roles[k].trim()) out[+k] = joinRoles(splitRoles(roles[k]));
+    const posts = meta && meta.posts && typeof meta.posts === 'object' ? meta.posts : {}, legacy = {};
+    for (const post of Object.keys(posts)) {
+      const pid = +posts[post];
+      if (!Number.isFinite(pid) || !ids.has(pid) || roles[pid] != null) continue;
+      (legacy[pid] = legacy[pid] || []).push(post);
+    }
+    for (const pid in legacy) out[pid] = joinRoles(legacy[pid]);
+    return out;
+  }
+  // 依名冊經歷建議角色：廚務取 cr 最高一項；禮節取 li 中 ×N≥2 者（都不到 2 次時取次數最多的 2 項）；交通取 tr
+  function suggestRoles(p, cat) {
+    if (!p) return '';
+    if (cat === '廚務') { const c = splitRoles(p.cr); return ['主廚', '大廚', '二廚'].find((r) => c.includes(r)) || ''; }
+    if (cat === '交通') return joinRoles(splitRoles(p.tr).filter((r) => r === '司機' || r === '指揮'));
+    if (cat === '禮節') {
+      const items = splitRoles(p.li).map((x) => { const m = x.match(/^(.*?)×(\d+)$/); return { r: normRole(m ? m[1] : x), n: m ? +m[2] : 1 }; }).filter((x) => x.r);
+      let keep = items.filter((x) => x.n >= 2);
+      if (!keep.length) keep = items.slice().sort((a, b) => b.n - a.n).slice(0, 2);
+      return joinRoles(keep.map((x) => x.r));
+    }
+    return '';
+  }
+  // 名單後綴：王雲(主廚・組長)
+  function roleNote(roleStr, isLeadP, leadWord) { const t = [roleStr || '', isLeadP ? (leadWord || '組長') : ''].filter(Boolean).join('・'); return t ? `(${t})` : ''; }
+  window.TDRoles = { GROUP_ROLES, ROLE_MAX, splitRoles, normRole, roleBase, joinRoles, rolesFromMeta, suggestRoles, roleNote };
+
+  function groupRolesMap(gk) { return rolesFromMeta((D().groupMeta || {})[gk] || {}, E.getState().groups[gk] || []); }
+  function groupRoleCnt(gk) { return Object.keys(groupRolesMap(gk)).length; }
+  // 寫入某人的負責角色（同一次更新順便清掉指向他的舊版 posts）
+  function legacyPostNulls(gk, pid) {
+    const up = {}, posts = ((D().groupMeta || {})[gk] || {}).posts;
+    if (posts && typeof posts === 'object') for (const post of Object.keys(posts)) if (+posts[post] === +pid && RITUAL_POST_SET.has(post)) up[`groupMeta/${gk}/posts/${post}`] = null;
+    return up;
+  }
+  function saveRoles(gk, pid, str) {
+    const gm = gmOf(gk), p = M.pById[+pid];
+    if (!gm || !p || !need(can(gm.area, kindOfGroup(gk)))) return false;
+    if (!(E.getState().groups[gk] || []).includes(+pid)) { toast('這個人已不在本組'); return false; }
+    const val = joinRoles(splitRoles(str));
+    const cur = ((D().groupMeta || {})[gk] || {}).roles, curV = cur && typeof cur[pid] === 'string' ? cur[pid] : null;
+    const up = Object.assign({ [`groupMeta/${gk}/roles/${+pid}`]: val || null }, legacyPostNulls(gk, pid));
+    if ((curV || null) === (val || null) && Object.keys(up).length === 1) { toast('沒有變更'); return true; }
+    store.update(Object.assign(up, logOp(gm.area, `${gm.name} 設定 ${p.n} 負責角色「${val || '（清除）'}」`, mkUndo(up)), touchArea(gm.area)));
+    toast(val ? `已設定 ${p.n}：${val}` : `已清除 ${p.n} 的負責角色`);
+    return true;
+  }
+  function suggestGroupRoles(gk) {
+    const gm = gmOf(gk); if (!gm || !need(can(gm.area, kindOfGroup(gk)))) return;
     const mem = (E.getState().groups[gk] || []).map((id) => M.pById[id]).filter(Boolean);
     if (!mem.length) return toast('請先加入組員（或按「帶入去年」）');
-    const used = new Set(), up = {};
-    for (const post of RITUAL_POSTS) {
-      const kw = post.replace('人員', '').replace('／掛號', '');
-      const hit = mem.find((p) => !used.has(p.id) && (p.li || '').includes(kw))
-        || (post === '操持' ? mem.find((p) => !used.has(p.id) && /禮節小組長/.test(p.lead || '')) : null)
-        || mem.find((p) => !used.has(p.id));
-      if (hit) { used.add(hit.id); up[`groupMeta/${gk}/posts/${post}`] = hit.id; }
+    const have = groupRolesMap(gk), up = {}, lines = [];
+    for (const p of mem) {
+      if (have[p.id]) continue;
+      const r = suggestRoles(p, gm.cat);
+      if (r) { up[`groupMeta/${gk}/roles/${p.id}`] = r; lines.push(`${p.n}：${r}`); }
     }
-    store.update(Object.assign(up, logOp(gm.area, `${gm.name} 依 115 年經驗自動配崗`), touchArea(gm.area)));
-    toast('已完成禮節 6 大崗位配崗');
+    if (!lines.length) return toast('沒有可建議的組員（已設定角色，或名冊沒有相關經歷）');
+    if (!confirm(`依名冊經歷，為 ${lines.length} 位尚未設定角色的組員填入負責角色？（已設定的人不變）\n${lines.slice(0, 20).join('\n')}${lines.length > 20 ? '\n…共 ' + lines.length + ' 人' : ''}`)) return;
+    store.update(Object.assign(up, logOp(gm.area, `${gm.name} 依名冊經歷建議負責角色 ${lines.length} 人`, mkUndo(up)), touchArea(gm.area)));
+    toast(`已填入 ${lines.length} 人的負責角色`);
+  }
+  /* ---------------- v23 忠恕輪值職務：slotMeta/{sid} = { leadPid（負責職掌「小組長」）, roles/{pid}（負責角色） } ---------------- */
+  const isJzSlot = (s) => !!(s && !s.groupKey && String(s.cat || '').startsWith('忠恕'));
+  function cleanSlotMeta(src) {
+    const out = {}, S = src && typeof src === 'object' ? src : {};
+    for (const sid of Object.keys(S)) {
+      const r = S[sid]; if (!RE_SID.test(sid) || !r || typeof r !== 'object') continue;
+      const o = {};
+      if (typeof r.leadPid === 'number' && RE_PID.test(String(r.leadPid))) o.leadPid = r.leadPid;
+      if (r.roles && typeof r.roles === 'object') { const rr = {}; for (const k of Object.keys(r.roles)) if (RE_PID.test(k) && typeof r.roles[k] === 'string') rr[k] = r.roles[k].slice(0, ROLE_MAX); if (Object.keys(rr).length) o.roles = rr; }
+      if (Object.keys(o).length) out[sid] = o;
+    }
+    return out;
+  }
+  // 人員移出某格時，同次清掉指向他的 slotMeta（純函式，console.js 也用）
+  function slotMetaNulls(data, sid, pid) {
+    const sm = ((data || {}).slotMeta || {})[sid], up = {};
+    if (!sm || typeof sm !== 'object') return up;
+    if (sm.leadPid != null && +sm.leadPid === +pid) up[`slotMeta/${sid}/leadPid`] = null;
+    if (sm.roles && typeof sm.roles === 'object' && sm.roles[pid] != null) up[`slotMeta/${sid}/roles/${+pid}`] = null;
+    return up;
+  }
+  Object.assign(window.TDRoles, { isJzSlot, slotMetaNulls });
+  const slotMetaOf = (sid) => (((E.getState() || {}).slotMeta) || {})[sid] || {};
+  const slotPids = (sid) => (M.asg[sid] ? M.asg[sid].p : []);
+  function slotRolesMap(sid) { return rolesFromMeta(slotMetaOf(sid), slotPids(sid)); }
+  function slotLeadPid(sid) { const l = slotMetaOf(sid).leadPid; return l != null && slotPids(sid).includes(+l) ? +l : 0; }
+  function slotMetaCan(sid, pid) {
+    const s = M.byId[sid], p = M.pById[+pid];
+    if (!s || !isJzSlot(s) || !p || !need(can(s.area, 'jz'))) return null;
+    if (!slotPids(sid).includes(+pid)) { toast('這個人已不在這一格'); return null; }
+    return { s, p };
+  }
+  function saveSlotRoles(sid, pid, str) {
+    const ok = slotMetaCan(sid, pid); if (!ok) return false;
+    const val = joinRoles(splitRoles(str)), cur = ((D().slotMeta || {})[sid] || {}).roles, curV = cur && typeof cur[pid] === 'string' ? cur[pid] : null;
+    if ((curV || null) === (val || null)) { toast('沒有變更'); return true; }
+    const up = { [`slotMeta/${sid}/roles/${+pid}`]: val || null };
+    store.update(Object.assign(up, logOp(ok.s.area, `${slotName(ok.s)} 設定 ${ok.p.n} 負責角色「${val || '（清除）'}」`, mkUndo(up)), touchArea(ok.s.area)));
+    toast(val ? `已設定 ${ok.p.n}：${val}` : `已清除 ${ok.p.n} 的負責角色`);
+    return true;
+  }
+  function setSlotLead(sid, pid) {
+    const s = M.byId[sid]; if (!s || !isJzSlot(s)) return;
+    if (pid) { if (!slotMetaCan(sid, pid)) return render(); } else if (!need(can(s.area, 'jz'))) return render();
+    const up = { [`slotMeta/${sid}/leadPid`]: pid ? +pid : null };
+    const p = pid ? M.pById[+pid] : null;
+    store.update(Object.assign(up, logOp(s.area, p ? `${slotName(s)} 指定 ${p.n} 為小組長` : `${slotName(s)} 取消指定小組長`, mkUndo(up)), touchArea(s.area)));
+    toast(p ? `已指定 ${p.n} 為小組長` : '已取消指定小組長');
+  }
+  // B4 忠恕輪值「職務設定」卡：姓名｜負責角色（導覽／接駁／其他）｜負責職掌（小組長）
+  function slotRoleCardHtml(s, A, canEdit) {
+    if (!isJzSlot(s)) return '';
+    const sid = s.id, cat = roleCatOf('忠恕'), rm = slotRolesMap(sid), leadPid = slotLeadPid(sid);
+    const ed = UI.sroleEd && UI.sroleEd.sid === sid && A.some((p) => p.id === UI.sroleEd.pid) ? UI.sroleEd : null;
+    const rosterLead = (p) => /忠恕小組長/.test(p.lead || '') || /小組長/.test(p.zr || '');
+    const inferred = !leadPid ? A.filter(rosterLead) : [];
+    const counts = {};
+    for (const p of A) for (const r of splitRoles(rm[p.id])) counts[r] = (counts[r] || 0) + 1;
+    const none = A.filter((p) => !rm[p.id]).length;
+    const sum = cat.list.map(([b]) => b).filter((b) => counts[b]).concat(Object.keys(counts).filter((r) => !cat.list.some(([b]) => b === r))).map((r) => `${r} ${counts[r]}`).join('・');
+    const cands = A.slice().sort((a, b) => rosterLead(b) - rosterLead(a));
+    const leadSel = canEdit && !s.cancel ? `<label class="small">負責職掌「小組長」<select aria-label="指定小組長" data-act-change="slead-set" data-sid="${esc(sid)}"><option value="">未指定</option>${cands.map((p) => `<option value="${p.id}" ${p.id === leadPid ? 'selected' : ''}>${esc(p.n)}${rosterLead(p) ? '（名冊小組長）' : ''}</option>`).join('')}</select></label>` : '';
+    const editor = (p) => {
+      const draft = ed.draft || [];
+      const chips = cat.list.map(([b]) => { const on = draft.includes(b); return `<button type="button" class="chip sm ${on ? 'on' : ''}" aria-pressed="${on}" data-act="srole-tog" data-sid="${esc(sid)}" data-role="${esc(b)}">${esc(b)}</button>`; }).join('');
+      const other = splitRoles(rm[p.id]).filter((r) => !cat.list.some(([b]) => b === r)).join('、');
+      return `<div class="role-ed"><div class="muted small">可複選</div><div class="chips">${chips}</div>
+        <label>其他角色（多個用「、」分開）<input id="srlOther-${esc(sid)}-${p.id}" type="text" maxlength="40" value="${esc(other)}"></label>
+        <div class="acts"><button type="button" class="btn sm pri" data-act="srole-save" data-sid="${esc(sid)}" data-pid="${p.id}">儲存</button><button type="button" class="btn sm" data-act="srole-cancel">取消</button></div></div>`;
+    };
+    const rows = A.map((p) => {
+      const isEd = ed && ed.pid === p.id;
+      return `<div class="role-row${isEd ? ' on' : ''}"><div class="role-n"><b>${esc(p.n)}</b></div>
+        <div class="role-r">${rm[p.id] ? esc(rm[p.id]) : '<span class="muted">未設</span>'}</div>
+        <div class="role-d">${p.id === leadPid ? tag('ok', '小組長') : inferred.some((x) => x.id === p.id) ? '<span class="muted small">（推定小組長）</span>' : ''}</div>
+        ${canEdit && !s.cancel ? `<div class="role-b"><button type="button" class="btn sm" data-act="srole-edit" data-sid="${esc(sid)}" data-pid="${p.id}" aria-expanded="${!!isEd}">${isEd ? '收起' : '設定'}</button></div>` : ''}
+        ${isEd ? editor(p) : ''}</div>`;
+    }).join('');
+    return `<section class="card role-card"><div class="row-h"><h2>職務設定</h2></div>
+      <div class="muted small">忠恕輪值的負責角色（導覽、接駁等）與負責職掌「小組長」會印在服務手冊；這一格的設定只屬於這一天${s.joint ? '、本單位' : ''}。</div>
+      ${A.length ? `${leadSel}<div class="small">${leadPid ? `小組長 ${esc((M.pById[leadPid] || {}).n || '')}` : inferred.length ? `<span class="muted">尚未指定小組長；依名冊推定：${esc(inferred.map((p) => p.n).join('、'))}</span>` : '<span class="t-warn">尚未指定小組長</span>'}${sum ? '・' + esc(sum) : ''}${none ? `・<span class="muted">未設角色 ${none} 人</span>` : ''}</div>
+      <div class="role-list"><div class="role-row role-head muted small"><div class="role-n">姓名</div><div class="role-r">負責角色</div><div class="role-d">負責職掌</div>${canEdit && !s.cancel ? '<div class="role-b"></div>' : ''}</div>${rows}</div>` : '<div class="muted small">請先排入人員</div>'}
+    </section>`;
   }
   function moveGroupMember(fromGk, toGk, pid) {
     const gmFrom = gmOf(fromGk), gmTo = gmOf(toGk), p = M.pById[+pid];
@@ -1561,6 +1803,8 @@
       const postCnt = RITUAL_POSTS.filter((k) => posts[k] && memIds.includes(+posts[k])).length;
       return { gm, n, iss, pre, clash, lead, postCnt, done: n >= (gm.need || 1) && !clash && !pre };
     });
+    for (const x of groups) { x.hold = holdRaw('g', x.gm.id); x.gap = E.holdGap(x.hold, x.n, x.gm.need || 1); if (x.hold && !x.gap && !x.clash && !x.pre) x.done = true; } // v23
+    for (const g of groups) g.roleCnt = groupRoleCnt(g.gm.id); // v23：有負責角色的組員數（取代 postCnt 顯示）
     const dated = areaDated(area).map((s) => {
       const si = slotIssuesOf(s.id).filter((c) => c.rule !== 'P11'), n = M.asg[s.id].p.length, need = E.slotNeed(M, s), iss = cnt(si), clash = si.filter(isClash).length;
       allIss.push(...si);
@@ -1568,6 +1812,7 @@
       const props = slotProps[s.id] || [];
       return { s, n, need, iss, pre, clash, props, done: n >= need && !clash && !pre };
     });
+    for (const x of dated) { x.hold = E.holdOf(x.s); x.gap = E.holdGap(x.hold, x.n, x.need); if (x.hold && !x.gap && !x.clash && !x.pre) x.done = true; } // v23
     const all = groups.concat(dated);
     const hasEdited = all.some((x) => x.n > 0) || Object.keys((D().members || {})[area] || {}).length > 0;
     const rawStatus = ((D().areas || {})[area] || {}).status;
@@ -1577,7 +1822,7 @@
     return {
       groups, dated,
       gDone: groups.filter((x) => x.done).length, dDone: dated.filter((x) => x.done).length,
-      short: dated.filter((x) => x.n < x.need).length + groups.filter((x) => x.n < (x.gm.need || 1)).length,
+      short: dated.filter((x) => x.gap > 0).length + groups.filter((x) => x.gap > 0).length,
       v: uc.v, n: uc.n,
       pre: all.reduce((a, x) => a + x.pre, 0), clash: ul.filter(isClash).length,
       status: rawStatus || (hasEdited ? 'editing' : 'not_started'),
@@ -2184,15 +2429,15 @@
     const grpCards = myGroups.map((g) => {
       const slots = groupSlots(g.gm.id);
       return `<a class="row ${stClsOf(g)}" href="#/g/${esc(g.gm.id)}">
-        <div class="row-h"><b>${esc(g.gm.name)}</b><span class="num">${g.gm.cat === '禮節' ? `${g.postCnt}／6 崗位 · ` : ''}${g.n} 人</span></div>
+        <div class="row-h"><b>${esc(g.gm.name)}</b><span class="num">${g.n ? `職務 ${g.roleCnt}／${g.n} 人` : '0 人'}</span></div>
         <div class="muted small">全年 ${slots.length} 場同步套用${g.lead ? ` · 帶隊 ${esc(g.lead.n)}` : ''}</div>
-        <div class="row-t">${g.pre ? tag('pre', `預排 ${g.pre}`) : ''}${g.clash ? tag('bad', `撞期 ${g.clash}`) : ''}${g.n < (g.gm.need || 1) ? tag('wn', '人數不足') : ''}${g.done ? tag('ok', '已排好 ✓') : ''}</div>
+        <div class="row-t">${g.pre ? tag('pre', `預排 ${g.pre}`) : ''}${g.clash ? tag('bad', `撞期 ${g.clash}`) : ''}${holdTag(g.hold)}${g.gap > 0 ? tag('wn', '人數不足') : ''}${g.done ? tag('ok', '已排好 ✓') : ''}</div>
       </a>`;
     }).join('');
 
     const datedCards = myDated.slice().sort((x, y) => (x.done - y.done) || x.s.d.localeCompare(y.s.d)).map((x) => `<a class="row ${stClsOf(x)}" href="#/s/${esc(x.s.id)}">
-      <div class="row-h"><b>${esc(slotName(x.s))}</b><span class="num ${x.n < x.need ? 't-bad' : ''}">${x.n}／${x.need} 人</span></div>
-      <div class="row-t">${tag('no', x.s.cat)}${jtTag(x.s)}${x.pre ? tag('pre', `預排 ${x.pre}`) : ''}${x.clash ? tag('bad', `撞期 ${x.clash}`) : ''}${x.n < x.need ? tag('wn', `缺 ${x.need - x.n} 人`) : ''}${x.done ? tag('ok', '已排滿 ✓') : ''}</div>
+      <div class="row-h"><b>${esc(slotName(x.s))}</b><span class="num ${x.gap > 0 ? 't-bad' : ''}">${x.n}／${x.need} 人</span></div>
+      <div class="row-t">${tag('no', x.s.cat)}${jtTag(x.s)}${x.pre ? tag('pre', `預排 ${x.pre}`) : ''}${x.clash ? tag('bad', `撞期 ${x.clash}`) : ''}${holdTag(x.hold)}${x.gap > 0 ? tag('wn', `缺 ${x.gap} 人`) : ''}${x.done ? tag('ok', '已排滿 ✓') : ''}</div>
     </a>`).join('');
 
     return `${wsHeader('home', '', a)}<main class="wide-main">
@@ -3176,7 +3421,7 @@
     const keep = (x, kind) => keepWith(UI.filter, x, kind);
     const chipCnt = (f) => S.groups.filter((g) => keepWith(f, g, kindOfGroup(g.gm.id))).length + S.dated.filter((x) => keepWith(f, x, 'jz')).length;
     const chips = ['全部', '還沒排好', '我負責的', '有問題'].map((t) => `<button class="chip ${UI.filter === t ? 'on' : ''}" data-act="filter" data-v="${t}">${t} (${chipCnt(t)})</button>`).join('');
-    const st = (x, short) => (x.pre ? tag('pre', `預排 ${x.pre}`) : '') + (x.clash ? tag('bad', `撞到 ${x.clash}`) : '') + (short ? tag('bad', short) : '') + (x.done ? tag('ok', '排好') : '') + (x.iss.v - x.clash > 0 ? tag('wn', `違規 ${x.iss.v - x.clash}`) : '') + (x.iss.n ? tag('no', `注意 ${x.iss.n}`) : '');
+    const st = (x, short) => holdTag(x.hold) + (x.pre ? tag('pre', `預排 ${x.pre}`) : '') + (x.clash ? tag('bad', `撞到 ${x.clash}`) : '') + (short ? tag('bad', short) : '') + (x.done ? tag('ok', '排好') : '') + (x.iss.v - x.clash > 0 ? tag('wn', `違規 ${x.iss.v - x.clash}`) : '') + (x.iss.n ? tag('no', `注意 ${x.iss.n}`) : '');
     const rowStCls = (x, short) => (x.clash || x.iss.v ? 'row-st-bad' : x.pre ? 'row-st-pre' : short ? 'row-st-wn' : x.done ? 'row-st-ok' : '');
 
     const datedRowHtml = (x) => {
@@ -3185,9 +3430,9 @@
       const pTag = hasProp ? tag('bad', '提案中') : '';
       const pNote = hasProp ? `<span class="muted small">${esc(x.props[0].id)} ${esc(x.props[0].title)}</span>` : '';
       const id = 'b3-slot-' + x.s.id;
-      const sc = rowStCls(x, x.n < x.need);
-      return `<a id="${esc(id)}" class="row ${sc} ${UI.b3FocusId === id ? 'b3-focus-pulse' : ''}" href="#/s/${esc(x.s.id)}"><div class="row-h"><b>${esc(slotName(x.s))}</b><span class="num ${x.n < x.need ? 't-bad' : ''}">${x.n}／${x.need}</span></div>
-        <div class="row-t">${tag('no', x.s.cat)}${jtTag(x.s)}${st(x, x.n < x.need ? (x.n ? `缺 ${x.need - x.n}` : '還沒排') : '')}${pTag}${tag('no', own)}${pNote}
+      const sc = rowStCls(x, x.gap > 0);
+      return `<a id="${esc(id)}" class="row ${sc} ${UI.b3FocusId === id ? 'b3-focus-pulse' : ''}" href="#/s/${esc(x.s.id)}"><div class="row-h"><b>${esc(slotName(x.s))}</b><span class="num ${x.gap > 0 ? 't-bad' : ''}">${x.n}／${x.need}</span></div>
+        <div class="row-t">${tag('no', x.s.cat)}${jtTag(x.s)}${st(x, x.gap > 0 ? (x.n ? `缺 ${x.gap}` : '還沒排') : '')}${pTag}${tag('no', own)}${pNote}${isJzSlot(x.s) && slotLeadPid(x.s.id) ? `<span class="muted small">小組長 ${esc((M.pById[slotLeadPid(x.s.id)] || {}).n || '')}</span>` : ''}
         ${x.s.joint && !x.s.cancel ? `<span class="muted small">本區 ${x.n}/${x.need}・合計 ${jtProg(x.s).tn}/${jtProg(x.s).tneed}</span>` : ''}${ed.length ? `<span class="muted small">${esc(ed.map((u) => u.name).join('、'))} 正在編輯</span>` : ''}</div></a>`;
     };
 
@@ -3218,18 +3463,19 @@
           const s = it.s, id = 'b3-date-' + s.id;
           const got = (M.asg[s.id] && M.asg[s.id].p ? M.asg[s.id].p.length : 0);
           const need = E.slotNeed(M, s);
+          const gap = slotGap(s, got, need); // v23
           const ed = present(area, it.isGroup ? ('g/' + it.g.gm.id) : ('s/' + s.id)).filter((u) => !me() || u.uid !== me().uid);
           const own = it.isGroup ? ownerOfGroup(it.g.gm) : ownerOfSlot(s);
           const props = it.isGroup ? (slotProps[s.id] || []) : (it.x.props || []);
           const hasProp = props.length > 0;
           const pTag = hasProp ? tag('bad', '提案中') : '';
           const pNote = hasProp ? `<span class="muted small">${esc(props[0].id)} ${esc(props[0].title)}</span>` : '';
-          const statusTags = st(it.isGroup ? it.g : it.x, got < need ? (got ? `缺 ${need - got}` : '還沒排') : '');
-          const sc = rowStCls(it.isGroup ? it.g : it.x, got < need);
+          const statusTags = st(it.isGroup ? it.g : it.x, gap > 0 ? (got ? `缺 ${gap}` : '還沒排') : '');
+          const sc = rowStCls(it.isGroup ? it.g : it.x, gap > 0);
           const dateStr = `${E.fmtD(s.d)}（${E.WD[s.wd]}）${s.e && s.e !== s.d ? '–' + E.fmtD(s.e) : ''}`;
           const actLabel = s.label && s.label !== s.cat ? s.label : s.cat;
           const sub = it.isGroup ? `組別：${it.g.gm.name}` : `依日期排 · ${s.cat}`;
-          return `<a id="${esc(id)}" class="row ${sc} ${UI.b3FocusId === id ? 'b3-focus-pulse' : ''}" href="${esc(it.href)}"><div class="row-h"><b>${esc(dateStr)} · ${esc(actLabel)}</b><span class="num ${got < need ? 't-bad' : ''}">${got}／${need}</span></div>
+          return `<a id="${esc(id)}" class="row ${sc} ${UI.b3FocusId === id ? 'b3-focus-pulse' : ''}" href="${esc(it.href)}"><div class="row-h"><b>${esc(dateStr)} · ${esc(actLabel)}</b><span class="num ${gap > 0 ? 't-bad' : ''}">${got}／${need}</span></div>
             <div class="muted small">${esc(sub)}${s.loc ? ` · ${esc(s.loc)}` : ''}</div>
             <div class="row-t">${tag('no', s.cat)}${jtTag(s)}${statusTags}${pTag}${tag('no', own)}${pNote}${ed.length ? `<span class="muted small">${esc(ed.map((u) => u.name).join('、'))} 正在編輯</span>` : ''}</div></a>`;
         }).join('');
@@ -3245,17 +3491,17 @@
           const mc = mem.filter((p) => /主廚/.test(p.cr || '')).length, dc = mem.filter((p) => !/主廚/.test(p.cr || '') && /大廚/.test(p.cr || '')).length;
           subDesc = `主廚 ${mc}、大廚 ${dc}、二廚 ${Math.max(0, mem.length - mc - dc)} · 全年 ${slots.length} 場`;
         } else if (g.gm.cat === '禮節') {
-          subDesc = `${g.lead ? '組長 ' + g.lead.n + ' · ' : ''}6 崗位已排 ${g.postCnt}／6 · 全年 ${slots.length} 場`;
+          subDesc = `${g.lead ? '組長 ' + g.lead.n + ' · ' : ''}已設負責角色 ${g.roleCnt}／${g.n} 人 · 全年 ${slots.length} 場`;
         } else {
           subDesc = `${g.lead ? '小組長 ' + g.lead.n + ' · ' : ''}全年 ${slots.length} 場${g.gm.need ? ` · 每場需要 ${g.gm.need} 人` : ''}`;
         }
         const id = 'b3-grp-' + g.gm.id;
         const jtN = slots.filter((x) => x.joint).length;
         if (jtN) subDesc += ` · 其中 ${jtN} 場與別單位合作`;
-        const sc = rowStCls(g, g.n < (g.gm.need || 1));
-        return `<a id="${esc(id)}" class="row ${sc} ${UI.b3FocusId === id ? 'b3-focus-pulse' : ''}" href="#/g/${esc(g.gm.id)}"><div class="row-h"><b>${esc(g.gm.name)}</b><span class="num">${g.gm.cat === '禮節' ? `${g.postCnt}／6 崗位 · ` : ''}${g.n} 人</span></div>
+        const sc = rowStCls(g, g.gap > 0);
+        return `<a id="${esc(id)}" class="row ${sc} ${UI.b3FocusId === id ? 'b3-focus-pulse' : ''}" href="#/g/${esc(g.gm.id)}"><div class="row-h"><b>${esc(g.gm.name)}</b><span class="num">${g.n ? `職務 ${g.roleCnt}／${g.n} 人` : '0 人'}</span></div>
           <div class="muted small">${esc(subDesc)}</div>
-          <div class="row-t">${jtN ? tag('jt', `合作 ${jtN} 場`) : ''}${st(g, g.n < (g.gm.need || 1) ? '人數不足' : '')}${tag('no', own)}${ed.length ? `<span class="muted small">${esc(ed.map((u) => u.name).join('、'))} 正在編輯</span>` : ''}</div></a>`;
+          <div class="row-t">${jtN ? tag('jt', `合作 ${jtN} 場`) : ''}${st(g, g.gap > 0 ? '人數不足' : '')}${tag('no', own)}${ed.length ? `<span class="muted small">${esc(ed.map((u) => u.name).join('、'))} 正在編輯</span>` : ''}</div></a>`;
       }).join('');
 
       const jzAll = S.dated.filter((x) => x.s.cat.startsWith('忠恕'));
@@ -3522,6 +3768,53 @@
     </div>`;
   }
 
+  // v23 B6「職務設定」卡：姓名｜負責角色｜負責職掌（組長）
+  function roleCardHtml(gk, gm, mem, lead, canEdit) {
+    const cat = roleCatOf(gm.cat), rm = groupRolesMap(gk);
+    const legacy = ((D().groupMeta || {})[gk] || {}).roles || {};
+    const ed = UI.roleEd && UI.roleEd.gk === gk && mem.some((p) => p.id === UI.roleEd.pid) ? UI.roleEd : null;
+    // 摘要：各角色人數（禮節依主角色合計）、未設角色人數、尚無人擔任的角色
+    const counts = {};
+    for (const p of mem) for (const r of splitRoles(rm[p.id])) { const b = gm.cat === '禮節' ? roleBase(r) : r; counts[b] = (counts[b] || 0) + 1; }
+    const order = cat.list.map(([b]) => b).filter((b) => counts[b]).concat(Object.keys(counts).filter((b) => !cat.list.some(([x]) => x === b)));
+    const none = mem.filter((p) => !rm[p.id]).length;
+    const sum = order.map((b) => `${b} ${counts[b]}`).join('・');
+    const miss = gm.cat === '禮節' && mem.length ? cat.list.map(([b]) => b).filter((b) => !counts[b]) : [];
+    const warns = [];
+    if (gm.cat === '廚務' && mem.length) {
+      if (!counts['主廚']) warns.push('尚未設定主廚');
+      else if (lead && rm[lead.id] !== '主廚') warns.push(`組長 ${lead.n} 的負責角色不是主廚`);
+    }
+    const editor = (p) => {
+      const draft = ed.draft || [];
+      const known = new Set(cat.list.map(([b]) => b));
+      const chips = cat.list.map(([b, subs], i) => {
+        const cur = draft.find((r) => roleBase(r) === b), on = !!cur, sub = cur && cur !== b ? cur.slice(b.length + 1, -1) : '';
+        return `<span class="role-pick"><button type="button" class="chip sm ${on ? 'on' : ''}" aria-pressed="${on}" data-act="role-tog" data-gk="${esc(gk)}" data-role="${esc(b)}">${esc(b)}</button>${on && subs ? `<select aria-label="${esc(b)} 細分" data-act-change="role-sub" data-gk="${esc(gk)}" data-role="${esc(b)}"><option value="">不細分</option>${subs.map((x) => `<option value="${esc(x)}" ${x === sub ? 'selected' : ''}>(${esc(x)})</option>`).join('')}</select>` : ''}</span>`;
+      }).join('');
+      const other = splitRoles(rm[p.id]).filter((r) => !known.has(roleBase(r))).join('、');
+      return `<div class="role-ed">
+        ${cat.list.length ? `<div class="muted small">${cat.multi ? '可複選' : '單選'}${gm.cat === '禮節' ? '；燒香禮、請壇禮、辦道禮、獻供人員可再選細分' : ''}</div><div class="chips">${chips}</div>` : ''}
+        <label>其他角色（例：插花、電梯；多個用「、」分開）<input id="rlOther-${esc(gk)}-${p.id}" type="text" maxlength="40" value="${esc(other)}"></label>
+        <div class="acts"><button type="button" class="btn sm pri" data-act="role-save" data-gk="${esc(gk)}" data-pid="${p.id}">儲存</button><button type="button" class="btn sm" data-act="role-cancel">取消</button></div></div>`;
+    };
+    const rows = mem.map((p) => {
+      const isEd = ed && ed.pid === p.id, isLegacy = rm[p.id] && legacy[p.id] == null;
+      const one = !cat.multi && cat.list.length && canEdit ? `<select aria-label="${esc(p.n)} 負責角色" data-act-change="role-one" data-gk="${esc(gk)}" data-pid="${p.id}"><option value="">未設</option>${cat.list.map(([b]) => `<option ${rm[p.id] === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}${rm[p.id] && !cat.list.some(([b]) => b === rm[p.id]) ? `<option selected>${esc(rm[p.id])}</option>` : ''}</select>` : '';
+      return `<div class="role-row${isEd ? ' on' : ''}"><div class="role-n"><b>${esc(p.n)}</b></div>
+        <div class="role-r">${one || (rm[p.id] ? esc(rm[p.id]) : '<span class="muted">未設</span>')}${isLegacy ? ' <span class="muted small">（舊版崗位）</span>' : ''}</div>
+        <div class="role-d">${lead && lead.id === p.id ? tag('ok', '組長') : ''}</div>
+        ${canEdit ? `<div class="role-b"><button type="button" class="btn sm" data-act="role-edit" data-gk="${esc(gk)}" data-pid="${p.id}" aria-expanded="${!!isEd}">${isEd ? '收起' : '設定'}</button></div>` : ''}
+        ${isEd ? editor(p) : ''}</div>`;
+    }).join('');
+    return `<section class="card role-card"><div class="row-h"><h2>職務設定</h2>
+        ${canEdit && cat.list.length ? `<button class="btn sm" data-act="role-suggest" data-gk="${esc(gk)}">依名冊經歷建議</button>` : ''}</div>
+      <div class="muted small">負責角色與負責職掌會印在服務手冊。負責職掌「組長」用下方「換${gm.cat === '廚務' ? '主廚' : '小組長'}」設定。</div>
+      ${mem.length ? `<div class="small">${sum ? esc(sum) : ''}${sum && none ? '・' : ''}${none ? `<span class="t-warn">未設角色 ${none} 人</span>` : ''}${miss.length ? `<div class="muted small">尚無：${esc(miss.join('、'))}</div>` : ''}${warns.map((w) => `<div class="t-warn small">${esc(w)}</div>`).join('')}</div>
+      <div class="role-list"><div class="role-row role-head muted small"><div class="role-n">姓名</div><div class="role-r">負責角色</div><div class="role-d">負責職掌</div>${canEdit ? '<div class="role-b"></div>' : ''}</div>${rows}</div>` : '<div class="muted small">請先加入組員</div>'}
+    </section>`;
+  }
+
   function vGroup(gk) {
     const gm = gmOf(gk); if (!gm) return vHome();
     const area = gm.area, kind = kindOfGroup(gk), canEdit = can(area, kind);
@@ -3537,16 +3830,8 @@
     const local = AREAS.includes(area) ? M.people.filter((p) => p.a === area && !p.off) : M.people.filter((p) => AREAS.includes(p.a) && !p.off);
     const need = gm.need || 0;
 
-    // 禮節隊 6 大崗位指派
-    let postsHtml = '';
-    if (gm.cat === '禮節') {
-      const posts = ((D().groupMeta || {})[gk] || {}).posts || {};
-      const opts = (sel) => `<option value="">未指派</option>` + mem.map((p) => `<option value="${p.id}" ${+sel === p.id ? 'selected' : ''}>${esc(p.n)}${p.li ? '（' + esc(p.li.slice(0, 12)) + '）' : ''}</option>`).join('');
-      postsHtml = `<section class="card"><div class="row-h"><h2>辦道 6 大崗位指派</h2>
-        ${canEdit ? `<button class="btn sm" data-act="auto-posts" data-gk="${gk}">依 115 經驗自動配崗</button>` : ''}</div>
-        <div class="post-grid">${RITUAL_POSTS.map((post) => `<div class="post-item"><label>${esc(post)}</label>
-          <select aria-label="${esc(post)}（${esc(gm.name)}）" ${canEdit ? '' : 'disabled'} data-act-change="set-post" data-gk="${gk}" data-post="${esc(post)}">${opts(posts[post])}</select></div>`).join('')}</div></section>`;
-    }
+    // v23 職務設定（負責角色／負責職掌）：廚務、禮節、服務、交通各組
+    const postsHtml = roleCardHtml(gk, gm, mem, lead, canEdit);
 
     // 換小組長／移到別組子面板
     let subPanel = '';
@@ -3584,6 +3869,7 @@
             <div class="dates">${slots.map((s) => `<span>${esc(dLabel(s))}${esc(s.label || s.cat)}${s.joint ? ` <span class="jt-inline">合作：與 ${esc(jtOtherLabel(s))}</span>` : ''}</span>`).join('') || '<span>尚未排定場次</span>'}</div>
             <div class="muted small">改組員會套用到這 ${slots.length} 場。某一天有人不能來，是定版後在調度台找代班，不在這裡改。</div></section>
           ${jtGroupBlock(gk, slots)}
+          ${holdBlock('g', gk, need || 1, mem.length)}
           ${ed.length ? `<div class="edbox">${avatars(ed)}<span>${esc(ed.map((u) => u.name).join('、'))} 也在改這一組，改動會立刻出現。</span></div>` : ''}
           ${!canEdit ? `<div class="card muted">${me() ? '您不是這一區的排班人員，只能瀏覽。' : '登入並成為排班人員後才能調整。'}</div>` : ''}
           ${postsHtml}
@@ -3632,7 +3918,7 @@
         <div>
           <div class="muted small"><a href="#/">工作區首頁</a> ／ <a href="#/a/${area}">${esc(area)} 排人</a> ／ 依日期勤務 (B4)</div>
           <div class="row-t"><h1>${esc(label)}</h1>${jtTag(s)}</div>
-          <div class="muted small" style="margin-top:4px">${esc(s.loc || '')} · 需要 ${need} 人 · <b class="${A.length < need ? 't-bad' : 't-ok'}">已排 ${A.length}</b>${jp ? ` · 本區 ${jp.n}/${jp.need}・合計 <b class="${jp.tn < jp.tneed ? 't-bad' : 't-ok'}">${jp.tn}/${jp.tneed}</b>` : ''}</div>
+          <div class="muted small" style="margin-top:4px">${esc(s.loc || '')} · 需要 ${need} 人 · <b class="${slotGap(s, A.length, need) > 0 ? 't-bad' : 't-ok'}">已排 ${A.length}</b>${jp ? ` · 本區 ${jp.n}/${jp.need}・合計 <b class="${jp.tn < jp.tneed ? 't-bad' : 't-ok'}">${jp.tn}/${jp.tneed}</b>` : ''}</div>
         </div>
         <div class="acts">
           <a class="btn" href="#/a/${area}">← 回 ${esc(area)} 排人</a>
@@ -3647,6 +3933,8 @@
             ${leadEdit ? `<div class="act-bar2"><button class="btn pri" data-act="pre-all-ok" data-sid="${sid}" data-area="${area}" data-label="${esc(label)}">全部確認</button>
               <button class="btn pre-out" data-act="pre-all-rm" data-sid="${sid}" data-area="${area}" data-label="${esc(label)}">全部重排（移出）</button></div>` : ''}</div>` : ''}
           ${jtSlotBlock(s, canEdit, helpAreas)}
+          ${holdBlock('s', sid, need, A.length)}
+          ${slotRoleCardHtml(s, A, canEdit)}
           ${!canEdit ? `<div class="card muted">${me() ? (helpA ? `這一格由 ${esc(area)} 負責，您目前是以 ${esc(helpA)} 的身分補充，只能加入或移出自己補的人。` : s.joint ? `這是合作格，名單由各單位自己排；您不是 ${esc(area)} 的排班人員，只能瀏覽。` : '您不是這一區的排班人員，只能瀏覽。') : '登入並成為排班人員後才能調整。'}</div>` : ''}
           ${slotOnly.length ? `<div class="card">${issueLines(slotOnly, 4)}</div>` : ''}
           <section class="card members"><h2>已排人員</h2>
@@ -3928,9 +4216,9 @@
     }
     // 2) 本區依日期勤務缺額且人力緊繃
     const S = areaStats(area);
-    for (const x of S.dated.filter((d) => d.n < d.need)) {
+    for (const x of S.dated.filter((d) => d.gap > 0)) {
       const freeCnt = E.poolFor(M, x.s, false).filter((p) => !M.asg[x.s.id].p.includes(p.id) && !evalInSlot(p, x.s).hard.length).length;
-      if (freeCnt < x.need - x.n || x.need >= 15) {
+      if (freeCnt < x.gap || x.need >= 15) {
         asks.push({
           cls: 'wn', tag: '人數', t: `${slotName(x.s)} 需 ${x.need} 人，目前 ${x.n} 人`,
           d: `本區無違規可補約 ${freeCnt} 人。`,
@@ -3977,6 +4265,7 @@
     const taskSlots = am.aSlots.filter((s) => UI.b1ShowCook || !E.isCookSlot(s));
     const taskRows = taskSlots.map((s) => {
       const a = M.asg[s.id].p.length, need = E.slotNeed(M, s);
+      const hd = E.holdOf(s), gap = E.holdGap(hd, a, need); // v23
       const si = slotIssuesOf(s.id).filter((c) => !c.accepted && c.rule !== 'P11');
       const hasViol = si.some((c) => c.lvl === '違規') || areaViols.some((c) => c.slots.includes(s.id));
       const hasWarn = si.some((c) => c.lvl === '注意');
@@ -3986,13 +4275,14 @@
       else if (hasViol) { tCls = 'bad'; tLab = '同日衝突'; tNote = (si[0] || areaViols[0]).msg; }
       else if (s.lock && a >= need) { tCls = 'pre'; tLab = '已鎖定'; }
       else if (a >= need && !hasWarn) { tCls = 'ok'; tLab = '通過'; }
-      else if (a < need && a > 0) { tCls = 'wn'; tLab = `缺 ${need - a}`; }
+      else if (hd && !gap) { tCls = 'hold'; tLab = E.holdLabel(hd); }
+      else if (gap > 0 && a > 0) { tCls = 'wn'; tLab = `缺 ${gap}`; if (hd) tNote = E.holdLabel(hd); }
       else if (hasWarn) { tCls = 'wn'; tLab = '注意'; tNote = si[0].msg; }
       else if (s.lock) { tCls = 'pre'; tLab = '已鎖定'; }
       return `<div class="task-grid">
         <div class="num small">${esc(dLabel(s))}</div>
         <div><a href="${s.groupKey ? '#/g/' + s.groupKey : '#/s/' + s.id}" style="text-decoration:none;font-weight:700">${esc(s.label || s.cat)}</a> <span class="muted small">${esc(s.cat)}</span>${jtTag(s)}</div>
-        <div class="num small ${a < need ? 't-bad' : ''}">${a}／${need}</div>
+        <div class="num small ${gap > 0 ? 't-bad' : ''}">${a}／${need}</div>
         <div>${tag(tCls, tLab)} <span class="muted small">${esc(tNote)}</span></div>
         <div><a class="link" href="#/p/new?area=${area}&slot=${s.id}">調整</a></div>
       </div>`;
@@ -4803,13 +5093,55 @@
       const up = {};
       for (const pid in (D().assign || {})[d.sid] || {}) {
         const r = D().assign[d.sid][pid];
-        if (RE_PID.test(pid) && r && r.pre) up[`assign/${d.sid}/${pid}`] = null;
+        if (RE_PID.test(pid) && r && r.pre) Object.assign(up, { [`assign/${d.sid}/${pid}`]: null }, slotMetaNulls(D(), d.sid, pid));
       }
       if (!Object.keys(up).length) return;
       store.update(Object.assign(up, logOp(s0.area, `${slotName(s0)} 移出全部預排`, mkUndo(up)), touchArea(s0.area))); toast('已移出預排人員');
     }
     else if (a === 'last-year') bringLastYearGroup(d.gk);
-    else if (a === 'auto-posts') autoAssignRitualPosts(d.gk);
+    else if (a === 'role-suggest') suggestGroupRoles(d.gk);
+    else if (a === 'role-edit') {
+      const gm = gmOf(d.gk); if (!gm || !RE_PID.test(d.pid || '')) return;
+      if (UI.roleEd && UI.roleEd.gk === d.gk && UI.roleEd.pid === +d.pid) { UI.roleEd = null; render(); return; }
+      const known = new Set(roleCatOf(gm.cat).list.map(([b]) => b));
+      UI.roleEd = { gk: d.gk, pid: +d.pid, draft: splitRoles(groupRolesMap(d.gk)[+d.pid]).filter((r) => known.has(roleBase(r))) };
+      render();
+    }
+    else if (a === 'role-cancel') { UI.roleEd = null; render(); }
+    else if (a === 'srole-edit') {
+      if (!M.byId[d.sid] || !RE_PID.test(d.pid || '')) return;
+      if (UI.sroleEd && UI.sroleEd.sid === d.sid && UI.sroleEd.pid === +d.pid) { UI.sroleEd = null; render(); return; }
+      const known = new Set(roleCatOf('忠恕').list.map(([b]) => b));
+      UI.sroleEd = { sid: d.sid, pid: +d.pid, draft: splitRoles(slotRolesMap(d.sid)[+d.pid]).filter((r) => known.has(r)) };
+      render();
+    }
+    else if (a === 'srole-cancel') { UI.sroleEd = null; render(); }
+    else if (a === 'srole-tog') {
+      const ed = UI.sroleEd; if (!ed || ed.sid !== d.sid || !roleCatOf('忠恕').list.some(([b]) => b === d.role)) return;
+      ed.draft = ed.draft.includes(d.role) ? ed.draft.filter((r) => r !== d.role) : ed.draft.concat([d.role]);
+      render();
+    }
+    else if (a === 'srole-save') {
+      const ed = UI.sroleEd; if (!ed || ed.sid !== d.sid || ed.pid !== +d.pid) return;
+      const el = document.getElementById(`srlOther-${d.sid}-${ed.pid}`);
+      const str = joinRoles(ed.draft.concat(splitRoles(el ? el.value : '').map((r) => r.slice(0, ROLE_OTHER_MAX))));
+      if (saveSlotRoles(d.sid, ed.pid, str)) { UI.sroleEd = null; render(); }
+    }
+    else if (a === 'role-tog') {
+      const gm = gmOf(d.gk), ed = UI.roleEd; if (!gm || !ed || ed.gk !== d.gk) return;
+      const cat = roleCatOf(gm.cat), has = ed.draft.some((r) => roleBase(r) === d.role);
+      if (!cat.list.some(([b]) => b === d.role)) return;
+      ed.draft = has ? ed.draft.filter((r) => roleBase(r) !== d.role) : (cat.multi ? ed.draft.concat([d.role]) : [d.role]);
+      render();
+    }
+    else if (a === 'role-save') {
+      const ed = UI.roleEd; if (!ed || ed.gk !== d.gk || ed.pid !== +d.pid) return;
+      const el = document.getElementById(`rlOther-${d.gk}-${ed.pid}`);
+      const other = splitRoles(el ? el.value : '').map((r) => r.slice(0, ROLE_OTHER_MAX));
+      const all = ed.draft.concat(other), str = joinRoles(all);
+      if (str.split('、').filter(Boolean).length < new Set(all.map(normRole).filter(Boolean)).size) toast(`負責角色最多 ${ROLE_MAX} 字，超過的部分未儲存`);
+      if (saveRoles(d.gk, ed.pid, str)) { UI.roleEd = null; render(); }
+    }
     else if (a === 'b6-mode') { UI.b6Mode = UI.b6Mode === d.v ? '' : d.v; render(); }
     else if (a === 'set-lead') {
       const gm = gmOf(d.gk), p = M.pById[+d.pid];
@@ -4821,12 +5153,14 @@
     else if (a === 'move-mem') moveGroupMember(d.gk, $('#mvToGk').value, $('#mvPid').value);
     else if (a === 'slot-clear-all') {
       const s0 = M.byId[d.sid]; if (!s0 || !need(can(s0.area, 'jz'))) return;
-      const up = {}; for (const pid in (D().assign || {})[d.sid] || {}) if (RE_PID.test(pid)) up[`assign/${d.sid}/${pid}`] = null;
+      const up = {}; for (const pid in (D().assign || {})[d.sid] || {}) if (RE_PID.test(pid)) Object.assign(up, { [`assign/${d.sid}/${pid}`]: null }, slotMetaNulls(D(), d.sid, pid));
       if (!Object.keys(up).length) return;
       store.update(Object.assign(up, logOp(s0.area, `${slotName(s0)}（已取消）移出全部殘留人員`, mkUndo(up)), touchArea(s0.area))); toast('已移出殘留人員');
     }
     else if (a === 'slot-last-year') { if (!lastSheet) sheetTrigger = ctlKey(t); bringLastYearSlot(d.sid); }
     else if (a === 'pick-ly-group') applyLastYearSlot(d.sid, +d.idx);
+    else if (a === 'hold-set') holdSave(d.hk, d.key, d.m === 'later' ? 'later' : 'np'); // v23
+    else if (a === 'hold-clear') holdSave(d.hk, d.key, null);
     else if (a === 'close-ly') { UI.lyPick = null; render(); }
     else if (a === 'slot-autofill') autoFillSlot(d.sid);
     else if (a === 'coord') {
@@ -4929,6 +5263,8 @@
       const conflict = list.filter((u) => !sameVal(getPath(D(), u.p), u.a));
       if (conflict.length) return toast(`有 ${conflict.length} 處在這之後已被改過，無法自動復原，請手動調整`);
       const desc = list.map((u) => { const k = u.p.split('/'); const who = RE_PID.test(k[2] || '') && M.pById[+k[2]] ? M.pById[+k[2]].n : ''; const where = k[0] === 'assign' && M.byId[k[1]] ? slotName(M.byId[k[1]]) : gmOf(k[1]) ? gmOf(k[1]).name : k[1]; return `・${where} ${who}：${u.v == null ? '移除' : '恢復'}`; });
+      list.forEach((u, i) => { const k = u.p.split('/'); if (k[0] === 'hold') desc[i] = `・${k[1] === 's' && M.byId[k[2]] ? slotName(M.byId[k[2]]) : gmOf(k[2]) ? gmOf(k[2]).name : k[2]} 排人狀態：${u.v == null ? '恢復正常排人' : '恢復「' + E.holdLabel(u.v) + '」'}`; }); // v23
+      list.forEach((u, i) => { const k = u.p.split('/'); if (k[0] === 'slotMeta' && M.byId[k[1]]) desc[i] = `・${slotName(M.byId[k[1]])} ${k[2] === 'leadPid' ? '小組長' : ((M.pById[+k[3]] || {}).n || '') + ' 負責角色'}：${u.v == null ? '移除' : '恢復'}`; }); // v23 忠恕輪值職務
       if (!confirm(`復原「${l.msg}」？會改動：\n${desc.slice(0, 20).join('\n')}${desc.length > 20 ? '\n…共 ' + desc.length + ' 處' : ''}`)) return;
       const up = {};
       for (const u of list) up[u.p] = u.v;
@@ -4989,11 +5325,17 @@
     else if (a === 'a-area') { location.hash = '#/a/' + t.value; }
     else if (a === 'b1-area') { location.hash = '#/b1/' + t.value; }
     else if (a === 'b1-cook') { UI.b1ShowCook = t.checked; render(); }
-    else if (a === 'set-post') {
-      const gm = gmOf(d.gk); if (!gm || !RITUAL_POST_SET.has(d.post) || !need(can(gm.area, 'lj'))) return render();
-      const up = { [`groupMeta/${d.gk}/posts/${d.post}`]: t.value && RE_PID.test(t.value) ? +t.value : null };
-      store.update(Object.assign(up, logOp(gm.area, `${gm.name} 設定崗位「${d.post}」`, mkUndo(up)), touchArea(gm.area)));
-      toast(`已設定「${d.post}」`);
+    else if (a === 'slead-set') setSlotLead(d.sid, t.value && RE_PID.test(t.value) ? +t.value : 0); // v23 忠恕小組長
+    else if (a === 'role-one') {
+      // v23 廚務單選角色（主廚／大廚／二廚）
+      if (!RE_PID.test(d.pid || '') || !saveRoles(d.gk, +d.pid, t.value)) render();
+    }
+    else if (a === 'role-sub') {
+      const ed = UI.roleEd, gm = gmOf(d.gk); if (!gm || !ed || ed.gk !== d.gk) return;
+      const it = roleCatOf(gm.cat).list.find(([b]) => b === d.role); if (!it) return;
+      const v = it[1] && it[1].includes(t.value) ? `${d.role}(${t.value})` : d.role;
+      ed.draft = ed.draft.map((r) => (roleBase(r) === d.role ? v : r));
+      render();
     }
     else if (a === 'scope') {
       if (!need(isLead(d.area) || isAdmin())) return render();
@@ -5072,7 +5414,7 @@
     simulateProposalOption, buildInitialProposals,
     autoApproveBind, setAutoApproveBind, adminSyncMap, ensureAdminNodes, canUndo, normUndo, mkUndo, isPreFor, canConfirmPre, confirmPre,
     bindPersonToMe, applyNewPerson, toggleFamily, approveBind,
-    bringLastYearGroup, autoAssignRitualPosts, moveGroupMember,
+    bringLastYearGroup, suggestGroupRoles, saveRoles, groupRolesMap, moveGroupMember,
     bringLastYearSlot, autoFillSlot, adoptProposalOption, revertProposal,
     consoleCtx, isLargeMode, toggleLargeMode,
     detectRole, activeRole, roleBadges,

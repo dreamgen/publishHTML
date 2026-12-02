@@ -40,7 +40,7 @@
     { id: 'dg2', tab: '指南', cat: '忠恕輪值', meta: '輪值組 · 2 分鐘', title: '小組長：7 天前要確認的事', body: '1. 於「我的服務」確認組員出席回覆（會到／無法出席）。\n2. 協調輪值與當日廚務人數，若低於下限提早向區長或調度台求援。\n3. 進入「車輛安排 (M10)」確認共乘與需要接送之長輩。', at: 2 },
     { id: 'dg3', tab: '指南', cat: '第一次服務', meta: '人力資源處 · 2 分鐘', title: '新人須知：怎麼看班表與請假', body: '打開頁面即可在「全堂查詢」輸入姓名查班；使用 LINE／Google 登入並綁定姓名後，可於首頁看到下一場服務倒數、一鍵回覆「我會到」或送出「無法出席」尋找同班底代班，還能在「這一場我怎麼去」登記共乘。', at: 3 },
     { id: 'dg4', tab: '指南', cat: '廚務', meta: '廚務組 · 2 分鐘', title: '分菜制與儲備廚師分工說明', body: '針對中小型週六班次，採用「分菜制」時由各班組每 2–3 人認領一道菜自理，廚務組僅派 1 位儲備廚師現場指導與協調設備，可大幅減輕固定廚務組假日連班負擔。', at: 4 },
-    { id: 'dg5', tab: '指南', cat: '禮節', meta: '壇務處 · 3 分鐘', title: '辦道 6 大崗位工作檢核', body: '操持、燒香禮、請壇禮、辦道禮、獻供人員、填表／掛號須於典禮開始前 30 分鐘著裝到位並對表流程；小組長可在 B6 組別頁直接設定各崗位人選。', at: 5 },
+    { id: 'dg5', tab: '指南', cat: '禮節', meta: '壇務處 · 3 分鐘', title: '辦道禮節負責角色工作檢核', body: '操持、參駕、燒香禮、請壇禮、辦道禮、獻供人員、三寶講述、道義開釋、填表/掛號等負責角色，須於典禮開始前 30 分鐘著裝到位並對表流程；小組長可在 B6 組別頁「職務設定」設定每位組員的負責角色。', at: 5 },
     { id: 'dg6', tab: '指南', cat: '交通', meta: '交通處 · 2 分鐘', title: '交通指揮與接駁安全事項', body: '清晨班或無大眾運輸時段，請優先透過 M9 共乘媒合順路車或於 M10 指派臨時接駁司機；司機出發、晚到或變更上車點可由 M11「通知同車的人」一鍵更新。', at: 6 }
   ];
 
@@ -204,6 +204,12 @@
     return crew;
   }
 
+  // v23 排人狀態：C1 缺人判斷用的有效需求（不預排＝不以需求人數判缺；後補 N 人＝need − N）
+  function rtEffNeed(s, need, ctx) {
+    const hd = ctx.E.holdOf ? ctx.E.holdOf(s) : null;
+    return !hd ? need : hd.m === 'np' ? 0 : Math.max(0, need - (+hd.n || 0));
+  }
+  const rtHoldTag = (s, ctx) => { const hd = ctx.E.holdOf ? ctx.E.holdOf(s) : null; return hd ? ctx.tag('hold', ctx.E.holdLabel(hd)) : ''; };
   function slotRsvpStats(sid, ctx) {
     const s = ctx.M && ctx.M.byId[sid];
     if (!s) return { crew: [], need: 0, ok: 0, wait: 0, no: 0, carMiss: 0, hasHeadNo: false, leadConfirmed: true };
@@ -419,8 +425,9 @@
       }
       // 2. 缺人或請假未補
       const availOk = st.crew.length - st.no;
-      if ((availOk < st.need || st.no > 0) && !doneKeys.has(`short_${s.id}`)) {
-        const deficit = Math.max(st.no, st.need - availOk);
+      const effNeed = rtEffNeed(s, st.need, ctx), hdLab = ctx.E.holdOf && ctx.E.holdOf(s) ? ctx.E.holdLabel(ctx.E.holdOf(s)) : ''; // v23
+      if ((availOk < effNeed || st.no > 0) && !doneKeys.has(`short_${s.id}`)) {
+        const deficit = Math.max(st.no, effNeed - availOk);
         const curIds = new Set(st.crew.map((x) => x.pid));
         const sameAreaCands = ctx.M.people.filter((p) => p.a === s.area && !p.off && !curIds.has(p.id) && !ctx.evalSlotCand(p, s, curIds).hard.length).slice(0, 4);
         const lowArea = ranks.slice().sort((a, b) => a.avg - b.avg).find((r) => r.area !== s.area);
@@ -435,12 +442,12 @@
           });
         alerts.push({
           key: `short_${s.id}`,
-          kind: availOk < st.need ? 'bad' : 'wn',
+          kind: availOk < effNeed ? 'bad' : 'wn',
           tag: `缺 ${deficit} 人`,
           sid: s.id,
           area: s.area,
           d: s.d,
-          title: `${ctx.E.fmtD(s.d)}（${ctx.WD[s.wd]}）${s.label || s.cat}：需 ${st.need} 人，可用 ${availOk}（已覆 ${st.ok}・請假 ${st.no}）`,
+          title: `${ctx.E.fmtD(s.d)}（${ctx.WD[s.wd]}）${s.label || s.cat}：需 ${st.need} 人，可用 ${availOk}（已覆 ${st.ok}・請假 ${st.no}）${hdLab ? `・排人狀態「${hdLab}」` : ''}`,
           why: (leaveReasons.length ? `請假人員：${leaveReasons.join('、')}。` : '') + (sameAreaCands.length ? `本區仍有 ${sameAreaCands.map((x) => x.n).join('、')} 等無衝突人員可聯絡替補。` : '本區當週可用人員較緊，可考慮跨區借調或確認最低人力。'),
           _carsCount: carsCount,
           s1: { t: '從本區推薦替補名單挑人', d: sameAreaCands.length ? `優先推薦：${sameAreaCands.map((x) => x.n).join('、')}` : '開啟 B4/B6 找人面板補齊', b: sameAreaCands.length ? `請 ${sameAreaCands[0].n} 替補` : '開啟排人', pid: sameAreaCands[0] ? sameAreaCands[0].id : 0, href: s.groupKey ? `#/g/${s.groupKey}` : `#/s/${s.id}`, mode: sameAreaCands.length ? 'assign-first' : '' },
@@ -488,7 +495,7 @@
       totalOk += st.ok;
       totalWait += st.wait;
       totalNo += st.no;
-      if (st.crew.length - st.no < st.need) { missSlotCnt++; totalCarMiss += 0; }
+      if (st.crew.length - st.no < rtEffNeed(s, st.need, ctx)) { missSlotCnt++; totalCarMiss += 0; }
       if (st.carMiss > 0) { carSlotCnt++; totalCarMiss += st.carMiss; }
       const tot = Math.max(1, st.need, st.ok + st.wait + st.no);
       const w1 = Math.round((st.ok / tot) * 100);
@@ -496,7 +503,7 @@
       const w3 = Math.max(0, 100 - w1 - w2);
       return `<a class="row" href="#/m5/${h(s.id)}">
         <div class="row-h">
-          <div><span class="num small">${h(ctx.E.fmtD(s.d))} ${h(ctx.WD[s.wd])}</span> <b>${h(s.label || s.cat)}</b> ${ctx.tag('no', s.area)}${jtTagOf(s, ctx)}</div>
+          <div><span class="num small">${h(ctx.E.fmtD(s.d))} ${h(ctx.WD[s.wd])}</span> <b>${h(s.label || s.cat)}</b> ${ctx.tag('no', s.area)}${jtTagOf(s, ctx)}${rtHoldTag(s, ctx)}</div>
           <span class="num small ${st.ok < st.need ? 't-warn' : 't-ok'}">${st.ok}／${st.need}</span>
         </div>
         <div class="rt-bar" aria-label="已確認 ${st.ok}、未回覆 ${st.wait}、請假 ${st.no}">
@@ -510,7 +517,7 @@
     const okPct = totalCrew ? Math.round((totalOk / totalCrew) * 100) : 0;
     const shortPersons = winSlots.reduce((sum, s) => {
       const st = slotRsvpStats(s.id, ctx);
-      return sum + Math.max(0, st.need - (st.crew.length - st.no));
+      return sum + Math.max(0, rtEffNeed(s, st.need, ctx) - (st.crew.length - st.no));
     }, 0);
 
     const leaveForm = RUI.c1LeaveOpen ? `<section class="card warnbox">
@@ -1285,11 +1292,22 @@
     let tabBody = '';
     if (RUI.m5Tab === '依工作') {
       const meta = s.groupKey ? ((ctx.D().groupMeta || {})[s.groupKey] || {}) : {};
-      const posts = meta.posts || {};
+      const TR = window.TDRoles;
+      const roleMap = TR && s.groupKey ? TR.rolesFromMeta(meta, (ctx.E.getState().groups || {})[s.groupKey] || []) : {};
       const lines = [];
       if (leadP) lines.push(['帶隊組長／主廚', leadP.n]);
-      if (Object.keys(posts).length) {
-        lines.push(['崗位配崗', Object.entries(posts).map(([k, pid]) => `${k}：${(ctx.M.pById[+pid] || {}).n || pid}`).join('；')]);
+      if (TR && TR.isJzSlot && TR.isJzSlot(s)) {
+        // v23 忠恕輪值：slotMeta（導覽／接駁、指定小組長）
+        const sm = (ctx.D().slotMeta || {})[s.id] || {}, sp = (ctx.M.asg[s.id] || { p: [] }).p, srm = TR.rolesFromMeta(sm, sp);
+        const lp = sm.leadPid != null && sp.includes(+sm.leadPid) ? +sm.leadPid : 0;
+        const ids = Object.keys(srm).map(Number); if (lp && !ids.includes(lp)) ids.unshift(lp);
+        if (ids.length) lines.push(['負責角色／職掌', ids.map((pid) => `${(ctx.M.pById[pid] || {}).n || pid}${TR.roleNote(srm[pid], pid === lp, '小組長')}`).join('、')]);
+      }
+      if (Object.keys(roleMap).length || leadP) {
+        // v23 負責角色／負責職掌（取代舊版 6 大崗位配崗）
+        const pids = Object.keys(roleMap).map(Number);
+        if (leadP && !pids.includes(leadP.id)) pids.unshift(leadP.id);
+        lines.push(['負責角色／職掌', pids.map((pid) => `${(ctx.M.pById[pid] || {}).n || pid}${TR ? TR.roleNote(roleMap[pid], leadP && leadP.id === pid) : ''}`).join('、')]);
       }
       const names = crew.map((x) => {
         const rv = rsvpMap[x.pid];

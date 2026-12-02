@@ -135,6 +135,21 @@
   }
 
   /** 兩個字的姓名中間加全形空格對齊 */
+  // v23 負責角色／負責職掌：組別勤務的名單在姓名後加「(主廚・組長)」；依日期勤務不加
+  function roleSuffix(ctx, s, pid) {
+    const TR = window.TDRoles;
+    if (TR && s && !s.groupKey && TR.isJzSlot && TR.isJzSlot(s)) {
+      // v23 忠恕輪值：slotMeta/{sid}（負責角色、指定小組長），例「林小明(導覽)」「王大華(小組長)」
+      const sm = ((ctx.D().slotMeta || {})[s.id]) || {}, pids = (ctx.M.asg[s.id] || { p: [] }).p;
+      const rm = TR.rolesFromMeta(sm, pids);
+      return TR.roleNote(rm[+pid], sm.leadPid != null && +sm.leadPid === +pid && pids.includes(+pid), '小組長');
+    }
+    if (!TR || !s || !s.groupKey) return '';
+    const memIds = (ctx.E.getState().groups || {})[s.groupKey] || [];
+    const rm = TR.rolesFromMeta((ctx.D().groupMeta || {})[s.groupKey] || {}, memIds);
+    const lead = ctx.groupLead ? ctx.groupLead(s.groupKey) : null;
+    return TR.roleNote(rm[+pid], !!(lead && lead.id === +pid));
+  }
   function fmtPrintName(name, twoCharSpace) {
     const s = String(name == null ? '' : name).trim();
     if (twoCharSpace && s.length === 2) return s[0] + '　' + s[1];
@@ -390,6 +405,7 @@
       slotMod: {},
       assign: {},
       addedPeople: (baseSt.addedPeople || []).slice(),
+      hold: baseSt.hold || { s: {}, g: {} }, // v23 排人狀態
       peopleEdits: Object.assign({}, baseSt.peopleEdits || {}),
       pov: Object.assign({}, baseSt.pov || {}),
       acks: Object.assign({}, baseSt.acks || {})
@@ -517,7 +533,7 @@
     const dataNodes = [
       ['勤務格主檔', 'BASE.slots（221 格）＋ edits（改區/改日/鎖定/取消）＋ extra（臨時新增勤務）。'],
       ['人員與狀態', 'BASE.people（377 人）＋ addedPeople（M8 新增）＋ pov（暫停月份/上限/體力/交通）。'],
-      ['固定組別與崗位', 'groups（30 組固定名單）＋ groupMeta（帶隊主廚/小組長與禮節 6 大崗位）。'],
+      ['固定組別與職務', 'groups（30 組固定名單）＋ groupMeta（負責職掌「組長」leadPid 與每人負責角色 roles，如主廚／大廚／二廚、參駕、燒香禮(乾)、司機）。'],
       ['規則參數庫', 'rules（A1–A11 區規則、P1–P12 人格規則、8×8 同日兼職矩陣與自動排人權重）。'],
       ['協作與例外', 'proposals（多方案試算與表態）＋ coord（區請總召協調）＋ acks（接受例外）。'],
       ['帳號與權限主檔', 'sysadmins（系統管理員）＋ admins（總召／調度台）＋ members／leads／sched（各區排班與分工授權）。'],
@@ -585,7 +601,7 @@
           <ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px">
             <li><a href="#/b1/${esc(curArea)}">B1 本區首頁、負荷比較與幹部提名</a></li>
             <li><a href="#/p">B2 換日、換區、減人、合併支援影響試算</a></li>
-            <li><a href="#/a/${esc(curArea)}">B3 / B4 / B6 本區手機排人與 6 大崗位配崗</a></li>
+            <li><a href="#/a/${esc(curArea)}">B3 / B4 / B6 本區手機排人與職務設定（負責角色／負責職掌）</a></li>
             <li><a href="#/t/${esc(curArea)}">B5 分工授權、復原紀錄與送出確認</a></li>
           </ul>
           <a class="btn blue" style="margin-top:auto;align-self:flex-start" href="#/b1/${esc(curArea)}">進入 B1–B5</a>
@@ -727,7 +743,8 @@
       let shortSlots = 0, shortPeople = 0;
       for (const s of live) {
         const n = E.slotNeed(M, s), g = M.asg[s.id].p.length;
-        if (g < n) { shortSlots++; shortPeople += (n - g); }
+        const gp = E.holdGap(E.holdOf(s), g, n); // v23：不預排／後補 N 人不算缺
+        if (gp > 0) { shortSlots++; shortPeople += gp; }
       }
       const issC = ctx.cnt(ctx.ISS);
       cRes = {
@@ -765,7 +782,8 @@
         if (s.cancel) continue;
         const n = E.slotNeed(mC, s), g = mC.asg[s.id].p.length;
         cGot += g;
-        if (g < n) { shortSlots++; shortPeople += (n - g); }
+        const gp = E.holdGap(E.holdOf(s), g, n); // v23：不預排／後補 N 人不算缺
+        if (gp > 0) { shortSlots++; shortPeople += gp; }
       }
       cRes = {
         live: false,
@@ -802,9 +820,10 @@
       for (const s of live) {
         if (!pred(s)) continue;
         const n = E.slotNeed(M, s), g = M.asg[s.id].p.length;
-        if (g < n) {
-          list.push({ s, miss: n - g, got: g, need: n });
-          miss += (n - g);
+        const gp = E.holdGap(E.holdOf(s), g, n); // v23
+        if (gp > 0) {
+          list.push({ s, miss: gp, got: g, need: n });
+          miss += gp;
         }
       }
       return { list, miss };
@@ -1018,7 +1037,7 @@
       if (!CUI.a1.noViol) {
         for (const s of m2.slots) {
           if (!flt(s)) continue;
-          const need = E.slotNeed(m2, s);
+          const hdA = E.holdOf(s), need = hdA && hdA.m === 'np' ? 0 : Math.max(0, E.slotNeed(m2, s) - (hdA ? +hdA.n : 0)); // v23
           if (m2.asg[s.id].p.length >= need) continue;
           const cands = E.rankCandidates(m2, s, { all: CUI.a1.shortage === 'cross' });
           for (const c of cands) {
@@ -1044,6 +1063,7 @@
       for (const oldId of prevPids) {
         if (!nextPids.includes(oldId)) {
           up[`assign/${s.id}/${oldId}`] = null;
+          if (window.TDRoles && window.TDRoles.slotMetaNulls) Object.assign(up, window.TDRoles.slotMetaNulls(d, s.id, oldId)); // v23
           nRem++;
           if (isHumanRec(prevRec[oldId])) nRemHuman++;
           touched.add(s.area);
@@ -1080,7 +1100,7 @@
     if (!scopeOnly) up['meta/version'] = ctx.nextDraftVer(ctx.draftVer());
     Object.assign(up, meta);
     // 復原：assign 路徑分段（rules 限制 undo 索引最多 3 碼）
-    const assignPaths = Object.keys(up).filter((k) => k.startsWith('assign/'));
+    const assignPaths = Object.keys(up).filter((k) => k.startsWith('assign/') || k.startsWith('slotMeta/'));
     const CH = 500, logs = {};
     const nChunks = Math.max(1, Math.ceil(assignPaths.length / CH));
     const msg = `以方案 ${plan} 產生初版（${scopeDesc}），共排入 ${nAdd} 人次` + (nRem ? `、移除 ${nRem} 人次` : '') + (keptHuman ? `；保留人工名單 ${keptHuman} 人次` : '') + skipNote;
@@ -1547,7 +1567,7 @@
         if (s.cancel) return false;
         const c = ctx.cnt(bySlot[s.id]);
         const need = ctx.E.slotNeed(M, s);
-        return c.v > 0 || c.n > 0 || M.asg[s.id].p.length < need;
+        return c.v > 0 || c.n > 0 || E.holdGap(E.holdOf(s), M.asg[s.id].p.length, need) > 0;
       });
     }
     if (CUI.a2.q) {
@@ -1604,12 +1624,13 @@
           const c = cnt(bySlot[s.id]);
           const got = M.asg[s.id].p.length;
           const need = E.slotNeed(M, s);
-          const cls = s.cancel ? '' : c.v ? 'bad' : (c.n || got < need) ? 'warn' : '';
+          const hd = E.holdOf(s), cls = s.cancel ? '' : c.v ? 'bad' : (c.n || E.holdGap(hd, got, need) > 0) ? 'warn' : '';
           const selCls = s.id === selId ? 'row-sel' : '';
           return `<button type="button" class="matrix-slot chip-slot ${cls} ${selCls}" data-act="a2-sel" data-sid="${s.id}"${s.cancel ? ' title="此日不需要（點選可恢復）" style="opacity:.55;text-decoration:line-through"' : ''}>
             <span class="${E.AREAS.includes(s.area) ? 'c-' + esc(s.area) : ''}">${esc(s.area)}</span>
             ${s.grp ? `<span class="small muted">${esc(s.grp)}</span>` : ''}
             <span class="num small muted">${s.cancel ? '不需要' : `${got}/${need}`}</span>
+            ${hd && !s.cancel ? `<span class="small muted">${esc(E.holdLabel(hd))}</span>` : ''}
           </button>`;
         }).join(' ')}</td>`).join('')}
       </tr>`;
@@ -1636,6 +1657,7 @@
       const got = M.asg[s.id].p.length;
       const need = E.slotNeed(M, s);
       const c = cnt(bySlot[s.id]);
+      const hd = E.holdOf(s), gap = E.holdGap(hd, got, need); // v23
       const info = BASE.days[s.d] || {};
       const selCls = s.id === selId ? 'row-sel' : '';
       let stTag = tag('ok', '通過');
@@ -1649,8 +1671,11 @@
       } else if (c.n) {
         stTag = tag('wn', `注意 ${c.n}`);
         noteTxt = (bySlot[s.id].find((x) => !x.accepted && x.lvl === '注意') || {}).msg || '';
-      } else if (got < need) {
-        stTag = tag('wn', got ? `缺 ${need - got}` : '待排');
+      } else if (hd && !gap) {
+        stTag = tag('hold', E.holdLabel(hd));
+      } else if (gap > 0) {
+        stTag = tag('wn', got ? `缺 ${gap}` : '待排');
+        if (hd) noteTxt = E.holdLabel(hd);
       } else if (s.lock) {
         stTag = tag('pre', '已鎖定');
       }
@@ -1661,7 +1686,7 @@
         <div><b>${esc(s.cat)}</b>${s.grp ? ` <span class="small muted">${esc(s.grp)}</span>` : ''}</div>
         ${s.joint && !s.cancel ? `<div><span class="small muted">合作</span> ${E.jointParts(M, s).map((x) => x.id === s.id ? `<b class="${E.AREAS.includes(x.area) ? 'c-' + esc(x.area) : ''}">${esc(jtUnitText(E, x))}</b>` : `<span class="${E.AREAS.includes(x.area) ? 'c-' + esc(x.area) : ''}" style="opacity:.55">${esc(jtUnitText(E, x))}</span>`).join('＋')}</div>`
         : `<div class="${E.AREAS.includes(s.area) ? 'c-' + esc(s.area) : ''}" style="font-weight:700">${esc(s.area || '未定')}</div>`}
-        <div class="num small ${!s.cancel && got < need ? 't-bad' : ''}">${s.cancel ? '—' : `${got}／${need}`}</div>
+        <div class="num small ${!s.cancel && gap > 0 ? 't-bad' : ''}">${s.cancel ? '—' : `${got}／${need}`}</div>
         <div>${stTag} <span class="small muted">${esc(noteTxt.slice(0, 22))}${noteTxt.length > 22 ? '…' : ''}</span></div>
       </div>`;
     }).join('');
@@ -1867,6 +1892,7 @@
         <div class="row-h">
           <h3 style="margin:0">已排 ${A.p.length} 人</h3>
           <span class="small ${A.p.length < need ? 't-warn' : 't-ok'}" style="font-weight:700">${A.p.length < need ? `還差 ${need - A.p.length} 人` : '已達需求'}</span>
+          ${E.holdOf(s) ? `<span>${tag('hold', E.holdLabel(E.holdOf(s)))}${E.holdGap(E.holdOf(s), A.p.length, need) ? ` <span class="small t-warn">仍缺 ${E.holdGap(E.holdOf(s), A.p.length, need)} 人</span>` : ''}</span>` : ''}
         </div>
         ${visibleStaff.map(renderStaffItem).join('') || '<div class="muted small">尚未排人</div>'}
         ${!showQuiet ? `<button type="button" class="btn sm" data-act="a2-show-staff">展開其餘 ${quietStaff.length} 位無問題人員</button>` : ''}
@@ -1918,7 +1944,7 @@
       const n = E.slotNeed(M, s), g = M.asg[s.id].p.length;
       totalNeed += n;
       totalGot += g;
-      if (g < n) shortSlots++;
+      if (E.holdGap(E.holdOf(s), g, n) > 0) shortSlots++; // v23
       if (s.lock) lockedCnt++;
     }
     const issCnt = cnt(ISS);
@@ -2622,7 +2648,7 @@
     const areaMap = ctx.D().areas || {};
     const confA = E.AREAS.filter((a) => (areaMap[a] || {}).status === 'confirmed').length;
     const subA = E.AREAS.filter((a) => (areaMap[a] || {}).status === 'submitted').length;
-    const shortSlots = live.filter((s) => M.asg[s.id].p.length < E.slotNeed(M, s));
+    const shortSlots = live.filter((s) => E.holdGap(E.holdOf(s), M.asg[s.id].p.length, E.slotNeed(M, s)) > 0); // v23
     const openViols = ISS.filter((c) => !c.accepted && c.lvl === '違規');
     const accViols = ISS.filter((c) => c.accepted && c.lvl === '違規');
     const openWarns = ISS.filter((c) => !c.accepted && c.lvl === '注意');
@@ -2715,7 +2741,7 @@
       } else rowsSrc.push({ s, parts: [s] });
     }
     const unitTxt = (x) => E.isCookSlot(x) && x.grp ? `${x.grp}組（${x.area}）` : (x.area || '');
-    const namesOf = (x) => (M.asg[x.id] ? M.asg[x.id].p : []).map((pid) => fmtPrintName((M.pById[pid] || {}).n || pid, twoSp)).join('、') || '（待補）';
+    const namesOf = (x) => { const t = (M.asg[x.id] ? M.asg[x.id].p : []).map((pid) => fmtPrintName((M.pById[pid] || {}).n || pid, twoSp) + roleSuffix(ctx, x, pid)).join('、'), h = E.holdOf(x); return h ? `${t}（${E.holdLabel(h)}）` : (t || '（待補）'); }; // v23 排人狀態標記＋負責角色
     const leadOf = (x) => {
       if (!E.needsLead(x)) return '';
       const ls = (M.asg[x.id] ? M.asg[x.id].p : []).map((pid) => M.pById[pid]).filter((p) => p && E.canLead(p, x));
@@ -2766,7 +2792,7 @@
     }
     const grpRows = BASE.groupsMeta.map((gm) => {
       const pids = (E.getState().groups[gm.id] || []).filter((id) => M.pById[id]);
-      return [`${gm.name}（${pids.length} 人）`, pids.map((id) => fmtPrintName(M.pById[id].n, twoSp)).join('、') || '—'];
+      return [`${gm.name}（${pids.length} 人）`, pids.map((id) => fmtPrintName(M.pById[id].n, twoSp) + roleSuffix(ctx, { groupKey: gm.id }, id)).join('、') || '—'];
     });
     const pub = (ctx.D().meta || {}).published;
     const diffs = pub ? computePostPublishDiffs(ctx, pub) : [];
@@ -2775,7 +2801,7 @@
       { id: 'ch1', u: '道務處／總召', t: '總目錄與 116 年行事曆說明', src: `${live.length} 格總表`, isToc: true, cols: [], items: [] },
       slotCh('ch2', '各區主廚／總召', '廚務輪值表（天達堂／道院）', of((s) => s.cat === '廚務')),
       slotCh('ch3', '各區人事組', '環境整理與週日服務輪值表', of((s) => s.cat === '環境整理' || s.cat === '服務')),
-      slotCh('ch4', '禮節小組長', '禮節辦道與 6 大崗位名單', of((s) => s.cat === '禮節')),
+      slotCh('ch4', '禮節小組長', '禮節辦道與負責角色名單', of((s) => s.cat === '禮節')),
       slotCh('ch5', '輪值組', '忠恕道院輪廚與輪值總表', of(jz)),
       slotCh('ch6', '交通隊', '天達交通隊與道院交通接駁表', of((s) => s.cat === '交通')),
       slotCh('ch7', '輪值組／區長', '洗碗、大典前晚與跨單位協辦', of((s) => ['洗碗', '大典前晚', '協辦'].includes(s.cat))),
@@ -2966,10 +2992,11 @@
   function exportA5Csv(ctx) {
     const { E, M, BASE } = ctx;
     const twoSp = CUI.a5.twoCharSpace;
-    const rows = [['日期', '結束日', '星期', '平日', '活動', '類別', '負責區', '組別', '地點', '需要人數', '已排人數', '人員名單', '狀態', '備註', '合作單位']];
+    const rows = [['日期', '結束日', '星期', '平日', '活動', '類別', '負責區', '組別', '地點', '需要人數', '已排人數', '人員名單', '狀態', '備註', '合作單位', '排人狀態']];
     for (const s of M.slots) {
       const A = M.asg[s.id];
-      const names = A.p.map((pid) => fmtPrintName((M.pById[pid] || {}).n || pid, twoSp)).join('、');
+      const hd = s.cancel ? null : E.holdOf(s); // v23
+      const names = A.p.map((pid) => fmtPrintName((M.pById[pid] || {}).n || pid, twoSp) + roleSuffix(ctx, s, pid)).join('、') + (hd ? `（${E.holdLabel(hd)}）` : '');
       rows.push([
         s.d, // ISO 日期（含年份，Excel 不會丟年）
         s.e && s.e !== s.d ? s.e : '',
@@ -2985,7 +3012,8 @@
         names,
         s.cancel ? '不需要' : (s.lock ? '已鎖定' : '正常'),
         s.note || '',
-        s.joint && !s.cancel ? E.jointLabel(M, s) : ''
+        s.joint && !s.cancel ? E.jointLabel(M, s) : '',
+        hd ? E.holdLabel(hd) : ''
       ]);
     }
     const content = '\ufeff' + rows.map((r) => r.map((v) => {
@@ -3318,6 +3346,7 @@
       const up = {};
       if (extra) {
         pids.forEach((pid) => { up['assign/' + x.id + '/' + pid] = null; });
+        if ((ctx.D().slotMeta || {})[x.id]) up['slotMeta/' + x.id] = null; // v23
         up['extra/' + x.id] = null;
         if (((ctx.D().edits || {})[x.id])) up['edits/' + x.id] = null;
       } else {
@@ -3541,6 +3570,7 @@
         }
         const sub = findSubstituteForSlot(ctx, p, s);
         up[`assign/${s.id}/${p.id}`] = null;
+        if (window.TDRoles && window.TDRoles.slotMetaNulls) Object.assign(up, window.TDRoles.slotMetaNulls(ctx.D(), s.id, p.id)); // v23
         if (sub) {
           const pre = ctx.isPreFor(s.area);
           up[`assign/${s.id}/${sub.c.id}`] = ctx.stamp(pre ? { pre: true } : null);

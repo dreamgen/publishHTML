@@ -106,6 +106,8 @@ window.TDEngine = function (BASE) {
       slotMod: {},
       assign: {},
       addedPeople: [],
+      hold: { s: {}, g: {} }, // v23 排人狀態（不預排／後補 N 人）
+      slotMeta: {}, // v23 忠恕輪值職務（依日期格指定小組長 leadPid、負責角色 roles）
       peopleEdits: {},
       pov: {},
       acks: {},
@@ -393,6 +395,9 @@ window.TDEngine = function (BASE) {
   }
   function canLead(p, s) {
     if (!p) return false;
+    // v23：依日期格指定的小組長（slotMeta/{sid}/leadPid）視為該格帶隊；沒有 slotMeta 時行為不變
+    const smL = s && !s.groupKey && st && st.slotMeta && st.slotMeta[s.id] ? st.slotMeta[s.id].leadPid : null;
+    if (smL != null && +smL === +p.id) return true;
     if (isCookSlot(s)) return /主廚/.test(p.cr || '');
     if (s.cat === '禮節') return /禮節小組長/.test(p.lead || '');
     if (s.cat.startsWith('忠恕')) return /忠恕小組長/.test(p.lead || '') || /小組長/.test(p.zr || '');
@@ -409,6 +414,19 @@ window.TDEngine = function (BASE) {
     }
     return +s.need || 0;
   }
+  /* v23 排人狀態：組別格看 hold.g[groupKey]，依日期格看 hold.s[sid]；回傳 {m:'np'} 或 {m:'later', n} 或 null */
+  function holdOf(s) {
+    const H = (st && st.hold) || {};
+    if (!s) return null;
+    const r = s.groupKey ? (H.g || {})[s.groupKey] : (H.s || {})[s.id];
+    if (!r || typeof r !== 'object') return null;
+    if (r.m === 'np') return r;
+    if (r.m === 'later' && Number.isInteger(+r.n) && +r.n >= 1 && +r.n <= 99) return r;
+    return null;
+  }
+  // 有效缺額：不預排＝0；後補 N 人＝need − 已排 − N（不小於 0）
+  function holdGap(h, n, need) { return h && h.m === 'np' ? 0 : Math.max(0, (+need || 0) - (+n || 0) - (h && h.m === 'later' ? +h.n : 0)); }
+  function holdLabel(h) { return !h ? '' : h.m === 'np' ? '不預排' : `後補 ${+h.n} 人`; }
   function capOf(M, p) {
     const P = M.R.p;
     if (p.cap) return { ideal: p.cap, max: p.cap };
@@ -695,8 +713,9 @@ window.TDEngine = function (BASE) {
     const R = M.R, out = [];
     if (s.cancel || !s.area) return out;
     const A = M.asg[s.id].p, need = slotNeed(M, s);
-    if (!(R.p.skipEmpty && A.length === 0) && A.length < need * (+R.p.shortRatio) && R.sev.P11 !== '關閉') {
-      out.push({ rule: 'P11', lvl: R.sev.P11, slots: [s.id], date: s.d, area: s.area, msg: `${s.area} ${s.cat}：已排 ${A.length} / 需要 ${need} 人` });
+    const hd = holdOf(s), effA = A.length + (hd && hd.m === 'later' ? +hd.n : 0); // v23：不預排不檢查；後補 N 人計入
+    if (!(hd && hd.m === 'np') && !(R.p.skipEmpty && effA === 0) && effA < need * (+R.p.shortRatio) && R.sev.P11 !== '關閉') {
+      out.push({ rule: 'P11', lvl: R.sev.P11, slots: [s.id], date: s.d, area: s.area, msg: `${s.area} ${s.cat}：已排 ${A.length} / 需要 ${need} 人${hd ? '（' + holdLabel(hd) + '）' : ''}` });
     }
     if (needsLead(s) && A.length && !A.some(id => canLead(M.pById[id], s)) && R.sev.P12 !== '關閉') {
       out.push({ rule: 'P12', lvl: R.sev.P12, slots: [s.id], date: s.d, area: s.area, msg: `${s.area} ${s.cat}${s.grp ? ' ' + s.grp : ''}：沒有可帶隊的人${s.joint ? '（合作：' + jointLabel(M, s) + '）' : ''}` });
@@ -795,7 +814,10 @@ window.TDEngine = function (BASE) {
     let added = 0;
     for (const s of order) {
       if (s.groupKey && (st.groups[s.groupKey] || []).length > 0 && mode !== 'fill_one') continue;
-      const need = slotNeed(M, s);
+      let need = slotNeed(M, s);
+      const hd = holdOf(s); // v23：不預排不自動排；後補 N 人只排到 need − N
+      if (hd && hd.m === 'np') continue;
+      if (hd && hd.m === 'later') need = Math.max(0, need - hd.n);
       const pick = (cross) => {
         let pool = poolFor(M, s, cross);
         while (M.asg[s.id].p.length < need && pool.length) {
@@ -891,6 +913,7 @@ window.TDEngine = function (BASE) {
     evalCandidate, poolFor, rankCandidates, assignToModel, autoSchedule,
     areaLoad, areaLoadShift,
     jointParts, jointAreas, jointLabel, newJointId, splitNeed
+    , holdOf, holdGap, holdLabel
   };
 };
 if (typeof module !== 'undefined') module.exports = window.TDEngine;

@@ -284,6 +284,16 @@ a[class^="c-"], a.small, .row-t > a { display: inline-flex; align-items: center;
 .post-item { background: var(--sunk); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
 .post-item label { font-size: 12px; font-weight: 700; color: var(--ink); }
 .post-item select { min-height: 44px; font-size: 14px; padding: 0 8px; }
+/* v23 職務設定 */
+.role-list { display: flex; flex-direction: column; margin-top: 8px; }
+.role-row { display: grid; grid-template-columns: minmax(64px, 7em) 1fr auto auto; gap: 4px 10px; align-items: center; padding: 8px 2px; border-top: 1px solid var(--line); }
+.role-row.role-head { border-top: 0; padding-top: 0; }
+.role-row.on { background: var(--sunk); border-radius: 8px; padding: 8px; }
+.role-r select { min-height: 44px; font-size: 14px; padding: 0 8px; max-width: 100%; }
+.role-ed { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; padding-top: 6px; }
+.role-pick { display: inline-flex; align-items: center; gap: 4px; }
+.role-pick select { min-height: 36px; font-size: 13px; padding: 0 6px; }
+@media (max-width: 520px) { .role-row { grid-template-columns: 1fr auto auto; } .role-r { grid-column: 1 / -1; grid-row: 2; } .role-head .role-r { display: none; } }
 
 .load-row { display: grid; grid-template-columns: 48px 1fr 44px; gap: 10px; align-items: center; }
 .load-bar { height: 14px; border-radius: 7px; background: var(--sunk); overflow: hidden; }
@@ -1159,6 +1169,12 @@ html.large-mode .rt-step { font-size: 17px; }
 
 /* v22 合作格 */
 .tag.jt { background: var(--info-soft); color: var(--info); border: 1px solid color-mix(in srgb, var(--info) 35%, transparent); }
+/* v23 排人狀態：不預排／後補 N 人 */
+.tag.hold { background: var(--sunk); color: var(--info); border: 1px dashed color-mix(in srgb, var(--info) 45%, transparent); }
+.hold-box .hold-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.hold-box .hold-later { display: inline-flex; align-items: center; gap: 4px; }
+.hold-box .hold-later input { width: 4.5em; }
+.hold-box .hold-note input { width: 100%; }
 .jt-inline { font-size: 12px; font-weight: 700; color: var(--info); background: var(--info-soft); border-radius: 6px; padding: 1px 6px; margin-left: 4px; white-space: nowrap; }
 .jt-box { border-left: 4px solid var(--info); display: flex; flex-direction: column; gap: 8px; }
 .jt-box h2 { margin: 0; }

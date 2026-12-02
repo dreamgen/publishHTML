@@ -171,6 +171,11 @@
               ".validate": "newData.isNumber() && $post.length <= 10"
             }
           },
+          "roles": {
+            "$pid": {
+              ".validate": "newData.isString() && newData.val().length <= 80 && $pid.matches(/^[0-9]{1,9}$/)"
+            }
+          },
           "$other": {
             ".validate": false
           }
@@ -427,13 +432,22 @@
             "$i": {
               ".validate": "($i.matches(/^[0-9]{1,2}$/) || $i.matches(/^[0-4][0-9][0-9]$/)) && newData.child('p').isString()",
               "p": {
-                ".validate": "newData.isString() && newData.val().length <= 100 && newData.val().matches(/^(groups\\/[^\\/]{1,30}\\/[0-9]+|assign\\/[^\\/]{1,30}\\/[0-9]+|groupMeta\\/[^\\/]{1,30}\\/leadPid|groupMeta\\/[^\\/]{1,30}\\/posts\\/[^\\/]{1,30})$/)"
+                ".validate": "newData.isString() && newData.val().length <= 100 && newData.val().matches(/^(groups\\/[^\\/]{1,30}\\/[0-9]+|assign\\/[^\\/]{1,30}\\/[0-9]+|groupMeta\\/[^\\/]{1,30}\\/leadPid|groupMeta\\/[^\\/]{1,30}\\/posts\\/[^\\/]{1,30}|groupMeta\\/[^\\/]{1,30}\\/roles\\/[0-9]{1,9}|hold\\/[sg]\\/[^\\/]{1,30}|slotMeta\\/[^\\/]{1,30}\\/leadPid|slotMeta\\/[^\\/]{1,30}\\/roles\\/[0-9]{1,9})$/)"
               },
               "v": {
-                ".validate": "newData.isNumber() || (newData.hasChildren(['by','at']) && newData.child('by').isString() && newData.child('by').val().length <= 128 && newData.child('at').isNumber())",
+                ".validate": "newData.isNumber() || (newData.isString() && newData.val().length <= 80) || (newData.hasChildren(['by','at']) && newData.child('by').isString() && newData.child('by').val().length <= 128 && newData.child('at').isNumber())",
                 "by": {},
                 "n": {
+                  ".validate": "(newData.isString() && newData.val().length <= 40) || (newData.isNumber() && newData.val() >= 1 && newData.val() <= 99)"
+                },
+                "m": {
+                  ".validate": "newData.val() === 'np' || newData.val() === 'later'"
+                },
+                "name": {
                   ".validate": "newData.isString() && newData.val().length <= 40"
+                },
+                "note": {
+                  ".validate": "newData.isString() && newData.val().length <= 100"
                 },
                 "at": {},
                 "pre": {
@@ -453,10 +467,19 @@
                 }
               },
               "a": {
-                ".validate": "newData.isNumber() || (newData.hasChildren(['by','at']) && newData.child('by').isString() && newData.child('by').val().length <= 128 && newData.child('at').isNumber())",
+                ".validate": "newData.isNumber() || (newData.isString() && newData.val().length <= 80) || (newData.hasChildren(['by','at']) && newData.child('by').isString() && newData.child('by').val().length <= 128 && newData.child('at').isNumber())",
                 "by": {},
                 "n": {
+                  ".validate": "(newData.isString() && newData.val().length <= 40) || (newData.isNumber() && newData.val() >= 1 && newData.val() <= 99)"
+                },
+                "m": {
+                  ".validate": "newData.val() === 'np' || newData.val() === 'later'"
+                },
+                "name": {
                   ".validate": "newData.isString() && newData.val().length <= 40"
+                },
+                "note": {
+                  ".validate": "newData.isString() && newData.val().length <= 100"
                 },
                 "at": {},
                 "pre": {
@@ -648,6 +671,53 @@
             "at": { ".validate": "newData.isNumber()" },
             "st": { ".validate": "newData.val() === 'open' || newData.val() === 'done'" },
             "msg": { ".validate": "newData.isString() && newData.val().length <= 200" },
+            "$other": { ".validate": false }
+          }
+        }
+      },
+      "slotMeta": {
+        ".read": true,
+        "$sid": {
+          ".write": "auth != null && ((root.child('td116/admins/' + auth.uid).exists() || root.child('td116/sysadmins/' + auth.uid).exists()) || (root.child('td116/members/' + root.child('td116/acl/s/' + $sid + '/a').val() + '/' + auth.uid).child('status').val() === 'ok' && (!root.child('td116/members/' + root.child('td116/acl/s/' + $sid + '/a').val() + '/' + auth.uid).child('scope').exists() || root.child('td116/members/' + root.child('td116/acl/s/' + $sid + '/a').val() + '/' + auth.uid).child('scope/' + 'jz').val() === true)))",
+          ".validate": "$sid.matches(/^[A-Za-z0-9_]+$/) && $sid.length >= 1 && $sid.length <= 24",
+          "leadPid": {
+            ".validate": "newData.isNumber() && newData.val() % 1 === 0"
+          },
+          "roles": {
+            "$pid": {
+              ".validate": "newData.isString() && newData.val().length <= 80 && $pid.matches(/^[0-9]{1,9}$/)"
+            }
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      },
+      "hold": {
+        ".read": true,
+        "s": {
+          "$sid": {
+            ".write": "auth != null && ((root.child('td116/admins/' + auth.uid).exists() || root.child('td116/sysadmins/' + auth.uid).exists()) || (root.child('td116/members/' + root.child('td116/acl/s/' + $sid + '/a').val() + '/' + auth.uid).child('status').val() === 'ok' && (!root.child('td116/members/' + root.child('td116/acl/s/' + $sid + '/a').val() + '/' + auth.uid).child('scope').exists() || root.child('td116/members/' + root.child('td116/acl/s/' + $sid + '/a').val() + '/' + auth.uid).child('scope/' + 'jz').val() === true)))",
+            ".validate": "($sid.matches(/^[A-Za-z0-9_]+$/) && $sid.length >= 1 && $sid.length <= 24) && newData.hasChildren(['m','by','at']) && (newData.child('m').val() === 'np' || newData.child('m').val() === 'later') && (newData.child('m').val() === 'later') === newData.child('n').exists()",
+            "m": { ".validate": "newData.val() === 'np' || newData.val() === 'later'" },
+            "n": { ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 99 && newData.val() % 1 === 0" },
+            "by": { ".validate": "newData.isString() && newData.val().length <= 128" },
+            "name": { ".validate": "newData.isString() && newData.val().length <= 40" },
+            "at": { ".validate": "newData.isNumber()" },
+            "note": { ".validate": "newData.isString() && newData.val().length <= 100" },
+            "$other": { ".validate": false }
+          }
+        },
+        "g": {
+          "$gk": {
+            ".write": "auth != null && ((root.child('td116/admins/' + auth.uid).exists() || root.child('td116/sysadmins/' + auth.uid).exists()) || (root.child('td116/members/' + root.child('td116/acl/g/' + $gk + '/a').val() + '/' + auth.uid).child('status').val() === 'ok' && (!root.child('td116/members/' + root.child('td116/acl/g/' + $gk + '/a').val() + '/' + auth.uid).child('scope').exists() || root.child('td116/members/' + root.child('td116/acl/g/' + $gk + '/a').val() + '/' + auth.uid).child('scope/' + root.child('td116/acl/g/' + $gk + '/k').val()).val() === true)))",
+            ".validate": "$gk.length >= 1 && $gk.length <= 30 && root.child('td116/acl/g/' + $gk).exists() && newData.hasChildren(['m','by','at']) && (newData.child('m').val() === 'np' || newData.child('m').val() === 'later') && (newData.child('m').val() === 'later') === newData.child('n').exists()",
+            "m": { ".validate": "newData.val() === 'np' || newData.val() === 'later'" },
+            "n": { ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 99 && newData.val() % 1 === 0" },
+            "by": { ".validate": "newData.isString() && newData.val().length <= 128" },
+            "name": { ".validate": "newData.isString() && newData.val().length <= 40" },
+            "at": { ".validate": "newData.isNumber()" },
+            "note": { ".validate": "newData.isString() && newData.val().length <= 100" },
             "$other": { ".validate": false }
           }
         }
