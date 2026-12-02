@@ -168,7 +168,7 @@ export async function handleApi(req, env, url) {
       throw methodNotAllowed();
     }
     if (parts.length === 4) {
-      const post = { exclude: admin.exclude, purge: admin.purge, 'rotate-upload-code': admin.rotateUploadCode };
+      const post = { exclude: admin.exclude, purge: admin.purge, 'rotate-upload-code': admin.rotateUploadCode, tags: admin.tags };
       if (c === 'og-card') { if (m !== 'PUT') throw methodNotAllowed(); return admin.putOgCard(env, req, b, url); }
       if (c === 'sync-key') { if (m !== 'POST') throw methodNotAllowed(); return admin.syncKey(env, req, b, url); }
       if (post[c]) { if (m !== 'POST') throw methodNotAllowed(); return post[c](env, req, b); }

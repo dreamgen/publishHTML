@@ -1,0 +1,8 @@
+# MV Studio 執行時產生的東西不進 Git
+__pycache__/
+*.pyc
+venv/
+.venv/
+app/mv_studio/projects/
+app/mv_studio/_backup*/
+.mv_version.json

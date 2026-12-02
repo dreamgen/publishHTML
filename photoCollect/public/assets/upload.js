@@ -6,6 +6,7 @@ import { postVideo } from './upload-video.js';
 import { createTagController } from './upload-tags.js';
 import { postImport, createImportController } from './upload-import.js';
 import { createUploadQueue } from './upload-queue.js';
+import { buildTagPicker, newTagState, tagsPayload, missingRequired, urgentBanner, tagDims } from './upload-tagui.js';
 
 const NO_CODE = new Set(['', '_app']);
 
@@ -22,7 +23,7 @@ const API = `/api/u/${encodeURIComponent(code)}`;
 let info = null;
 
 // ============ 狀態一：選擇 ============
-const P = { groups: new Set(), segment: 'auto', files: [], inited: false, rotMode: 'follow', rotStation: '' };
+const P = { groups: new Set(), segment: 'auto', files: [], inited: false, rotMode: 'follow', rotStation: '', tagState: newTagState() };
 const groupBtns = new Map(); // 小隊名稱 → 上方小隊 chip（輪站「跟著小隊走」會同步）
 
 const curRot = () => (P.segment.startsWith('rot:') ? ((info && info.rotations) || []).find((r) => `rot:${r.id}` === P.segment) : null);
@@ -70,7 +71,7 @@ const queue = createUploadQueue({
   getInfo: () => info,
   getFiles: () => P.files,
   getQuickMeta: () => ({ uploader: $('uploader').value.trim(), groups: [], segment: 'auto', original: false, quick: true }),
-  getBatchMeta: () => ({ uploader: $('uploader').value.trim(), groups: [...P.groups], segment: segmentValue(), original: $('original').checked }),
+  getBatchMeta: () => { const t = tagsPayload(P.tagState); return { uploader: $('uploader').value.trim(), groups: [...P.groups], tags: t.tags, ftags: t.ftags, segment: segmentValue(), original: $('original').checked }; },
   show,
   say,
   tagCtrl,
@@ -184,7 +185,13 @@ function paintWho() {
   $('who-text').textContent = n ? `${n}（記在這支手機）` : '未填（可之後補）';
 }
 
-const missingHint = () => (!P.files.length ? '請先選擇照片' : '');
+// 分批模式：還沒選照片，或必填的標籤還沒選（輪站「固定關卡」時小隊由輪站表反推，不檢查）
+function missingHint() {
+  if (!P.files.length) return '請先選擇照片';
+  const st = { ...P.tagState, groups: P.groups };
+  const miss = missingRequired(info, st, { skipGroups: !!(curRot() && P.rotMode === 'fixed') });
+  return miss.length ? `請先選擇${miss.join('、')}` : '';
+}
 const readyToStart = () => !missingHint();
 
 function refreshPick() {
@@ -242,6 +249,8 @@ function initPick() {
   const qs = document.querySelector('#quick-btn .quick-sub');
   if (ql) ql.textContent = vOn ? '選照片／影片，馬上上傳' : '選照片，馬上上傳';
   if (qs) qs.textContent = vOn ? '可一次選多張照片或短片；影片直接存入雲端硬碟' : '可一次選很多張，會自動壓縮、保留拍攝時間';
+  $('urgent-slot').replaceChildren(...[urgentBanner(info)].filter(Boolean));
+  paintBatchTags();
   if (P.inited) { paintWho(); return refreshPick(); }
   P.inited = true;
 
@@ -322,6 +331,7 @@ function initPick() {
     $('segment-list').append(b);
   }
   paintRot();
+  paintBatchTags();
 
   $('pick-btn').addEventListener('click', () => { P.quickPick = false; $('file-input').click(); });
   $('file-input').addEventListener('change', () => {
@@ -334,6 +344,29 @@ function initPick() {
   $('again-btn').addEventListener('click', backToPick);
   setMode(store.get('mv.uploadMode') === 'batch' ? 'batch' : 'quick');
   importCtrl.initImport();
+}
+
+// 分批模式的標籤：小隊沿用原本的區塊（必填或急徵時移到上方），集合與一般標籤由 upload-tagui 畫
+function paintBatchTags() {
+  if (!info) return;
+  const gd = tagDims(info).find((d) => d.id === 'grp');
+  const secG = $('sec-groups');
+  if (gd) {
+    secG.hidden = gd.place === 'none';
+    secG.classList.toggle('urgent', !!gd.urgent);
+    secG.querySelector('.sec-hint').textContent = gd.urgent ? '急徵' : '可複選';
+    secG.querySelector('.sec-hint').className = gd.urgent ? 'sec-hint urgent-badge' : 'sec-hint';
+    const h3 = $('grp-h');
+    h3.textContent = `照片裡有哪些${gd.name}？`;
+    if (gd.show === 'req') h3.append(el('span', { class: 'req-mark', 'aria-label': '必填' }, ' *'));
+  }
+  const { main, moreInner } = buildTagPicker(info, P.tagState, () => refreshPick(), { skip: ['grp'], bare: true });
+  const top = [];
+  if (gd && gd.place === 'main') top.push(secG);
+  $('req-tags').replaceChildren(...top, ...main);
+  if (gd && gd.place !== 'main') $('more').querySelector('.more-body').prepend(secG);
+  $('opt-tags').replaceChildren(...moreInner);
+  $('req-tags').hidden = !$('req-tags').children.length;
 }
 
 function backToPick() {

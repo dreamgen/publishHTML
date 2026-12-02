@@ -521,6 +521,8 @@ async function importDriveVideo(env, cfg, code, req, d, it, body) {
     uploader: body.uploader,
     device: body.device,
     groups: body.groups,
+    tags: body.tags,
+    ftags: body.ftags,
     segment: body.segment,
     exif_time: taken,
     time_src: taken ? 'mtime' : '',
@@ -680,7 +682,7 @@ export async function photo(env, code, req) {
   const sess = await uploadSession(env, req);
   const meta = {
     hash: h, orig_name: it.name || `${d.source === 'gphotos' ? 'Google 相簿' : '雲端硬碟'}照片`,
-    uploader: body.uploader, device: body.device, groups: body.groups, segment: body.segment,
+    uploader: body.uploader, device: body.device, groups: body.groups, tags: body.tags, ftags: body.ftags, segment: body.segment,
     exif_time: it.taken || '', time_src: it.taken ? 'exif' : '', w: it.w, h: it.h, original: original ? '1' : '',
   };
   const md = buildMetadata(meta, h, null, !!thumb, cfg, { sub: sess ? sess.sub : '' });

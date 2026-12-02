@@ -1,0 +1,18 @@
+請幫我在這台電腦安裝或更新「照片回憶 MV 工具（MV Studio）」，並確認可以使用。
+安裝包下載頁：[下載網址]（含 latest.json 與 SHA-256 檢查碼，例如 https://<主機>/download/）
+請依序進行：
+1. 先告訴我你能不能直接在我的電腦執行指令，以及我的作業系統。可以執行就由你完成以下步驟；不能執行就一次只給我一個指令，告訴我貼在哪裡（Mac：終端機；Windows：PowerShell），等我貼回結果再繼續。
+2. 先檢查這台電腦是否已安裝 MV Studio（預設位置：Mac 為 ~/MVStudio，Windows 為 C:\MVStudio，不要裝在 OneDrive 同步的資料夾）：
+   - 讀取 [下載網址]/latest.json 取得最新 version 與 sha256。
+   - **情況一（尚未安裝）**：下載 [下載網址]/memory-mv-studio.zip 並核對 SHA-256（對不上就停止並告訴我），解壓後依 SKILL.md 裝進 MV_HOME，建立環境後將 version 與 sha256 寫入 MV_HOME/.mv_version.json。
+   - **情況二（已安裝）**：比對 MV_HOME/.mv_version.json 的 version 與 sha256；若兩者都相同則已是最新版（免重裝）。若缺少該檔或版本不同，依以下步驟安全更新，**嚴禁刪除或覆蓋 venv 與 mv_studio/projects**：
+     a. 下載 [下載網址]/memory-mv-studio.zip 並核對 SHA-256（對不上就停止並告訴我）。
+     b. 先停止執行中的 MV Studio 網頁伺服器（避免 Windows 鎖檔），將安裝包解壓到暫存資料夾。
+     c. 覆蓋程式檔（Mac／Linux：rsync -a --exclude venv --exclude mv_studio/projects "<解壓目錄>/app/" "$MV_HOME/"；Windows PowerShell：robocopy "<解壓目錄>\app" "$MV_HOME" /E /XD venv projects）。
+     d. 在 venv 執行 pip install -r requirements.txt 補齊相依套件（Mac：./venv/bin/pip；Windows：.\venv\Scripts\python.exe -m pip），並將 latest.json 的 version 與 sha256 寫入 MV_HOME/.mv_version.json。
+3. 完整閱讀最新的 SKILL.md 與 README.md，之後的設定與操作都照 SKILL.md 進行。
+4. 需要安裝 Python、FFmpeg、Homebrew，或需要系統管理員權限時，先用一句話說明要裝什麼、為什麼，等我同意再裝。
+5. 執行環境健檢（mvctl.py doctor），有 ❌ 的項目幫我解決，直到全部通過。
+6. 如果你支援 Skill，請把安裝包中的 memory-mv-studio Skill 安裝或覆蓋更新為最新版；不支援就告訴我，以後我會用製作提示詞開始。
+7. 最後用三行以內告訴我：安裝位置與目前版本、怎麼打開網頁介面、下次怎麼開始做 MV。
+過程中請用繁體中文、白話說明，我不熟指令。

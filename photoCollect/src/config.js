@@ -4,6 +4,10 @@ import { normalizeRotations, rotationSegments, mergeSegments, rotationSegmentOf,
 import {
   dateRangeText, addDays, taipeiMD, inviteAuto, parseDayHeader, parseSchedule,
 } from '../public/shared/schedule.js';
+import {
+  ensureTagFields, normalizeTagSets, normalizeGroupRule, normalizeAutoRules, normalizeFreeTags, normalizeUrgent, reconcileTagRules,
+  defaultGroupRule, defaultAutoRules, defaultFreeTags,
+} from './tags.js';
 
 export { dateRangeText, addDays, taipeiMD, inviteAuto, parseDayHeader, parseSchedule };
 
@@ -75,6 +79,7 @@ export async function getConfig(env, id) {
   if (cfg.owner === undefined) cfg.owner = null; // 舊活動沒有 owner／members（v1），視為無擁有者
   if (!Array.isArray(cfg.members)) cfg.members = [];
   ensureAlbum(cfg);
+  ensureTagFields(cfg); // v1.8 以前沒有集合式標籤
   if (!Array.isArray(cfg.rotations)) cfg.rotations = []; // v5 以前沒有輪站課程
   if (cfg.checklist_done && cfg.checklist_done.rotation === undefined) cfg.checklist_done.rotation = false;
   if (cfg.basic && cfg.basic.end_date === undefined) cfg.basic.end_date = null; // v3 以前沒有結束日期
@@ -125,6 +130,11 @@ export function newConfig(id, { name, date, end_date = null }, { adminHash, uplo
     rotations: [], // 輪站課程（見 rotation.js）
     groups: [],
     shots: [],
+    tag_sets: [], // 集合式標籤（見 tags.js）
+    group_rule: defaultGroupRule(),
+    auto_rules: defaultAutoRules(),
+    free_tags: defaultFreeTags(),
+    urgent: [], // 主辦者勾選的急徵項目
     upload: {
       mode: 'auto',
       opens_at: null,
@@ -351,6 +361,17 @@ export function applyPatch(cfg, body, opts = {}) {
   }
 
   if (body.rotations !== undefined) cfg.rotations = normalizeRotations(body.rotations, cfg);
+
+  // 集合式標籤與平衡規則（順序：集合 → 小隊規則 → 其他，交叉保底要參照集合 id）
+  if (body.tag_sets !== undefined || body.group_rule !== undefined || body.auto_rules !== undefined || body.free_tags !== undefined || body.urgent !== undefined || body.groups !== undefined) {
+    ensureTagFields(cfg);
+    if (body.tag_sets !== undefined) cfg.tag_sets = normalizeTagSets(body.tag_sets, cfg);
+    if (body.group_rule !== undefined) cfg.group_rule = normalizeGroupRule(body.group_rule, cfg);
+    if (body.auto_rules !== undefined) cfg.auto_rules = normalizeAutoRules(body.auto_rules);
+    if (body.free_tags !== undefined) cfg.free_tags = normalizeFreeTags(body.free_tags);
+    if (body.urgent !== undefined) cfg.urgent = normalizeUrgent(body.urgent);
+    reconcileTagRules(cfg);
+  }
 
   // 會影響環節的欄位：流程表、輪站課程、小隊（輪空列）、開始日期
   if (body.schedule_text !== undefined || body.rotations !== undefined || body.groups !== undefined || (body.basic && body.basic.date !== undefined)) {

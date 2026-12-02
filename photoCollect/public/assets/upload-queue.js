@@ -3,6 +3,7 @@ import { readExifTime, mtimeToLocalIso } from './upload-exif.js';
 import { sha256Hex, guessMime, guessVideoMime, isVideoMime, processImage, processVideo } from './upload-image.js';
 import { putPending, delPending, listPending, clearPending } from './upload-db.js';
 import { $, el, sleep, REASONS, acquireWakeLock, releaseWakeLock } from './upload-core.js';
+import { hasAnyTags } from './upload-tagui.js';
 
 const CONCURRENCY = 2; // 同時上傳張數
 const RETRY_DELAYS = [2000, 5000, 10000]; // 失敗自動重試的間隔
@@ -133,7 +134,7 @@ export function createUploadQueue({
   function releaseBlobs(it) { it.blob = null; it.thumb = null; it.file = null; it.videoUploaded = null; }
   function doneItem(it) {
     setItem(it, { status: 'done', text: '完成', tone: 'ok', pct: 100 });
-    if (it.patchAfter) { it.patchAfter = false; tagCtrl.patchGroups(it); } // 上傳途中補的小隊，傳完再寫回
+    if (it.patchAfter) { it.patchAfter = false; tagCtrl.patchTags(it); } // 上傳途中補的標籤，傳完再寫回
     if (!it.imp && !it.isVideo) delPending(code, it.hash);
     releaseBlobs(it);
   }
@@ -238,6 +239,8 @@ export function createUploadQueue({
             uploader: sess.opts.uploader,
             device: deviceId,
             groups: it.groups || sess.opts.groups,
+            tags: it.tags || sess.opts.tags || {},
+            ftags: it.ftags || sess.opts.ftags || [],
             segment: sess.opts.segment,
             exif_time: it.exifTime || '',
             time_src: it.timeSrc,
@@ -261,6 +264,8 @@ export function createUploadQueue({
           uploader: sess.opts.uploader,
           device: deviceId,
           groups: it.groups || sess.opts.groups,
+          tags: it.tags || sess.opts.tags || {},
+          ftags: it.ftags || sess.opts.ftags || [],
           segment: sess.opts.segment,
           exif_time: it.exifTime || '',
           time_src: it.timeSrc,
@@ -417,6 +422,8 @@ export function createUploadQueue({
       S.prepDone = true;
       const m0 = resumed[0]?.meta || {};
       S.opts.groups = m0.groups || [];
+      S.opts.tags = m0.tags || {};
+      S.opts.ftags = m0.ftags || [];
       S.opts.segment = m0.segment || 'auto';
     } else if (imports) {
       imports.forEach((x, i) => {
@@ -431,7 +438,7 @@ export function createUploadQueue({
       getFiles().forEach((f, i) => S.items.push(makeItem(f, i)));
     }
     S.items.forEach(buildRow);
-    $('tag-panel').hidden = !(opts.quick && (info.groups || []).length);
+    $('tag-panel').hidden = !(opts.quick && ((info.groups || []).length || hasAnyTags(info)));
     $('tag-groups').replaceChildren();
     show('upload');
     updateNet();

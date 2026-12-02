@@ -76,6 +76,8 @@
     </header>
 
     <main class="view-main">
+      <!-- 主辦者急徵（後台勾選、未補齊的項目） -->
+      <div id="urgent-slot"></div>
       <!-- 斷線續傳提示 -->
       <section id="resume-box" class="resume" aria-labelledby="resume-text" hidden>
         <div id="resume-text" class="resume-text"></div>
@@ -126,8 +128,11 @@
           <button type="button" id="imp-open2" class="link-mini" hidden>或貼 Google 相簿／雲端硬碟連結匯入（套用下方小隊、環節）</button>
         </section>
 
-        <details id="more" class="more" open>
-          <summary><span>這一批的補充資訊</span><span id="more-sum" class="sec-hint">選填</span></summary>
+        <!-- 必填與急徵的標籤：直接顯示 -->
+        <div id="req-tags" class="req-tags"></div>
+
+        <details id="more" class="more">
+          <summary><span class="more-t"><span>更多標籤 <span class="sec-hint" style="font-weight:400">選填 · 可略過</span></span><span id="more-sum" class="more-tags-sum"></span></span><span class="more-chev" aria-hidden="true">⌄</span></summary>
           <div class="more-body">
             <section id="sec-groups" aria-labelledby="grp-h" class="sec" hidden>
               <div class="sec-row">
@@ -143,6 +148,8 @@
             </section>
 
             <section id="rot-panel" class="rot-panel" aria-labelledby="rot-h" hidden></section>
+
+            <div id="opt-tags" class="req-tags"></div>
           </div>
         </details>
       </div>
@@ -232,7 +239,7 @@
 
     <!-- 快速上傳：依拍攝時間自動分組，順手補小隊（選填） -->
     <section id="tag-panel" class="tag-panel" aria-labelledby="tag-h" hidden>
-      <div class="tag-head"><h2 id="tag-h" class="sec-h">順手補個小隊？</h2><span class="sec-hint">選填，套用到該組照片</span></div>
+      <div class="tag-head"><h2 id="tag-h" class="sec-h">順手補個標籤？</h2><span class="sec-hint">套用到該組照片</span></div>
       <div id="tag-groups" class="tag-groups"></div>
       <div class="sec-hint">環節已依拍攝時間自動分好；分錯或要加備註，之後在「我上傳的照片」修改。</div>
     </section>

@@ -8,8 +8,10 @@ import {
   applyPatch, derive, publicConfig, mutateConfig, ensureInvite, inviteEffective, hashAlbumPassword,
 } from './config.js';
 import {
-  adminStats, invalidate, parsePhoto, photoView, purgePhotos,
+  adminStats, invalidate, parsePhoto, photoView, purgePhotos, loadOverrides, setOverridesCache, loadPhotos,
 } from './stats.js';
+import { overridesKey, cleanPhotoTags, cleanFreeTags } from './tags.js';
+import { updateJson } from './store.js';
 import { EXT_MIME, ALL_EXT_MIME } from './util.js';
 import { streamDriveVideo, onDriveEventPurged } from './gdrive.js';
 import { onEventPurged } from './gphotos.js';
@@ -142,8 +144,9 @@ export async function photos(env, req, id, url) {
     prefix: `events/${cfg.id}/p/`, include: ['customMetadata'], limit: 200, cursor,
   });
   const ex = new Set(cfg.excluded || []);
+  const ovr = await loadOverrides(env, cfg.id);
   const list = page.objects.map(parsePhoto).filter(Boolean).map((p) => ({
-    ...photoView(p, cfg, ex), ext: p.ext, size: p.size, drive_id: p.drive_id || '',
+    ...photoView(p, cfg, ex, ovr), ext: p.ext, size: p.size, drive_id: p.drive_id || '',
   }));
   return json({ photos: list, cursor: page.truncated ? page.cursor : null });
 }
@@ -234,4 +237,56 @@ export async function putOgCard(env, req, id, url) {
   });
   await env.PHOTOS.delete(ogKey(cfg.id, other)); // 換了格式時清掉舊檔
   return json(await view(env, saved, new URL(req.url).origin, ac));
+}
+
+// POST /api/admin/{id}/tags：主辦者批次補標（存在 events/{id}/tags.json，優先於上傳者標的；不改照片物件）
+//   body: { hashes: [...], set?: { id, values: [值 id]（空陣列＝清除補標，回到上傳者／推論） },
+//           groups?: [小隊] | null（null＝清除補標）, ftags?: { add?: [], remove?: [] }, reset?: true（清掉這些照片的全部補標） }
+export async function tags(env, req, id) {
+  const { cfg } = await requireRole(env, req, id, 'manager');
+  const body = await readJson(req, 128 * 1024);
+  const hashes = body.hashes;
+  if (!Array.isArray(hashes) || !hashes.length || hashes.length > 1000 || !hashes.every((h) => typeof h === 'string' && HASH_RE.test(h))) {
+    throw new HttpError(400, 'invalid', 'hashes 需為 1–1000 個 64 位十六進位字串。');
+  }
+  let setId = null;
+  let setVals = null;
+  if (body.set !== undefined) {
+    const s = (cfg.tag_sets || []).find((x) => body.set && x.id === body.set.id);
+    if (!s || !Array.isArray(body.set.values)) throw new HttpError(400, 'invalid', 'set 需有存在的集合 id 與 values 陣列。');
+    setId = s.id;
+    setVals = body.set.values.length ? (cleanPhotoTags({ [s.id]: body.set.values }, cfg)[s.id] || []) : [];
+    if (body.set.values.length && !setVals.length) throw new HttpError(400, 'invalid', '選項不存在。');
+  }
+  let groups;
+  if (body.groups !== undefined) {
+    if (body.groups !== null && !Array.isArray(body.groups)) throw new HttpError(400, 'invalid', 'groups 需為陣列或 null。');
+    groups = body.groups === null ? null : [...new Set(body.groups.filter((g) => (cfg.groups || []).includes(g)))];
+  }
+  const fAdd = body.ftags && Array.isArray(body.ftags.add) ? cleanFreeTags(body.ftags.add, { free_tags: { ...(cfg.free_tags || {}), allow_custom: true } }) : [];
+  const fRemove = body.ftags && Array.isArray(body.ftags.remove) ? body.ftags.remove.filter((x) => typeof x === 'string') : [];
+  const { photos } = await loadPhotos(env, cfg.id);
+  const byHash = new Map(photos.map((p) => [p.hash, p]));
+  const targets = [...new Set(hashes)].filter((h) => byHash.has(h));
+  const data = await updateJson(env, overridesKey(cfg.id), () => ({ v: 1, photos: {} }), (d) => {
+    if (!d.photos || typeof d.photos !== 'object') d.photos = {};
+    for (const h of targets) {
+      const o = body.reset ? {} : { ...(d.photos[h] || {}) };
+      if (setId) {
+        const t = { ...(o.t || {}) };
+        if (setVals.length) t[setId] = setVals; else delete t[setId];
+        if (Object.keys(t).length) o.t = t; else delete o.t;
+      }
+      if (groups !== undefined) { if (groups === null) delete o.g; else o.g = groups; }
+      if (fAdd.length || fRemove.length) {
+        const base = Array.isArray(o.f) ? o.f : (byHash.get(h).ftags || []);
+        const next = [...new Set([...base, ...fAdd])].filter((x) => !fRemove.includes(x)).slice(0, 6);
+        o.f = next;
+      }
+      if (Object.keys(o).length) d.photos[h] = o; else delete d.photos[h];
+    }
+    if (Object.keys(d.photos).length > 20000) throw new HttpError(400, 'invalid', '補標資料過多。');
+  });
+  setOverridesCache(cfg.id, data.photos || {});
+  return json({ ok: true, updated: targets.length, skipped: hashes.length - targets.length });
 }

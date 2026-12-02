@@ -392,3 +392,40 @@ shares/{sha256(lower(email))}.json   {"events":[{"event_id","role","added_at","a
 - `POST /api/u/{code}/video/init`（上傳者），body `{"hash","mime","size","duration","orig_name","uploader","device","groups","segment","exif_time","time_src","w","h","original","note"}` → 回傳 `{"ok":true,"hash","duplicate":bool,"upload_url","upload_token"}`；未連結回 `503 gdrive_not_connected`、關閉影片回 `403 video_disabled`、超大小回 `413 too_large`。
 - `POST /api/u/{code}/video/complete`（上傳者），接受 `multipart/form-data`（`upload_token`、`drive_id?`、`thumb?`）或 JSON `{ upload_token, drive_id? }` → 向 Drive 查驗或讀取 `upload_url` 最終大小後建立 R2 0-byte 索引與縮圖，回 `201 {"ok":true,"hash","drive_id","duplicate":false}`。
 - 刪除／封存保留政策：刪除活動不會刪除 Google 雲端硬碟內的實體影片，僅清除 R2 索引與 `site/gdrive.json` 的 `event_folders[id]` 映射。
+
+
+## 14. 集合式標籤與拍攝平衡（v9，app 1.8.0）
+
+時間軸（環節）之外，主辦者可設定「集合式標籤」（班級、教室、主題、景別…）與一般標籤，每個集合掛一條平衡規則；系統依缺口大小排序，由負責人手動勾選「急徵」，急徵項目才直接顯示在上傳頁。
+
+### 14.1 config 新增欄位（PATCH /api/admin/{id} 可送）
+
+| 欄位 | 內容 |
+|---|---|
+| `tag_sets` | `[{ id, name(≤12), values:[{id,label(≤12)}](1–20), multi, show:'req'\|'opt'\|'hide', balance, cross, map }]`，最多 12 個。id 格式 `[a-z0-9]{1,6}`；送來的 id 會保留（照片上的標籤才不失效），沒有 id 的自動編號。名稱不能與小隊名稱（`group_rule.label`）重複 |
+| `group_rule` | 內建的小隊集合（值＝`groups`）：`{ label, show, balance, cross }`，預設 `{label:'小隊', show:'opt', balance:{mode:'none'}, cross:null}` |
+| `auto_rules` | `{ landscape_min: 1–100\|null（橫幅至少 %）, uploader_max: 1–100\|null（單一拍攝者最多 %） }` |
+| `free_tags` | `{ list:[≤30 個，≤12 字], allow_custom }` |
+| `urgent` | 急徵項目的缺口 key 陣列（≤30）。系統不會自動加入或移除；已補齊的不再送給上傳頁 |
+
+`balance`：`{mode:'none'}`、`{mode:'even', tol:1–100（%）, min}`、`{mode:'ratio', tol:1–50, targets:{值id:%}}`（合計需 100，否則 400；小隊名單變動造成對不上時自動退回均衡）、`{mode:'min', min}`、`{mode:'cap', value, op:'min'\|'max', pct}`。
+`cross`：`{ with:'grp'\|集合 id, min }`，兩個集合交叉的每一格至少 min 張。
+`map`（連動推論）：`{ from:'segment'\|'group'\|前面某集合 id, pairs:{ 環節名稱／小隊名稱／值 id: 值 id } }`。上傳者與主辦者都沒標時才推論；輪站關卡本身就是環節，選 `segment` 即可由「小隊＋時段」查輪站表得到教室或主題。
+
+缺口 key：`g:{小隊}`、`s:{集合id}:{值id}`、`x:{維度}={值}|{維度}={值}`（交叉，維度為 `grp` 或集合 id）、`land`、`dev:{裝置碼}`。
+
+### 14.2 照片上的標籤
+
+- 上傳者：`POST /api/u/{code}/photo` 與 `/import/photo` 的 meta 可帶 `tags:{集合id:[值id]}`、`ftags:[文字]`。存在 customMetadata：`tags="s1=v1.v2;s2=v3"`、`ftags` JSON（過長時先丟 ftags）。單選集合只留第一個值；不存在的集合／值丟掉；`free_tags.allow_custom=false` 時只收清單內的一般標籤（最多 6 個）。
+- `PATCH /api/u/{code}/mine/{hash}` 可帶 `tags`（部分更新：只改送來的集合，空陣列＝清除）與 `ftags`（整組取代）。`GET …/mine` 每張照片多 `tags`、`ftags`，並附 `tag_sets`、`group_rule`、`free_tags`。
+- 主辦者批次補標：`POST /api/admin/{id}/tags`（manager）`{ hashes:[1–1000], set?:{id, values:[值id]（空＝清除補標）}, groups?:[小隊]\|null, ftags?:{add,remove}, reset?:true }` → `{ok, updated, skipped}`。存在 `events/{id}/tags.json`（`{v:1, photos:{hash:{t,g,f}}}`，etag 樂觀鎖），不重寫照片物件；封存時一併刪除。
+- 實際採用：主辦者補標 > 上傳者 > 連動推論。管理 API 的照片（`recent`、`/photos`）多 `tags`、`tag_src`（admin/user/auto）、`ftags`、`w`、`h`，`groups` 改為含補標的結果。
+
+### 14.3 平衡報告與急徵
+
+- `GET /api/admin/{id}` 的 `stats.balance`：`{ total, dims:[{id,name,kind,rule,values:[{id,label,count,pct,state:'ok'|'low'|'over',target}],tagged,untagged,evenness,ok}], crosses:[{row,col,rows,cols,counts,min}], gaps:[{key,dim,label,why,need,size:0–1,urgent}], urgent:[{key,label,gap|null}], rules:{total,ok} }`。不含已排除照片與影片；比例的分母是該集合有標記的照片數。
+- `GET /api/u/{code}/info` 多 `tag_sets`（含 `show:'hide'`，被急徵時要能顯示；不含平衡規則）、`group_rule:{label,show}`、`free_tags`、`urgent:[{key,label,need,set?,value?,cross?}]`（只有未補齊的）。上傳頁：必填（`show:'req'`）與急徵的集合直接顯示，急徵加橘框＋急徵圖標；選填收在「更多標籤」；頂端顯示「主辦者急徵 N 項」。
+
+### 14.4 同步
+
+manifest 每張照片多 `tags:{集合名稱:[值名稱]}`、`tag_ids`、`free_tags`，`groups` 含主辦者補標；頂層多 `tag_sets`、`group_rule`、`auto_rules`、`free_tags`。MV Studio 1.5.0 起依同一組規則加權選片。

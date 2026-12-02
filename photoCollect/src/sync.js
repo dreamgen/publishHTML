@@ -1,8 +1,9 @@
 // 同步 API（Bearer 同步金鑰）：給本地 mvctl sync 使用
 import { HttpError, json, readJson, HASH_RE, EXT_MIME, ALL_EXT_MIME } from './util.js';
 import { requireSync } from './auth.js';
-import { parsePhoto } from './stats.js';
-import { mutateConfig } from './config.js';
+import { parsePhoto, loadOverrides } from './stats.js';
+import { mutateConfig, segmentOf } from './config.js';
+import { effectiveOf, labelTags, ensureTagFields } from './tags.js';
 import { loadVotes } from './album.js';
 import { rotationsPublic } from './rotation.js';
 import { streamDriveVideo } from './gdrive.js';
@@ -18,11 +19,19 @@ export async function manifest(env, req, id, url) {
   const ex = new Set(cfg.excluded || []);
   const prio = new Set(cfg.mv_priority || []);
   const counts = cfg.album && cfg.album.enabled ? (await loadVotes(env, cfg.id)).counts : new Map();
+  ensureTagFields(cfg);
+  const ovr = await loadOverrides(env, cfg.id);
+  const segOf = (p) => segmentOf(p, cfg.segments, cfg);
   const photos = page.objects
     .map(parsePhoto)
     .filter((p) => p && !ex.has(p.hash))
-    .map((p) => ({
-      hash: p.hash, ext: p.ext, size: p.size, uploader: p.uploader, device: p.device, groups: p.groups,
+    .map((p) => ({ p, e: effectiveOf(p, cfg, ovr, segOf) }))
+    .map(({ p, e }) => ({
+      hash: p.hash, ext: p.ext, size: p.size, uploader: p.uploader, device: p.device,
+      groups: e.groups, // 含主辦者補標
+      tags: labelTags(cfg, e.sets), // { 集合名稱: [值名稱] }（主辦者 > 上傳者 > 推論）
+      tag_ids: e.sets,
+      free_tags: e.free,
       segment: p.segment, exif_time: p.exif_time, time_src: p.time_src, w: p.w, h: p.h,
       uploaded_at: p.uploaded_at, original: p.original,
       note: p.note, edited_at: p.edited_at || '',
@@ -38,6 +47,11 @@ export async function manifest(env, req, id, url) {
     rotations: rotationsPublic(cfg),
     groups: cfg.groups,
     shots: cfg.shots,
+    // 集合式標籤與平衡規則：MV Studio 依同一組比例選片
+    tag_sets: cfg.tag_sets,
+    group_rule: cfg.group_rule,
+    auto_rules: cfg.auto_rules,
+    free_tags: cfg.free_tags.list,
     // 上傳者刪除、更換掉的照片也放進 excluded，讓舊版 mvctl 一樣會移到 _excluded/
     excluded: [...new Set([...(cfg.excluded || []), ...(cfg.removed || [])])],
     removed: cfg.removed || [],

@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MV Studio — 音樂影片製作工作室</title>
+<meta name="description" content="本地端音樂影片（MV）製作工作室，整合歌詞對齊、照片分析、智慧配置與影片渲染。" />
+<link rel="stylesheet" href="/style.css" />
+<link rel="stylesheet" href="/video.css" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+</head>
+<body>
+<div id="app"></div>
+
+<!-- ── 升級版 Picker Modal（篩選・排序・標記・相似群組・成片預覽・比較）── -->
+<div id="pickerModal" class="modal-overlay hidden">
+  <div class="picker-modal">
+    <div class="picker-header">
+      <div class="picker-slot-info">
+        <div class="picker-slot-title" id="pickerTitle">選擇照片</div>
+        <div class="picker-slot-sub" id="pickerSub"></div>
+      </div>
+      <div class="picker-controls">
+        <span id="pickerSimilarStatus" class="pk-status" style="display:none;"></span>
+        <span style="font-size:12px;color:var(--text-dim);" id="pickerCount">0 張</span>
+        <button id="pickerClose" class="btn-close" title="關閉 (Esc)">✕</button>
+      </div>
+    </div>
+
+    <div class="pk-filterbar">
+      <div class="pk-row pk-row-main">
+        <span class="pk-label">排序</span>
+        <div class="pk-chips" id="pickerSortChips"></div>
+        <span class="pk-sep"></span>
+        <button type="button" id="pickerCollapse" class="pk-chip on" title="同一場景的連拍只顯示一張代表 (G 展開)">收合相似</button>
+        <button type="button" id="pickerHideReject" class="pk-chip on">隱藏已淘汰</button>
+        <span class="pk-spacer"></span>
+        <select id="pickerThemeFilter" class="pk-select" aria-label="主題"><option value="">全部主題</option></select>
+        <button type="button" id="pickerMoreToggle" class="pk-chip" aria-expanded="false" aria-controls="pickerMore">更多篩選 <span id="pickerMoreCount" class="pk-chip-n"></span></button>
+        <div class="pk-chips pk-size" id="pickerSizeChips" role="group" aria-label="縮圖大小">
+          <button type="button" class="pk-chip" data-size="s" title="小縮圖：一次看更多張">小</button>
+          <button type="button" class="pk-chip" data-size="m" title="中縮圖">中</button>
+          <button type="button" class="pk-chip" data-size="l" title="大縮圖：看清細節">大</button>
+        </div>
+      </div>
+      <div class="pk-more" id="pickerMore" hidden>
+        <div class="pk-row">
+          <span class="pk-label">標記</span>
+          <div class="pk-chips" id="pickerFlagChips"></div>
+          <button type="button" id="pickerUnusedOnly" class="pk-chip">只看未使用</button>
+          <span class="pk-sep"></span>
+          <span class="pk-label">方向</span>
+          <div class="pk-chips" id="pickerOrientChips"></div>
+          <span class="pk-sep"></span>
+          <label class="pk-range" for="pickerQmin">品質 ≥ <b id="pickerQminVal">0.0</b>
+            <input type="range" id="pickerQmin" min="0" max="9" step="0.5" value="0" />
+          </label>
+          <button type="button" id="pickerClearFilters" class="pk-link" style="display:none;">清除篩選</button>
+        </div>
+        <div class="pk-row pk-row-people">
+          <span class="pk-label">人物</span>
+          <div class="pk-chips pk-scroll" id="pickerPeopleChips"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="picker-body">
+      <!-- 左側縮圖清單 -->
+      <div class="picker-list">
+        <div id="pickerGroupBar" class="pk-groupbar" style="display:none;"></div>
+        <div id="pickerGrid" class="picker-grid-inner"></div>
+      </div>
+
+      <div class="pk-splitter" id="pickerSplitter" role="separator" aria-orientation="vertical" aria-label="拖曳調整縮圖區與預覽區寬度（雙擊還原）" tabindex="0"></div>
+      <!-- 右側大圖預覽 -->
+      <div class="picker-preview">
+        <div class="picker-preview-img-wrap" id="pickerPreviewWrap">
+          <div id="pickerPreviewPlaceholder" class="picker-preview-placeholder">
+            ← 點擊左側照片預覽大圖
+          </div>
+          <img id="pickerPreviewImg" src="" alt="預覽" style="display:none;" />
+          <div id="pkStage" class="pk-stage-frame" style="display:none;">
+            <img id="pkBg" class="pk-bg" src="" alt="" aria-hidden="true" />
+            <img id="pkFg" class="pk-fg" src="" alt="成片模擬" />
+            <div id="pkKb" class="pk-kb"><span>推進最近範圍</span></div>
+            <div id="pkFocus" class="pk-focus"></div>
+            <div class="pk-stage-cap" id="pkStageCap">成片 16:9 模擬</div>
+          </div>
+          <div class="picker-preview-nav" id="pickerNav" style="display:none;">
+            <button class="picker-nav-btn" id="pickerPrev" title="上一張 (←)">‹</button>
+            <button class="picker-nav-btn" id="pickerNext" title="下一張 (→)">›</button>
+          </div>
+        </div>
+        <div class="picker-preview-info">
+          <div class="pk-info-top">
+            <div class="preview-filename" id="previewFilename">—</div>
+            <div class="pk-meta" id="previewMeta"></div>
+          </div>
+          <div class="preview-badges" id="previewBadges"></div>
+          <div class="pk-desc" id="previewDesc"></div>
+          <div class="picker-preview-actions">
+            <button type="button" id="pickerLike" class="pk-chip pk-like" disabled>★ 喜歡 <kbd class="kbd">P</kbd></button>
+            <button type="button" id="pickerReject" class="pk-chip pk-reject" disabled>✕ 淘汰 <kbd class="kbd">X</kbd></button>
+            <button type="button" id="pickerCmpToggle" class="pk-chip" disabled>＋ 比較 <kbd class="kbd">C</kbd></button>
+            <button type="button" id="pickerPreview169" class="pk-chip on" title="以 MV 成片畫面（16:9、模糊背景、鏡頭動態）預覽">成片模擬</button>
+            <button type="button" id="pickerKbdToggle" class="pk-chip pk-icon" aria-expanded="false" aria-controls="pickerKbd" title="鍵盤快捷鍵">?</button>
+            <button class="picker-confirm-btn" id="pickerConfirm" disabled>✓ 選用此照片</button>
+          </div>
+          <div class="kbd-hint" id="pickerKbd" hidden>
+            <span><kbd class="kbd">←</kbd><kbd class="kbd">→</kbd> 切換</span>
+            <span><kbd class="kbd">P</kbd> 喜歡</span>
+            <span><kbd class="kbd">X</kbd> 淘汰</span>
+            <span><kbd class="kbd">G</kbd> 展開／收合相似</span>
+            <span><kbd class="kbd">C</kbd> 比較</span>
+            <span><kbd class="kbd">Enter</kbd> 選用</span>
+            <span><kbd class="kbd">Esc</kbd> 關閉</span>
+            <span>拖曳中間分隔線可調整左右寬度</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 比較盤 -->
+    <div class="pk-tray is-empty" id="pickerTray">
+      <div class="pk-tray-title">比較盤 <span id="pickerTrayCount">0/4</span></div>
+      <div class="pk-tray-items" id="pickerTrayItems"></div>
+      <div class="pk-tray-hint" id="pickerTrayHint">把 2–4 張類似照片加入比較（縮圖上的「＋比較」或按 C）</div>
+      <div style="flex:1"></div>
+      <button type="button" id="pickerCmpClear" class="btn small">清空</button>
+      <button type="button" id="pickerDuelStart" class="btn small" disabled>淘汰賽</button>
+      <button type="button" id="pickerCmpStart" class="btn primary small" disabled>開始並排比較 →</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── 並排比較／淘汰賽 Modal ── -->
+<div id="compareModal" class="modal-overlay hidden cmp-overlay">
+  <div class="cmp-modal">
+    <div class="cmp-header">
+      <div class="picker-slot-info">
+        <div class="picker-slot-title" id="cmpTitle">並排比較</div>
+        <div class="picker-slot-sub" id="cmpSub">滾輪縮放、拖曳平移，所有照片同步；綠字為該項最佳</div>
+      </div>
+      <div class="cmp-controls">
+        <div class="pk-chips" id="cmpModeChips"></div>
+        <span class="pk-sep"></span>
+        <span class="pk-label">縮放</span>
+        <div class="pk-chips" id="cmpZoomChips"></div>
+        <button id="cmpClose" class="btn small" title="返回挑選 (Esc)">← 返回挑選</button>
+      </div>
+    </div>
+    <div id="cmpGrid" class="cmp-grid"></div>
+    <div class="kbd-hint cmp-foot" id="cmpFoot"></div>
+  </div>
+</div>
+
+<!-- ── 全屏照片預覽 ── -->
+<div id="fullscreenOverlay" class="fullscreen-overlay hidden">
+  <img id="fullscreenImg" class="fullscreen-img" src="" alt="全屏預覽" />
+  <button class="fullscreen-close" id="fullscreenClose" title="關閉 (Esc / 點擊)">✕</button>
+</div>
+
+<!-- ── 檔案 / 資料夾瀏覽器 Modal ── -->
+<div id="fsBrowserModal" class="modal-overlay hidden">
+  <div class="fs-modal">
+    <div class="fs-header">
+      <div>
+        <div class="fs-title" id="fsModalTitle">📂 選擇路徑</div>
+        <div class="fs-sub" id="fsModalSub">點擊資料夾進入，選擇目標檔案或資料夾</div>
+      </div>
+      <div class="fs-header-actions">
+        <button id="fsNativePickBtn" class="btn small" title="呼叫系統原生視窗選取（macOS Finder／Windows 檔案總管）">🖥️ 系統視窗選取</button>
+        <button id="fsModalClose" class="btn-close" title="關閉 (Esc)">✕</button>
+      </div>
+    </div>
+
+    <div class="fs-nav-bar">
+      <button id="fsUpBtn" class="btn small" title="返回上一層目錄">⬆️ 上一層</button>
+      <div id="fsBreadcrumbs" class="fs-breadcrumbs"></div>
+      <input type="text" id="fsSearchInput" class="fs-search-input" placeholder="🔍 篩選名稱..." />
+      <label class="filter-label" id="fsShowAllWrap" style="font-size:11px;white-space:nowrap;">
+        <input type="checkbox" id="fsShowAllChk" /> 顯示所有檔案
+      </label>
+    </div>
+
+    <div class="fs-body">
+      <div class="fs-sidebar">
+        <div class="fs-sidebar-title">快速位置</div>
+        <div id="fsShortcuts" class="fs-shortcuts"></div>
+      </div>
+      <div class="fs-main">
+        <div id="fsDirBanner" class="fs-dir-banner"></div>
+        <div id="fsEntryList" class="fs-entry-list"></div>
+      </div>
+    </div>
+
+    <div class="fs-footer">
+      <div class="fs-selected-box">
+        <span class="fs-selected-label" id="fsSelectedLabel">目前選擇：</span>
+        <input type="text" id="fsSelectedPathInput" class="fs-selected-input" readonly />
+      </div>
+      <div class="fs-footer-btns">
+        <button id="fsCompanionFillBtn" class="btn small" style="display:none;" title="同時帶入這個資料夾內的音樂、照片與字幕路徑">✨ 順便帶入同資料夾素材</button>
+        <button id="fsCancelBtn" class="btn">取消</button>
+        <button id="fsConfirmBtn" class="btn primary">✓ 確定選用此路徑</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ── Toast 通知 ── -->
+<div id="toast" class="toast hidden"></div>
+
+<script src="/app.js"></script>
+<script src="/video.js"></script>
+</body>
+</html>

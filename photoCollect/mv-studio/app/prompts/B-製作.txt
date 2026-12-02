@@ -1,0 +1,25 @@
+請用我電腦上的 MV Studio（Mac：~/MVStudio；Windows：C:\MVStudio）幫我製作一支活動回顧 MV。
+開始前請先確認 MV Studio 是否已安裝且為最新版本：
+- 若尚未安裝，請先停止並告訴我要改用「安裝提示詞（A）」安裝。
+- 判斷是否需要更新：
+  - 讀取 [下載網址]/latest.json（若未填寫下載網址，可從 [同步網址] 推導為同主機的 /download/latest.json）取得最新 version 與 sha256；若離線或無法連線，略過檢查直接沿用本機版本。
+  - 檢查 MV_HOME（Mac：~/MVStudio；Windows：C:\MVStudio）內的 .mv_version.json：若 version 與 sha256 都與遠端相同，代表已是最新版，無需更新；若檔案不存在或任一欄位不同，請先完成以下安全更新（保留既有專案）：
+    1. 下載 [下載網址]/memory-mv-studio.zip 並核對 SHA-256（須與 latest.json 一致；對不上就停止並告訴我）。
+    2. 先停止正在執行中的 MV Studio 網頁伺服器（避免 Windows 鎖檔），將安裝包解壓到暫存資料夾。
+    3. 只覆蓋程式檔，**嚴禁刪除或覆蓋 venv 與 mv_studio/projects**（既有專案不可遺失）：
+       - Mac／Linux：rsync -a --exclude venv --exclude mv_studio/projects "<解壓目錄>/app/" "$MV_HOME/"
+       - Windows（PowerShell）：robocopy "<解壓目錄>\app" "$MV_HOME" /E /XD venv projects
+    4. 更新虛擬環境套件：進 MV_HOME 執行 pip install -r requirements.txt（Mac：./venv/bin/pip；Windows：.\venv\Scripts\python.exe -m pip）。
+    5. 若你（這個 AI 工具）有安裝 memory-mv-studio Skill，請一併覆蓋更新 Skill 資料夾為新版。
+    6. 將 latest.json 的 version 與 sha256 寫入 MV_HOME/.mv_version.json，再執行 mvctl.py doctor 確認健檢通過，並簡短回報已更新至哪一版。
+確認版本就緒後，請先完整閱讀該資料夾內最新的 SKILL.md，全程依照它的六個階段進行。
+活動名稱：[活動名稱]
+照片同步網址：[同步網址]
+同步金鑰：[同步金鑰]（請只存在專案設定裡，不要貼到其他地方）
+我會另外提供：配樂檔（mp3）與正確的歌詞文字。如果我還沒給，請先問我。
+請依序：
+1. 建立專案，用 mvctl link 連上雲端活動，再用 mvctl sync 下載照片，告訴我各環節、各小隊各有幾張。
+2. 照 SKILL.md 繼續完成對齊、規劃、照片分析、排程、渲染；規劃完成後用 mvctl push-requirements 把每個環節需要的張數回傳到雲端。
+3. 兩個人工把關點（看校對影片、檢查照片分配）一定要停下來，告訴我開哪個檔案或網頁、看什麼。
+4. 某個主題照片不夠時告訴我缺哪些畫面，我可以請大家補傳後再 sync。
+5. 每個階段結束用一兩句話回報。照片不要上傳到任何其他服務。

@@ -13,6 +13,33 @@ export function renderProgress(ctx, panel) {
   let pending = false;        // 焦點在面板內時暫緩重繪
   let refocus = null;         // 操作後重繪，要把焦點還給哪張照片的按鈕
   let rotView = 'station';    // 輪站熱度表：依關卡／依時段
+  // 照片牆：篩選與批次補標（只在「查看全部」時）
+  let selMode = false;
+  const selected = new Set();
+  let filt = { dim: '', val: '' };
+  let batch = { dim: '', val: '', free: '' };
+
+  // 這張照片在某個集合（或小隊 'grp'）的值
+  const valsOf = (p, dim) => (dim === 'grp' ? (p.groups || []) : ((p.tags || {})[dim] || []));
+  const dimList = () => {
+    const c = ctx.cfg;
+    const out = [];
+    if ((c.groups || []).length) out.push({ id: 'grp', name: (c.group_rule && c.group_rule.label) || '小隊', values: c.groups.map((g) => ({ id: g, label: g })) });
+    for (const t of c.tag_sets || []) out.push({ id: t.id, name: t.name, values: t.values });
+    return out;
+  };
+  function tagLine(p) {
+    const parts = [];
+    for (const t of ctx.cfg.tag_sets || []) {
+      const v = (p.tags || {})[t.id];
+      if (!v || !v.length) continue;
+      const m = new Map(t.values.map((x) => [x.id, x.label]));
+      const src = (p.tag_src || {})[t.id];
+      parts.push(`${t.name}:${v.map((id) => m.get(id)).join('/')}${src === 'admin' ? '（主辦）' : src === 'auto' ? '（自動）' : ''}`);
+    }
+    for (const f of p.ftags || []) parts.push(`#${f}`);
+    return parts.join(' · ');
+  }
 
   // ---- 縮圖載入（帶 Bearer → blob URL；限制同時 6 個） ----
   function pump() {
@@ -82,6 +109,16 @@ export function renderProgress(ctx, panel) {
     }
     const t = p.exif_time ? p.exif_time.slice(11, 16) : fmtDateTime(p.uploaded_at).slice(11);
     const who = [p.uploader || '匿名', (p.groups || []).join('、') || null, p.segment || '未分類', t].filter(Boolean).join(' · ');
+    const tl = tagLine(p);
+    if (selMode) {
+      const on = selected.has(p.hash);
+      const pick = h('button', {
+        type: 'button', class: `pick-btn${on ? ' on' : ''}`, 'aria-pressed': String(on), 'data-hash': p.hash, 'aria-label': `選取照片 ${who}`,
+        onclick: () => { if (selected.has(p.hash)) selected.delete(p.hash); else selected.add(p.hash); refocus = p.hash; draw(); },
+      }, on ? '✓' : '');
+      wrap.append(pick);
+      return h('div', { class: `pcard${p.excluded ? ' ex' : ''}${on ? ' sel' : ''}` }, wrap, h('div', { class: 'pmeta' }, h('div', { class: 'who', text: who }), tl ? h('div', { class: 'who tags', text: tl }) : null));
+    }
     const btn = h('button', { type: 'button', 'data-hash': p.hash, class: `btn${p.excluded ? '' : ' dng'}`, text: p.excluded ? '取消排除' : '排除' });
     btn.addEventListener('click', async () => {
       btn.disabled = true;
@@ -96,7 +133,7 @@ export function renderProgress(ctx, panel) {
         await ctx.refresh();
       } catch (e) { toast(`操作失敗：${e.message}`, 'err'); btn.disabled = false; }
     });
-    return h('div', { class: `pcard${p.excluded ? ' ex' : ''}` }, wrap, h('div', { class: 'pmeta' }, h('div', { class: 'who', text: who }), btn));
+    return h('div', { class: `pcard${p.excluded ? ' ex' : ''}` }, wrap, h('div', { class: 'pmeta' }, h('div', { class: 'who', text: who }), tl ? h('div', { class: 'who tags', text: tl }) : null, btn));
   }
 
   async function loadAll(more = false) {
@@ -211,14 +248,25 @@ export function renderProgress(ctx, panel) {
       }) : h('div', { class: 'muted', text: '還沒有設定小隊。' }));
 
     // 最新上傳
-    const list = allMode ? allPhotos : (s.recent || []);
+    let list = allMode ? allPhotos : (s.recent || []);
+    const dims = dimList();
+    if (allMode && filt.dim) {
+      list = list.filter((p) => {
+        if (filt.dim === '_free') return filt.val === '__none' ? !(p.ftags || []).length : (p.ftags || []).includes(filt.val);
+        const v = valsOf(p, filt.dim);
+        return filt.val === '__none' ? !v.length : filt.val ? v.includes(filt.val) : true;
+      });
+    }
+    const filterRow = allMode ? photoTools(dims, list) : null;
     const recSec = h('section', { class: 'card stack', 'aria-labelledby': 'recent-h' },
       h('div', { class: 'sec-head' },
         h('h2', { id: 'recent-h', class: 'h2', text: allMode ? `全部照片（已載入 ${allPhotos.length} 張）` : '最新上傳' }),
         h('span', { class: 'small muted', text: '有人不想入鏡時按「排除」，MV Studio 同步時會略過' })),
-      list.length ? h('div', { class: 'photo-grid' }, list.map(photoCard)) : h('div', { class: 'muted', text: '還沒有照片。' }),
+      filterRow,
+      list.length ? h('div', { class: 'photo-grid' }, list.map(photoCard)) : h('div', { class: 'muted', text: allMode && filt.dim ? '沒有符合篩選的照片。' : '還沒有照片。' }),
+      selMode && allMode ? batchBar(dims) : null,
       h('div', { class: 'row' },
-        allMode ? h('button', { type: 'button', class: 'btn', text: '收合，只看最新 24 張', onclick: () => { allMode = false; draw(); } })
+        allMode ? h('button', { type: 'button', class: 'btn', text: '收合，只看最新 24 張', onclick: () => { allMode = false; selMode = false; selected.clear(); filt = { dim: '', val: '' }; draw(); } })
           : h('button', { type: 'button', class: 'btn', text: `查看全部（${s.total ?? 0}${s.excluded_count ? ` + 已排除 ${s.excluded_count}` : ''} 張）`, onclick: () => loadAll(false) }),
         allMode && allCursor ? h('button', { type: 'button', class: 'btn', text: '載入更多', onclick: () => loadAll(true) }) : null,
         h('button', { type: 'button', class: 'btn', text: '立即重新整理', onclick: () => ctx.refresh().then(() => toast('已更新')).catch((e) => toast(e.message, 'err')) }),
@@ -230,6 +278,71 @@ export function renderProgress(ctx, panel) {
       refocus = null;
       if (b) b.focus();
     }
+  }
+
+  // ---- 照片牆工具：篩選、選取模式 ----
+  function photoTools(dims, list) {
+    const ds = h('select', { class: 'input', 'aria-label': '篩選集合', style: 'width:auto' },
+      h('option', { value: '' }, '全部照片'), dims.map((d) => h('option', { value: d.id, selected: filt.dim === d.id ? true : null }, d.name)),
+      (ctx.cfg.free_tags && ctx.cfg.free_tags.list.length) ? h('option', { value: '_free', selected: filt.dim === '_free' ? true : null }, '一般標籤') : null);
+    ds.addEventListener('change', () => { filt = { dim: ds.value, val: '' }; draw(); });
+    let vs = null;
+    if (filt.dim) {
+      const d = dims.find((x) => x.id === filt.dim);
+      const vals = filt.dim === '_free' ? (ctx.cfg.free_tags.list || []).map((t) => ({ id: t, label: `#${t}` })) : (d ? d.values : []);
+      vs = h('select', { class: 'input', 'aria-label': '篩選選項', style: 'width:auto' },
+        h('option', { value: '' }, '任一'), h('option', { value: '__none', selected: filt.val === '__none' ? true : null }, '未標記'),
+        vals.map((v) => h('option', { value: v.id, selected: filt.val === v.id ? true : null }, v.label)));
+      vs.addEventListener('change', () => { filt = { ...filt, val: vs.value }; draw(); });
+    }
+    const can = ctx.canWrite && (dims.length || (ctx.cfg.free_tags && ctx.cfg.free_tags.list.length));
+    return h('div', { class: 'row photo-tools' }, h('span', { class: 'small muted', text: '篩選' }), ds, vs,
+      h('span', { class: 'small muted grow', text: `符合 ${list.length} 張` }),
+      can ? h('button', {
+        type: 'button', class: `btn btn-sm${selMode ? ' btn-primary' : ''}`, 'aria-pressed': String(selMode),
+        onclick: () => { selMode = !selMode; if (!selMode) selected.clear(); draw(); },
+      }, selMode ? '結束批次補標' : '批次補標') : null,
+      selMode ? h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { for (const p of list) selected.add(p.hash); draw(); } }, `全選符合的 ${list.length} 張`) : null);
+  }
+
+  function batchBar(dims) {
+    const opts = [...dims.map((d) => [d.id, d.name]), ['_free', '一般標籤']];
+    if (!batch.dim || !opts.some(([v]) => v === batch.dim)) batch.dim = opts[0][0];
+    const ds = h('select', { class: 'input', 'aria-label': '要補標的集合', style: 'width:auto' }, opts.map(([v, l]) => h('option', { value: v, selected: v === batch.dim ? true : null }, l)));
+    ds.addEventListener('change', () => { batch = { dim: ds.value, val: '', free: '' }; draw(); });
+    let vs;
+    if (batch.dim === '_free') {
+      vs = h('input', { class: 'input', placeholder: '例如：感動', 'aria-label': '一般標籤', value: batch.free, maxlength: '12', style: 'width:140px' });
+      vs.addEventListener('input', () => { batch.free = vs.value; });
+    } else {
+      const d = dims.find((x) => x.id === batch.dim);
+      vs = h('select', { class: 'input', 'aria-label': '補標為', style: 'width:auto' },
+        h('option', { value: '' }, '選擇…'), (d ? d.values : []).map((v) => h('option', { value: v.id, selected: batch.val === v.id ? true : null }, v.label)),
+        h('option', { value: '__clear', selected: batch.val === '__clear' ? true : null }, '清除補標（回到上傳者／自動）'));
+      vs.addEventListener('change', () => { batch.val = vs.value; });
+    }
+    const apply = h('button', { type: 'button', class: 'btn btn-primary btn-sm', disabled: selected.size ? null : true }, '套用');
+    apply.addEventListener('click', async () => {
+      const body = { hashes: [...selected] };
+      if (batch.dim === '_free') {
+        const t = (batch.free || '').trim().replace(/^#\s*/, '');
+        if (!t) { toast('請輸入一般標籤', 'err'); return; }
+        body.ftags = { add: [t] };
+      } else if (!batch.val) { toast('請選擇要補標的值', 'err'); return; }
+      else if (batch.dim === 'grp') body.groups = batch.val === '__clear' ? null : [batch.val];
+      else body.set = { id: batch.dim, values: batch.val === '__clear' ? [] : [batch.val] };
+      apply.disabled = true;
+      try {
+        const r = await ctx.api('/tags', { method: 'POST', body });
+        toast(`已補標 ${r.updated} 張`);
+        selected.clear();
+        await loadAll(false);
+        await ctx.refresh();
+      } catch (e) { toast(`補標失敗：${e.message}`, 'err'); apply.disabled = false; }
+    });
+    return h('div', { class: 'batch-bar', role: 'region', 'aria-label': '批次補標' },
+      h('b', { text: `已選 ${selected.size} 張` }), h('span', { class: 'small', text: '套用到選取照片：' }), ds, vs, apply,
+      selected.size ? h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { selected.clear(); draw(); } }, '清除選取') : null);
   }
 
   panel.addEventListener('focusout', () => {

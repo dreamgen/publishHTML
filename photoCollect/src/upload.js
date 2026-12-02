@@ -7,6 +7,7 @@ import { loadPhotos, noteUploaded, uploadProgress } from './stats.js';
 import { recordUploadSafe, uploadMe, uploadSession } from './account.js';
 import { inferGroups, rotationsPublic } from './rotation.js';
 import { isReady as isDriveReady } from './gdrive.js';
+import { cleanPhotoTags, cleanFreeTags, encodeTags, tagsPublic, decodeTags, parseFreeTags } from './tags.js';
 
 const notFound = () => new HttpError(404, 'not_found', '找不到這個上傳連結，可能已失效。');
 
@@ -41,6 +42,8 @@ export async function info(env, code, url, req) {
     groups: cfg.groups,
     segments: cfg.segments,
     rotations: rotationsPublic(cfg),
+    ...tagsPublic(cfg), // tag_sets、group_rule（小隊的名稱與顯示方式）、free_tags
+    urgent: prog.urgent || [], // 主辦者勾選的急徵（未補齊）
     import: cfg.upload.import_enabled !== false, // 可貼 Google 相簿／雲端硬碟連結匯入
     import_drive: cfg.upload.import_enabled !== false && !!(typeof env.GOOGLE_API_KEY === 'string' && env.GOOGLE_API_KEY.trim()),
     album_url: cfg.album && cfg.album.enabled && cfg.album.code ? `/a/${cfg.album.code}` : null,
@@ -103,6 +106,7 @@ export function fitMetadata(md) {
   if (size() > 1900) md.orig_name = clip(md.orig_name || '', 20);
   if (size() > 1900) delete md.orig_name;
   if (size() > 1900 && md.note) md.note = clip(md.note, 60);
+  if (size() > 1900) delete md.ftags;
   if (size() > 1900) md.groups = '[]';
   return md;
 }
@@ -122,6 +126,8 @@ export function buildMetadata(meta, hash, file, hasThumb, cfg, extra = {}) {
     uploader: clean(meta.uploader, 24),
     device: clean(meta.device, 64),
     groups: JSON.stringify(groups),
+    tags: encodeTags(cleanPhotoTags(meta.tags, cfg || {})),
+    ftags: (() => { const f = cleanFreeTags(meta.ftags, cfg); return f.length ? JSON.stringify(f) : ''; })(),
     segment,
     exif_time: exif,
     time_src: exif ? (meta.time_src === 'mtime' ? 'mtime' : 'exif') : '',
@@ -241,7 +247,7 @@ export async function photo(env, code, req) {
   // 補進快取，讓同一 isolate 的統計立即反映
   noteUploaded(cfg.id, {
     hash, ext, size: file.size, uploader: md.uploader || '', device: md.device || '',
-    groups: JSON.parse(md.groups || '[]'), segment: md.segment || 'auto', exif_time: md.exif_time || '',
+    groups: JSON.parse(md.groups || '[]'), tags: decodeTags(md.tags), ftags: parseFreeTags(md.ftags), segment: md.segment || 'auto', exif_time: md.exif_time || '',
     time_src: md.time_src || '', w: Number(md.w) || 0, h: Number(md.h) || 0, uploaded_at: md.uploaded_at,
     original: md.original === '1', has_thumb: md.thumb === '1', note: md.note || '', sub: md.sub || '',
     replaced_from: '', edited_at: '',

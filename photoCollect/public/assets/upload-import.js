@@ -36,6 +36,8 @@ export async function postImport(sess, it, { api, deviceId, setItem }) {
         uploader: sess.opts.uploader,
         device: deviceId,
         groups: it.groups || sess.opts.groups,
+        tags: it.tags || sess.opts.tags || {},
+        ftags: it.ftags || sess.opts.ftags || [],
         segment: sess.opts.segment,
       }),
     });

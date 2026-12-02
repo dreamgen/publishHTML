@@ -1,0 +1,9 @@
+# 核心（必要）
+numpy>=1.26
+pillow>=10.0
+pypinyin>=0.50
+openai-whisper>=20240930   # 會一併安裝 torch（約 1–2 GB）
+# 選用
+pillow-heif>=0.16          # 讀取 iPhone HEIC 照片
+google-generativeai>=0.8   # 網頁版「Gemini 自動分析」才需要；Agent 模式不需要
+pypdf>=4.0                 # 讀取 PDF 格式的活動手冊（Windows／Linux 需要；macOS 沒有也能用內建方式）

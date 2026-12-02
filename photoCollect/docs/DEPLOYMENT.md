@@ -1,6 +1,6 @@
 # 雲端收照片（photoCollect / `mv-photo-collect`）正式版部署與優化指南
 
-本文件彙整 `photoCollect`（v1.7.1）正式環境部署所需的所有基礎設施、環境變數、外部服務設定、儲存生命週期與驗收 SOP，並依程式碼實況盤點現有缺漏，提出分階段的架構與開發流程優化建議，讓後續新功能開發與上線更有效且一致。
+本文件彙整 `photoCollect`（v1.8.0）正式環境部署所需的所有基礎設施、環境變數、外部服務設定、儲存生命週期與驗收 SOP，並依程式碼實況盤點現有缺漏，提出分階段的架構與開發流程優化建議，讓後續新功能開發與上線更有效且一致。
 
 > 相關文件：[API 合約](API.md)｜[實作假設紀錄](ASSUMPTIONS.md)｜[Google 相簿匯出規劃](PLAN-google-photos-export.md)｜[貼連結匯入規劃](PLAN-share-link-import.md)
 
@@ -98,7 +98,7 @@ flowchart TB
 | `SITE_ADMIN_EMAILS` | `[vars]` | **建議設定** | `""`（支援逗號、分號或空白分隔；支援 `@domain`） | `src/account.js`、`src/gdrive.js`（全站影片雲端硬碟 `connect` / `PATCH` / `disconnect` 權限控管） | 未列入且未帶 `X-Create-Secret` 的活動管理員僅能檢視（`can_manage: false`） |
 | `GOOGLE_DRIVE_CLIENT_ID` | `[vars]` | 選填 | `""` | `src/oauth-common.js`（專用 Drive OAuth Client ID，解耦 Restricted `drive` scope） | 設定時須同步設定 Secret `GOOGLE_DRIVE_CLIENT_SECRET`，並於 GCP 登記 `/oauth/gdrive/callback`；留空則向後相容共用 `GOOGLE_CLIENT_ID` |
 | `IMPORT_TZ_OFFSET_MIN` | `[vars]` | 選填 | 程式預設 `480`（UTC+8） | `src/importer.js`（`localIsoFromMs` 將相簿與影片時間轉為當地時間） | 海外跨時區活動若不調整，自動歸類環節會依 UTC+8 計算 |
-| `APP_VERSION` | `[vars]` | 版號單一來源 | `"1.7.1"` | `src/router.js`（`/api/health` 回傳 `app_version`）、`test/static-assets.test.mjs` | 須與 `package.json` `version` 及 `[env.staging.vars].APP_VERSION` 一致 |
+| `APP_VERSION` | `[vars]` | 版號單一來源 | `"1.8.0"` | `src/router.js`（`/api/health` 回傳 `app_version`）、`test/static-assets.test.mjs` | 須與 `package.json` `version` 及 `[env.staging.vars].APP_VERSION` 一致 |
 | `DEV_MODE`、`DEV_TEST_JWKS`、`IMPORT_TEST_ORIGIN` | **僅限本機 `.dev.vars`** | **正式環境嚴禁設定** | `.dev.vars.example` | `src/auth-google.js`、`src/importer.js`、`src/gdrive.js` | `test/fixtures/test-jwk-private.json` 已進版控；正式環境絕不可設定，以免開發測試通道外洩 |
 
 > **環境與可觀測性**：`wrangler.toml` 已包含 `[observability] enabled = true`（同時套用於預設正式環境與 `[env.staging]`）。`[env.staging]` 會部署為獨立 Worker `mv-photo-collect-staging` 並綁定獨立 R2 bucket `mv-photo-collect-staging`，需額外為該環境設定獨立 Secrets（`npx wrangler secret put ... --env staging`）。
@@ -212,12 +212,13 @@ flowchart TB
 
 ### 4.3 MV Studio 安裝包發佈 SOP
 
-1. 由 MV Studio 打包產出新版 `memory-mv-studio.zip`。
-2. 執行打包腳本更新下載頁檔案與校驗碼：
+1. MV Studio 原始碼在 `photoCollect/mv-studio/`（與 Worker 同一個 Git 專案）。修改後先跑 `npm run test:mv`。
+2. 由原始碼打包並更新下載頁檔案與校驗碼（版本號寫回 `mv-studio/VERSION`）：
    ```bash
    cd photoCollect
-   bash scripts/build-download.sh <memory-mv-studio.zip 路徑> <版本號，例如 1.4.5>
+   bash scripts/build-mv-studio.sh <版本號，例如 1.5.1>
    ```
+   （只有現成 zip 時仍可用 `bash scripts/build-download.sh <zip 路徑> <版本號>`。）
 3. 確認 `public/download/latest.json` 的 `version`、`sha256`、`size` 正確無誤。
 4. 執行 `bash scripts/deploy.sh` 部署 Worker，並驗證 `https://<網域>/download/` 顯示之版本與 SHA-256。
 5. 將 `public/download/latest.json` 與 `memory-mv-studio.zip` 一併 commit 進 Git（避免程式碼與實際線上檔案脫節）。
@@ -226,7 +227,7 @@ flowchart TB
 
 | 驗收項目 | 驗證方式 | 預期結果 |
 |---|---|---|
-| 服務健康度 | `curl -s https://<網域>/api/health`（`deploy.sh` 已自動檢查） | `{"ok":true,"version":"1","app_version":"1.7.1"}` |
+| 服務健康度 | `curl -s https://<網域>/api/health`（`deploy.sh` 已自動檢查） | `{"ok":true,"version":"1","app_version":"1.8.0"}` |
 | 登入設定 | `curl -s https://<網域>/api/auth/config` | 若已啟用 Google 登入，回傳正確 `google_client_id`（非 `null`） |
 | 建立與上傳（圖片） | 開啟 `/` 用 Google 登入或 `CREATE_SECRET` 建測試活動 → 設為開放上傳 → 進 `/u/{code}` 傳 1 張照片 | `/api/u/{code}/info` 回 `is_open: true`，上傳成功、管理頁即時進度與縮圖可見 |
 | 影片雲端硬碟狀態 | 檢查 `/api/u/{code}/info` 欄位 `video` 與管理頁「全站影片雲端硬碟」狀態標籤 | `video: true`、管理頁顯示「已連結」與目標資料夾名稱 |
@@ -329,4 +330,4 @@ flowchart TB
    - [ ] 已通過 `npx wrangler deploy --dry-run` 與 `npx wrangler deploy --env staging --dry-run`（或 GitHub Actions `photocollect-ci.yml` 綠燈）。
 7. **上線發佈與 Smoke Test**
    - [ ] 重大／外部整合變更已先執行 `bash scripts/deploy.sh --env staging` 上 staging 實測，再執行 `bash scripts/deploy.sh` 部署正式版，並確認部署後 `/api/health`、`app_version` 與 `/api/auth/config` Smoke Test 通過。
-   - [ ] 若更新 MV Studio 安裝包，已透過 `scripts/build-download.sh` 更新 `latest.json` 並將完整變更 commit / push 至 `main`，確保 GitHub Pages 與 Worker 同步。
+   - [ ] 若更新 MV Studio 安裝包，已透過 `scripts/build-mv-studio.sh` 由 `mv-studio/` 打包並更新 `latest.json`（`mv-studio/` 原始碼與 `public/download/` 同一個 commit） 並將完整變更 commit / push 至 `main`，確保 GitHub Pages 與 Worker 同步。

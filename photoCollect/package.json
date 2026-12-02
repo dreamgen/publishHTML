@@ -1,14 +1,16 @@
 {
   "name": "mv-photo-collect",
-  "version": "1.7.1",
+  "version": "1.8.0",
   "scripts": {
     "dev": "wrangler dev --local --port 8787",
     "dev:staging": "wrangler dev --local --env staging --port 8788",
     "test": "node test/e2e.mjs",
     "test:static": "node test/static-assets.test.mjs",
-    "test:unit": "node test/e2e.mjs static unit",
+    "test:unit": "node test/e2e.mjs static unit tags-unit",
     "deploy": "bash scripts/deploy.sh",
-    "deploy:staging": "bash scripts/deploy.sh --env staging"
+    "deploy:staging": "bash scripts/deploy.sh --env staging",
+    "build:mv": "bash scripts/build-mv-studio.sh",
+    "test:mv": "python3 mv-studio/app/tests/test_tag_balance.py && python3 mv-studio/app/tests/test_render_guards.py"
   },
   "devDependencies": {
     "qrcode-generator": "^2.0.4",

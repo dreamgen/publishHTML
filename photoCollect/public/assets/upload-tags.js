@@ -1,5 +1,6 @@
-// 快速上傳：上傳中依拍攝時間自動分組，順手補小隊
+// 快速上傳：上傳中依拍攝時間自動分組，順手補標籤（必填與急徵直接顯示，選填收在「更多標籤」）
 import { $, el } from './upload-core.js';
+import { buildTagPicker, stateFromItem, tagsPayload, missingRequired } from './upload-tagui.js';
 
 const toMinute = (hm) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5));
 const TAG_OK = new Set(['wait', 'busy', 'done']);
@@ -21,27 +22,27 @@ export function autoGroupOf(t, info) {
 
 export function createTagController({ getSession, getInfo, api, deviceId, say }) {
   let tagTimer = 0;
+  const openMore = new Set(); // 「更多標籤」展開中的分組（重畫時保留）
 
-  async function patchGroups(it) {
+  async function patchTags(it) {
     try {
       await fetch(`${api}/mine/${it.hash}`, {
         method: 'PATCH',
         headers: { 'content-type': 'application/json', 'x-device': deviceId },
-        body: JSON.stringify({ groups: it.groups || [] }),
+        body: JSON.stringify({ groups: it.groups || [], tags: it.tags || {}, ftags: it.ftags || [] }),
       });
     } catch (_) { /* 網路斷了就算了，之後可在「我上傳的照片」改 */ }
   }
 
-  // 把小隊套用到一組照片：還沒送出的改 meta；已傳完的呼叫「我上傳的照片」API；正在傳的等傳完再補
-  function applyTags(items, groups) {
+  // 把標籤套用到一組照片：還沒送出的改 meta；已傳完的呼叫「我上傳的照片」API；正在傳的等傳完再補
+  function applyTags(items, p) {
     for (const it of items) {
-      it.groups = groups;
-      if (it.meta && it.status === 'wait') it.meta.groups = groups;
-      if (it.status === 'busy') {
-        if (it.meta) it.meta.groups = groups;
-        it.patchAfter = true;
-      }
-      if (it.status === 'done') patchGroups(it);
+      it.groups = p.groups;
+      it.tags = p.tags;
+      it.ftags = p.ftags;
+      if (it.meta && (it.status === 'wait' || it.status === 'busy')) Object.assign(it.meta, { groups: p.groups, tags: p.tags, ftags: p.ftags });
+      if (it.status === 'busy') it.patchAfter = true;
+      if (it.status === 'done') patchTags(it);
     }
   }
 
@@ -61,29 +62,31 @@ export function createTagController({ getSession, getInfo, api, deviceId, say })
     const sig = [...groups.keys()].join('|') + [...groups.values()].map((g) => g.items.length).join(',');
     if (box.contains(document.activeElement) && box.dataset.sig === sig) return;
     box.dataset.sig = sig;
-    const teams = (info && info.groups) || [];
     box.replaceChildren(...[...groups.values()].map((g) => {
-      const cur = new Set(g.items[0].groups || []);
+      const state = stateFromItem(g.items[0]);
       const thumbs = el('div', { class: 'tag-thumbs', 'aria-hidden': 'true' },
         ...g.items.slice(0, 3).map((it) => (it.thumbUrl ? el('img', { src: it.thumbUrl, alt: '' }) : el('span', {}))));
       const times = g.items.map((it) => (it.exifTime || '').slice(11, 16)).filter(Boolean).sort();
       const sub = g.rot ? g.sub : times.length ? `${times[0]}–${times[times.length - 1]}` : g.sub;
+      const need = el('div', { class: 'req-need', role: 'status' });
+      const paintNeed = () => {
+        const miss = missingRequired(info, state);
+        need.textContent = miss.length ? `請選擇：${miss.join('、')}` : '';
+        need.hidden = !miss.length;
+      };
+      const { main, more } = buildTagPicker(info, state, (d, v, on) => {
+        applyTags(g.items, tagsPayload(state));
+        paintNeed();
+        if (d && v) say(`${g.label}${on ? '已標記' : '已取消'}：${d.name} ${v.label}`);
+      }, { singleGroup: !!g.rot });
+      if (more) {
+        if (openMore.has(g.key)) more.open = true;
+        more.addEventListener('toggle', () => { if (more.open) openMore.add(g.key); else openMore.delete(g.key); });
+      }
+      paintNeed();
       return el('section', { class: 'tag-card', 'aria-label': `${g.label}，${g.items.length} 張` },
         el('div', { class: 'tag-top' }, thumbs, el('div', { class: 'tag-name' }, el('b', {}, `${g.label} · ${g.items.length} 張`), el('span', {}, sub))),
-        el('div', { class: 'chips' }, ...teams.map((name) => el('button', {
-          type: 'button',
-          class: 'chip',
-          'aria-pressed': String(cur.has(name)),
-          onclick: () => {
-            const next = new Set(g.items[0].groups || []);
-            if (g.rot) { next.clear(); if (!cur.has(name)) next.add(name); } // 輪站：一次一隊才能對到關卡
-            else if (next.has(name)) next.delete(name); else next.add(name);
-            applyTags(g.items, [...next]);
-            box.dataset.sig = '';
-            paintTags();
-            say(next.size ? `${g.label}已標記：${[...next].join('、')}` : `${g.label}已清除小隊`);
-          },
-        }, name))));
+        ...main, need, more);
     }));
   }
 
@@ -95,7 +98,9 @@ export function createTagController({ getSession, getInfo, api, deviceId, say })
   function reset() {
     clearTimeout(tagTimer);
     tagTimer = 0;
+    openMore.clear();
   }
 
-  return { scheduleTags, paintTags, applyTags, patchGroups, reset };
+  // 相容舊名稱：upload-queue 傳完後會呼叫 patchGroups 補送
+  return { scheduleTags, paintTags, applyTags, patchGroups: patchTags, patchTags, reset };
 }

@@ -10,6 +10,8 @@ import { renderHandoff } from './admin-handoff.js';
 import { renderSecurity } from './admin-security.js';
 import { renderMembers } from './admin-members.js';
 import { renderAlbum } from './admin-album.js';
+import { renderTags } from './admin-tags.js';
+import { renderBalance } from './admin-balance.js';
 import { initAuth, onAuthChange, mountAccount, googleButton, currentMe } from './auth.js';
 
 const $ = (id) => document.getElementById(id);
@@ -237,7 +239,7 @@ $('open-toggle').addEventListener('click', async () => {
 });
 
 // ---------- 分頁（WAI-ARIA tabs，左右鍵／Home／End 切換） ----------
-let TABS = ['setup', 'progress', 'album', 'gphotos', 'handoff', 'security'];   // 登入功能啟用時多一個 members
+let TABS = ['setup', 'tags', 'progress', 'balance', 'album', 'gphotos', 'handoff', 'security'];   // 登入功能啟用時多一個 members
 const tabHooks = {};                                            // 切到某分頁時要做的事（共同管理＝重新讀名單）
 let curTab = 'setup';
 function selectTab(name, focus = false) {
@@ -250,7 +252,7 @@ function selectTab(name, focus = false) {
     $(`panel-${t}`).hidden = !on;
     if (on && focus) tab.focus();
   }
-  if (name === 'progress') ctx.refresh().catch(() => {});
+  if (name === 'progress' || name === 'balance') ctx.refresh().catch(() => {});
   tabHooks[name]?.();
 }
 $('tablist').addEventListener('click', (e) => {
@@ -299,7 +301,7 @@ async function boot() {
   if (authOn) {
     mountAccount($('acct'));
     $('tab-members').hidden = false;
-    TABS = ['setup', 'progress', 'album', 'gphotos', 'handoff', 'security', 'members'];
+    TABS = ['setup', 'tags', 'progress', 'balance', 'album', 'gphotos', 'handoff', 'security', 'members'];
   }
   const members = authOn ? renderMembers(ctx, $('panel-members')) : null;
   if (members) tabHooks.members = () => members.load();
@@ -310,6 +312,8 @@ async function boot() {
   const panels = [
     renderSetup(ctx, $('panel-setup')),
     renderProgress(ctx, $('panel-progress')),
+    renderTags(ctx, $('panel-tags')),
+    renderBalance(ctx, $('panel-balance')),
     renderHandoff(ctx, $('panel-handoff')),
     renderSecurity(ctx, $('panel-security')),
   ];

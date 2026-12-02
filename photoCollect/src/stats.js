@@ -2,6 +2,10 @@
 import { segmentOf } from './config.js';
 import { rotationStats } from './rotation.js';
 import { OG_KEYS } from './util.js';
+import {
+  decodeTags, parseFreeTags, effectiveOf, balanceReport, overridesKey, urgentPublic,
+} from './tags.js';
+import { readJsonObj } from './store.js';
 
 const TTL_MS = 30_000;
 const cache = new Map(); // id -> { t, photos: [], hashes: Set }
@@ -28,6 +32,8 @@ export function parsePhoto(obj) {
     uploader: md.uploader || '',
     device: md.device || '',
     groups,
+    tags: decodeTags(md.tags), // 上傳者標的集合式標籤 { 集合 id: [值 id] }
+    ftags: parseFreeTags(md.ftags), // 一般標籤
     segment: md.segment || 'auto',
     exif_time: md.exif_time || '',
     time_src: md.time_src || '',
@@ -78,14 +84,43 @@ export function noteUploaded(id, photo) {
 
 export function invalidate(id) {
   cache.delete(id);
+  ovrCache.delete(id);
+}
+
+// 主辦者補標（events/{id}/tags.json 的 photos）：快取 30 秒，寫入後失效
+const ovrCache = new Map(); // id -> { t, photos }
+export async function loadOverrides(env, id) {
+  const hit = ovrCache.get(id);
+  if (hit && Date.now() - hit.t < TTL_MS) return hit.photos;
+  const cur = await readJsonObj(env, overridesKey(id));
+  const photos = (cur && cur.data && cur.data.photos && typeof cur.data.photos === 'object') ? cur.data.photos : {};
+  ovrCache.set(id, { t: Date.now(), photos });
+  return photos;
+}
+export function setOverridesCache(id, photos) {
+  ovrCache.set(id, { t: Date.now(), photos });
+}
+
+// 拍攝平衡報告（不含已排除、不含影片）
+export async function balanceOf(env, cfg, photos = null) {
+  const list = photos || (await loadPhotos(env, cfg.id)).photos;
+  const ex = new Set(cfg.excluded || []);
+  const ovr = await loadOverrides(env, cfg.id);
+  return balanceReport(cfg, list.filter((p) => !ex.has(p.hash)), ovr, (p) => segmentOf(p, cfg.segments, cfg));
 }
 
 // 回傳給前端的單張照片摘要（recent / photos 共用）
-export function photoView(p, cfg, excludedSet) {
+export function photoView(p, cfg, excludedSet, ovr = null) {
+  const e = effectiveOf(p, cfg, ovr, (x) => segmentOf(x, cfg.segments, cfg));
   const out = {
     hash: p.hash,
     uploader: p.uploader,
-    groups: p.groups,
+    groups: e.groups,
+    tags: e.sets, // 實際採用的集合式標籤（主辦者 > 上傳者 > 推論）
+    tag_src: e.src,
+    ftags: e.free,
+    w: p.w,
+    h: p.h,
     segment: segmentOf(p, cfg.segments, cfg),
     exif_time: p.exif_time,
     uploaded_at: p.uploaded_at,
@@ -121,6 +156,11 @@ export async function uploadProgress(env, cfg, device) {
   const counted = photos.filter((p) => !ex.has(p.hash));
   const { by_segment, unclassified } = progressOf(cfg, counted);
   const out = { progress: { total: counted.length, by_segment, unclassified } };
+  // 急徵：只送主辦者勾選、還沒補齊的項目
+  if ((cfg.urgent || []).length) {
+    const ovr = await loadOverrides(env, cfg.id);
+    out.urgent = urgentPublic(cfg, balanceReport(cfg, counted, ovr, (p) => segmentOf(p, cfg.segments, cfg)));
+  } else out.urgent = [];
   if (device) out.device_count = photos.filter((p) => p.device === device).length;
   return out;
 }
@@ -131,12 +171,14 @@ export async function adminStats(env, cfg) {
   const ex = new Set(cfg.excluded || []);
   const counted = photos.filter((p) => !ex.has(p.hash));
   const { by_segment, unclassified } = progressOf(cfg, counted);
+  const ovr = await loadOverrides(env, cfg.id);
+  const segOf = (p) => segmentOf(p, cfg.segments, cfg);
   const groupCount = new Map(cfg.groups.map((g) => [g, 0]));
-  for (const p of counted) for (const g of p.groups) if (groupCount.has(g)) groupCount.set(g, groupCount.get(g) + 1);
+  for (const p of counted) for (const g of effectiveOf(p, cfg, ovr, segOf).groups) if (groupCount.has(g)) groupCount.set(g, groupCount.get(g) + 1);
   const recent = [...photos]
     .sort((a, b) => (a.uploaded_at < b.uploaded_at ? 1 : a.uploaded_at > b.uploaded_at ? -1 : 0))
     .slice(0, 24)
-    .map((p) => photoView(p, cfg, ex));
+    .map((p) => photoView(p, cfg, ex, ovr));
   const last = photos.reduce((m, p) => (p.uploaded_at > m ? p.uploaded_at : m), '');
   const videos = counted.filter((p) => p.media === 'video');
   return {
@@ -151,6 +193,7 @@ export async function adminStats(env, cfg) {
     unclassified,
     by_group: [...groupCount].map(([name, have]) => ({ name, have })),
     rotations: rotationStats(cfg, counted, (p) => segmentOf(p, cfg.segments, cfg)),
+    balance: balanceReport(cfg, counted, ovr, segOf),
     recent,
   };
 }
@@ -167,6 +210,7 @@ export async function purgePhotos(env, id) {
     }
   }
   await env.PHOTOS.delete(OG_KEYS(id)); // 分享預覽圖一併刪除（不存在也沒關係）
+  await env.PHOTOS.delete(overridesKey(id)); // 主辦者補標
   invalidate(id);
   return photos;
 }

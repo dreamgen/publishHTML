@@ -239,3 +239,28 @@ h1:focus, h2:focus { outline: none; }
 .imp-cell:focus-visible { outline: 3px solid var(--c-accent); outline-offset: 1px; }
 .imp-more { margin-top: 6px; font-size: 12px; color: var(--c-muted); }
 .imp-loading { padding: 18px; text-align: center; color: var(--c-muted); font-size: 14px; }
+
+/* ---------- 集合式標籤：必填與急徵直接顯示，選填收合 ---------- */
+.urgent-bar { margin: 0 0 14px; padding: 12px 14px; border-radius: 12px; background: var(--c-warn-bg); border: 1px solid var(--c-warn-line); color: var(--c-warn-text); display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 1.5; }
+.urgent-bar b { font-size: 14px; }
+.req-tags { display: flex; flex-direction: column; gap: 14px; }
+.req-tags[hidden], .req-tags:empty { display: none; }
+.batch > .req-tags { margin-bottom: 14px; }
+.tg-sec.urgent, #sec-groups.urgent { border: 2px solid var(--c-warn); border-radius: 12px; padding: 12px; }
+.urgent-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; background: var(--c-warn); color: #fff !important; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
+.urgent-badge::before { content: '!'; font-weight: 900; }
+.req-mark { color: var(--c-danger, #8A2F22); }
+.req-need { font-size: 13px; color: var(--c-warn-ink); font-weight: 700; }
+.req-need[hidden] { display: none; }
+.more-tags { border: 1px solid var(--c-line); border-radius: 12px; background: var(--c-surface); }
+.more-tags > summary, .more > summary { list-style: none; }
+.more-tags > summary { min-height: 56px; padding: 8px 12px; display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.more-tags > summary::-webkit-details-marker { display: none; }
+.more-tags-t, .more-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; text-align: left; }
+.more-tags-sum { font-size: 12px; color: var(--c-accent-ink); font-weight: 400; overflow-wrap: anywhere; }
+.more-tags-sum:empty { display: none; }
+.more-chev { flex: none; font-size: 18px; color: var(--c-ink-2); transition: transform .2s; line-height: 1; }
+.more-tags[open] .more-chev, .more[open] .more-chev { transform: rotate(180deg); }
+.more-tags-body { border-top: 1px solid var(--c-line); padding: 12px; display: flex; flex-direction: column; gap: 14px; }
+.tag-card .tg-sec .chips .chip, .more-tags .chips .chip { min-height: 40px; padding: 0 12px; font-size: 13px; }
+.tag-input { width: 110px; min-height: 40px; border-radius: 999px; padding: 0 12px; font-size: 13px; }

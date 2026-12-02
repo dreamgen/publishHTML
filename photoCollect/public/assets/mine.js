@@ -4,6 +4,7 @@ import { readExifTime, mtimeToLocalIso } from './upload-exif.js';
 import { sha256Hex, guessMime, processImage } from './upload-image.js';
 import { mountAccount, onAuthChange } from './auth.js';
 import { groupByDay } from './days.js';
+import { buildTagPicker, stateFromItem, tagsPayload } from './upload-tagui.js';
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -254,6 +255,13 @@ function openEdit(hashes, mode = 'single') {
   }
   $('del-confirm').hidden = true;
   E.canEdit = canEdit;
+  // 集合式標籤與一般標籤（只在單張修改；主辦者補標的值不顯示在這裡）
+  E.tagState = stateFromItem({ tags: first.tags || {}, ftags: first.ftags || [] });
+  E.tagSig = single ? JSON.stringify(tagsPayload(E.tagState)) : '';
+  const tinfo = { tag_sets: data.tag_sets || [], free_tags: data.free_tags, group_rule: data.group_rule, groups: [], urgent: [] };
+  const { main, more } = single && canEdit ? buildTagPicker(tinfo, E.tagState, () => { E.dirty = true; paintEdit(null); }, { skip: ['grp'] }) : { main: [], more: null };
+  $('e-tags').replaceChildren(...main, ...(more ? [more] : []));
+  $('tag-sec').hidden = !single || !$('e-tags').children.length;
   paintEdit(first);
   show('edit');
 }
@@ -387,6 +395,10 @@ $('save-btn').addEventListener('click', async () => {
       if ([...E.groups].sort().join() !== [...p.groups].sort().join()) body.groups = [...E.groups];
       if (E.segment !== p.segment) body.segment = E.segment;
       if (E.note !== (p.note || '')) body.note = E.note;
+      if (E.tagState) {
+        const t = tagsPayload(E.tagState);
+        if (JSON.stringify(t) !== E.tagSig) { body.tags = t.tags; body.ftags = t.ftags; }
+      }
       if (Object.keys(body).length) await call('PATCH', `/${h}`, body);
       toast(E.replace ? '已更換照片' : '已儲存');
     } else {

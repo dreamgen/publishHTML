@@ -10,6 +10,7 @@ import { getSession, assertSameOrigin } from './session.js';
 import { loadVotes } from './album.js';
 import { inferGroups, rotationsPublic } from './rotation.js';
 import { deleteDriveFile } from './gdrive.js';
+import { cleanPhotoTags, cleanFreeTags, encodeTags, decodeTags, parseFreeTags, tagsPublic } from './tags.js';
 
 export const DEVICE_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const notMine = () => new HttpError(404, 'not_found', '找不到這張照片，或不是由你上傳的。');
@@ -46,6 +47,8 @@ function mineView(p, cfg, ex, counts) {
   return {
     hash: p.hash,
     groups: p.groups,
+    tags: p.tags || {}, // 上傳者標的集合式標籤（主辦者補標不顯示在這裡）
+    ftags: p.ftags || [],
     segment: p.segment, // 上傳者選的（auto＝依時間）
     segment_effective: segmentOf(p, cfg.segments, cfg), // 實際歸類；null＝待標環節
     note: p.note,
@@ -81,6 +84,7 @@ export async function list(env, code, req, url) {
     groups: cfg.groups,
     segments: cfg.segments,
     rotations: rotationsPublic(cfg),
+    ...tagsPublic(cfg),
     album_url: cfg.album && cfg.album.enabled && cfg.album.code ? `/a/${cfg.album.code}` : null,
     login: sessView(who.sess),
     photos: mine,
@@ -130,6 +134,8 @@ export async function patch(env, code, hash, req, url) {
   if (body.groups !== undefined && !Array.isArray(body.groups)) throw new HttpError(400, 'invalid', 'groups 需為陣列。');
   if (body.segment !== undefined && typeof body.segment !== 'string') throw new HttpError(400, 'invalid', 'segment 需為字串。');
   if (body.note !== undefined && typeof body.note !== 'string') throw new HttpError(400, 'invalid', 'note 需為字串。');
+  if (body.tags !== undefined && (!body.tags || typeof body.tags !== 'object' || Array.isArray(body.tags))) throw new HttpError(400, 'invalid', 'tags 需為物件。');
+  if (body.ftags !== undefined && !Array.isArray(body.ftags)) throw new HttpError(400, 'invalid', 'ftags 需為陣列。');
   const md = await rewriteMeta(env, `events/${cfg.id}/p/${hash}.${p.ext}`, (m) => {
     if (body.groups !== undefined) m.groups = JSON.stringify(cleanGroups(body.groups, cfg));
     if (body.segment !== undefined) m.segment = cleanSegment(body.segment, cfg);
@@ -139,12 +145,23 @@ export async function patch(env, code, hash, req, url) {
       if (inferred.length) m.groups = JSON.stringify(inferred);
     }
     if (body.note !== undefined) m.note = cleanText(body.note, 200);
+    // tags 為部分更新：只改送來的集合；值給空陣列＝清除該集合
+    if (body.tags !== undefined) {
+      const cur = decodeTags(m.tags);
+      for (const sid of Object.keys(body.tags)) delete cur[sid];
+      Object.assign(cur, cleanPhotoTags(body.tags, cfg));
+      m.tags = encodeTags(cur);
+    }
+    if (body.ftags !== undefined) {
+      const f = cleanFreeTags(body.ftags, cfg);
+      m.ftags = f.length ? JSON.stringify(f) : '';
+    }
     m.edited_at = new Date().toISOString();
   });
   invalidate(cfg.id);
   let groups = [];
   try { groups = JSON.parse(md.groups || '[]'); } catch { /* 保持空陣列 */ }
-  return json({ ok: true, hash, groups, segment: md.segment || 'auto', note: md.note || '', edited_at: md.edited_at });
+  return json({ ok: true, hash, groups, tags: decodeTags(md.tags), ftags: parseFreeTags(md.ftags), segment: md.segment || 'auto', note: md.note || '', edited_at: md.edited_at });
 }
 
 // 照片離開活動時（刪除、被更換）：記到 removed，並從相簿精選／MV 優先移除

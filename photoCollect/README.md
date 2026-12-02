@@ -28,6 +28,15 @@ bash scripts/deploy.sh --env staging
 
 建議另外在 Cloudflare 後台為 `/api/*` 設一條 Rate Limiting 規則（例如每 IP 每分鐘 300 次）。
 
+## 集合式標籤與拍攝平衡（v1.8.0）
+
+管理頁新增兩個分頁：
+- **標籤設定**：小隊（可改稱班級）之外，可建立教室、主題、景別、入鏡角色等集合，設定單選／複選、上傳頁顯示方式（必填直接顯示、選填收在「更多標籤」、不顯示）、平衡規則（均衡、指定比例、保底、上下限、交叉保底）與連動規則（例如輪站關卡 → 教室 → 主題自動帶入）；另有一般標籤與「橫幅比例」「單一拍攝者上限」兩條自動規則。可套用範本。
+- **拍攝平衡**：各集合比例、交叉矩陣、依缺口大小排序的清單。負責人手動勾選「急徵」，上傳頁才會直接顯示（頂端提示＋橘框）；可複製急徵 LINE 訊息。
+- 「即時進度 → 查看全部」可篩選照片並**批次補標**（存在 `events/{id}/tags.json`，優先於上傳者）。
+
+同步給 MV Studio 時一併帶出標籤與平衡規則，MV Studio 1.5.0 起依同一組比例選片。細節見 `docs/API.md` §14、`docs/ASSUMPTIONS.md` M 系列。
+
 ## 啟用 Google 帳號登入（選用）
 
 登入後可以：在任何電腦看到自己建立的活動、記錄上傳過的活動，以及把活動分享給別人共同管理（管理者／檢視者）。不設定的話一切照舊，用管理連結管理。
@@ -61,14 +70,28 @@ bash scripts/deploy.sh --env staging
 - 已同步的照片之後在本系統排除或刪除，不會從 Google 相簿移除；活動照片到期自動刪除時也會保留在 Google 相簿（只撤銷授權）。
 - 設計與 API 細節見 `docs/PLAN-google-photos-export.md`。
 
-## 更新安裝包
+## MV Studio 原始碼與安裝包
 
-本地 MV Studio 可攜版更新後：
+MV Studio（本地製作 MV 的可攜版）的原始碼放在 `mv-studio/`，與雲端收照片同一個 Git 專案開發、一起 commit。版本號在 `mv-studio/VERSION`。
+
+```
+mv-studio/
+  SKILL.md、README.md、references/   給使用者與 AI 的說明（會打包進安裝包）
+  app/mvctl.py                       命令列
+  app/mv_studio/                     網頁工具（server.py、lib/、static/）
+  app/tests/                         單元測試（npm run test:mv）
+  VERSION                            安裝包版本號
+```
+
+修改後：
 
 ```bash
-bash scripts/build-download.sh ../dist/memory-mv-studio.zip 1.0.1
-bash scripts/deploy.sh
+npm run test:mv                      # MV Studio 單元測試（需要 Pillow）
+bash scripts/build-mv-studio.sh 1.5.1   # 寫回 VERSION → 打包 dist/memory-mv-studio-1.5.1.zip → 更新下載頁
+bash scripts/deploy.sh               # 部署後 /download/ 就是新版
 ```
+
+雲端 API 與 MV Studio 的同步格式（`src/sync.js` ↔ `mv-studio/app/mv_studio/lib/cloud_sync.py`）改動時請在同一個 commit 裡一起改。舊的開發位置 `~/StudioProjects/MV/mv_studio` 已不再使用。
 
 ## 本機測試
 
@@ -89,11 +112,12 @@ npm test                                 # 依領域執行全套 test/*.test.mjs
 ## 檔案結構
 
 ```
-src/            Worker 程式（router、auth、account、config、stats、upload、admin、album、importer、gphotos、gdrive、oauth-common、rotation、schedule）
+src/            Worker 程式（router、auth、account、config、stats、upload、admin、album、importer、gphotos、gdrive、oauth-common、rotation、schedule、tags）
 public/         靜態頁：index（起點）、admin（管理）、upload（上傳 PWA）、mine（我上傳的）、album（參與者相簿）、download（下載頁）
 public/shared/  前後端共用純邏輯 ES Modules（schedule.js）
 public/vendor/  qrcode-generator（MIT）
-test/           靜態與端到端測試套件（e2e.mjs 統籌 + unit/static-assets/core/auth/mine-album/multiday-rotation/import/gphotos/gdrive.test.mjs）
-scripts/        deploy.sh（prod/staging 部署＋smoke test）、build-download.sh
+test/           靜態與端到端測試套件（e2e.mjs 統籌 + unit/static-assets/core/auth/mine-album/multiday-rotation/import/gphotos/gdrive/tags.test.mjs）
+scripts/        deploy.sh（prod/staging 部署＋smoke test）、build-mv-studio.sh（由 mv-studio/ 打包安裝包）、build-download.sh
+mv-studio/      MV Studio 可攜版原始碼（Python 網頁工具＋mvctl），見上方「MV Studio 原始碼與安裝包」
 docs/           API.md、ASSUMPTIONS.md、DEPLOYMENT.md、PLAN-phase3-architecture.md
 ```
