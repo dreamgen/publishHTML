@@ -28,7 +28,7 @@
       month: '',
       area: '',
       cat: '',
-      only: false,
+      only: '',
       q: '',
       mode: 'list',
       selId: '',
@@ -1555,19 +1555,30 @@
   }
 
   function filteredA2Slots(ctx, bySlot) {
-    const M = ctx.M;
+    const { E, M } = ctx;
     let L = M.slots.slice();
     if (CUI.a2.month) L = L.filter((s) => slotMonthMatch(s, CUI.a2.month));
     if (CUI.a2.area) L = L.filter((s) => s.area === CUI.a2.area);
     if (CUI.a2.cat) {
       L = L.filter((s) => (CUI.a2.cat === '忠恕' ? s.cat.startsWith('忠恕') : s.cat === CUI.a2.cat));
     }
-    if (CUI.a2.only) {
+    const only = CUI.a2.only === true ? 'any' : CUI.a2.only;
+    if (only) {
       L = L.filter((s) => {
+        if (only === 'cancel') return !!s.cancel;
         if (s.cancel) return false;
         const c = ctx.cnt(bySlot[s.id]);
-        const need = ctx.E.slotNeed(M, s);
-        return c.v > 0 || c.n > 0 || E.holdGap(E.holdOf(s), M.asg[s.id].p.length, need) > 0;
+        const need = E.slotNeed(M, s);
+        const hd = E.holdOf(s);
+        const gap = E.holdGap(hd, M.asg[s.id].p.length, need);
+        if (only === 'any') return c.v > 0 || c.n > 0 || gap > 0;
+        if (only === 'v') return c.v > 0;
+        if (only === 'n') return c.n > 0;
+        if (only === 'short') return gap > 0;
+        if (only === 'hold') return !!hd;
+        if (only === 'lock') return !!s.lock;
+        if (only === 'ok') return c.v === 0 && c.n === 0 && gap === 0;
+        return true;
       });
     }
     if (CUI.a2.q) {
@@ -2000,8 +2011,20 @@
             <option value="">全部類別</option>
             ${['廚務', '會館輪廚', '環境整理', '服務', '禮節', '洗碗', '忠恕', '忠恕平日', '忠恕週六', '忠恕週日', '大典前晚', '協辦', '交通'].map((c) => `<option value="${c}" ${CUI.a2.cat === c ? 'selected' : ''}>${c}</option>`).join('')}
           </select>
+          <select id="a2OnlySel" aria-label="篩選檢查狀態" data-act-change="a2-only" style="min-height:44px;border-radius:8px;border:1px solid var(--line);padding:0 10px;background:var(--surface)">
+            ${[
+              ['', '全部狀態'],
+              ['any', '只看有問題'],
+              ['v', '只看違規'],
+              ['n', '只看注意'],
+              ['short', '只看人數不足'],
+              ['hold', '不預排／後補'],
+              ['lock', '已鎖定'],
+              ['ok', '無問題'],
+              ['cancel', '不需要（取消）']
+            ].map(([v, label]) => `<option value="${v}" ${CUI.a2.only === v ? 'selected' : ''}>${label}</option>`).join('')}
+          </select>
           <input id="a2Q" type="search" data-input="a2Q" value="${esc(CUI.a2.q)}" placeholder="搜尋活動、勤務或姓名" aria-label="搜尋總表" style="min-height:44px;border-radius:8px;border:1px solid var(--line);padding:0 12px;background:var(--surface)">
-          <label class="ck" style="padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface)"><input id="a2OnlyChk" type="checkbox" data-act-change="a2-only" ${CUI.a2.only ? 'checked' : ''}> 只看有問題</label>
           <button type="button" class="btn ${CUI.a2.loadOpen ? 'pri-out' : ''}" data-act="a2-load-toggle" aria-pressed="${CUI.a2.loadOpen ? 'true' : 'false'}">各區統計</button>
           <button type="button" class="btn" data-act="a2-mode">${CUI.a2.mode === 'matrix' ? '切換為列表' : '切換為矩陣'}</button>
           <button type="button" class="btn pri" data-act="a2-add-toggle" ${ctx.isAdmin() && !isPub(ctx) ? '' : 'disabled'}>＋ 新增勤務</button>
@@ -3773,7 +3796,7 @@
     if (actChange === 'a2-ns-opt') { CUI.a2.ns = Object.assign({}, CUI.a2.ns || {}, { [d.k]: target.value }); ctx.render(); return true; }
     if (actChange === 'a2-area') { CUI.a2.area = target.value; ctx.render(); return true; }
     if (actChange === 'a2-cat') { CUI.a2.cat = target.value; ctx.render(); return true; }
-    if (actChange === 'a2-only') { CUI.a2.only = !!target.checked; ctx.render(); return true; }
+    if (actChange === 'a2-only') { CUI.a2.only = target.value; ctx.render(); return true; }
     if (actChange === 'a2-cross') { CUI.a2.crossCands = !!target.checked; ctx.render(); return true; }
     if (actChange === 'a2-jt-need') {
       if (!ctx.need(ctx.isAdmin(), '只有總召可調整合作區名額')) { ctx.render(); return true; }
