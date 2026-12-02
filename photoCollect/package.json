@@ -10,7 +10,7 @@
     "deploy": "bash scripts/deploy.sh",
     "deploy:staging": "bash scripts/deploy.sh --env staging",
     "build:mv": "bash scripts/build-mv-studio.sh",
-    "test:mv": "python3 mv-studio/app/tests/test_tag_balance.py && python3 mv-studio/app/tests/test_render_guards.py"
+    "test:mv": "python3 mv-studio/app/tests/test_tagging.py && python3 mv-studio/app/tests/test_tag_balance.py && python3 mv-studio/app/tests/test_render_guards.py"
   },
   "devDependencies": {
     "qrcode-generator": "^2.0.4",

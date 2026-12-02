@@ -15,6 +15,8 @@ lib/manifest.py
 
 import json
 from collections import defaultdict
+
+from . import tagging
 from datetime import datetime, timezone, timedelta
 
 P3_FIT_WEIGHT = 0.6
@@ -97,7 +99,7 @@ def _photo_dim_values(photo: dict, dim: str) -> list:
     if dim == "__orientation":
         o = _orientation(photo)
         return [o] if o else []
-    return list((photo.get("cloud_tags") or {}).get(dim) or [])
+    return list(tagging.effective_tags(photo).get(dim) or [])   # 人工標註 > 雲端
 
 
 def _tag_bonus(photo: dict, targets: dict, tag_counts: dict) -> float:
@@ -124,7 +126,7 @@ def _tag_bonus(photo: dict, targets: dict, tag_counts: dict) -> float:
 
 
 def _free_bonus(photo: dict) -> float:
-    return min(FREE_TAG_BONUS_MAX, FREE_TAG_BONUS * len(photo.get("cloud_free_tags") or []))
+    return min(FREE_TAG_BONUS_MAX, FREE_TAG_BONUS * len(tagging.effective_free(photo)))
 
 
 def _record_tags(photo: dict, targets: dict, tag_counts: dict):
@@ -231,7 +233,10 @@ def compute_protagonist_stats(assignments: list, photos) -> list[dict]:
 
 
 def assign_photos(slots: list, photos: list, protagonist_weight: float = DEFAULT_PROTAGONIST_WEIGHT,
-                  tag_schema: dict | None = None, tag_weight: float = DEFAULT_TAG_WEIGHT) -> tuple:
+                  tag_schema: dict | None = None, tag_weight: float = DEFAULT_TAG_WEIGHT,
+                  extra_items: dict | None = None) -> tuple:
+    """extra_items：照片以外、已固定在時間軸上的素材（影片片段 'clip:<id>' → 片段），
+    先把它們的標籤計入比例，讓自動選的照片補足其餘比例。"""
     pool = [p for p in photos if p.get("analyzed") and p.get("theme")]
     targets = tag_targets(tag_schema) if tag_weight > 0 else {}
     tag_counts: dict = {}
@@ -250,6 +255,13 @@ def assign_photos(slots: list, photos: list, protagonist_weight: float = DEFAULT
             theme_slot_needs[s["theme"]] += 1
 
     used = {s.get("assigned_photo") for s in slots if s.get("assigned_photo")}
+    if targets:
+        by_name = {p["filename"]: p for p in photos if p.get("filename")}
+        for s in slots:
+            fx = s.get("assigned_photo")
+            it = by_name.get(fx) or (extra_items or {}).get(fx)
+            if it:
+                _record_tags(it, targets, tag_counts)
     protag_counts: dict = defaultdict(int)
     protag_seconds: dict = defaultdict(float)
 
@@ -390,7 +402,9 @@ def assign_photos(slots: list, photos: list, protagonist_weight: float = DEFAULT
 
     stats["protagonist_stats"] = compute_protagonist_stats(assignments, photos)
     if tag_schema:
-        stats["tag_stats"] = compute_tag_stats(assignments, photos, tag_schema)
+        lookup = {p["filename"]: p for p in photos if p.get("filename")}
+        lookup.update(extra_items or {})
+        stats["tag_stats"] = compute_tag_stats(assignments, lookup, tag_schema)
     return assignments, stats
 
 

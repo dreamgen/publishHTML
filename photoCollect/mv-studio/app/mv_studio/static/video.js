@@ -103,6 +103,7 @@ async function loadVideos() {
   try {
     V.data = await api(`/api/projects/${state.projectId}/videos`);
   } catch (e) { toast(e.message, true); return; }
+  if (V.data.tag_schema) state._tagSchema = V.data.tag_schema;   // 片段的集合式標籤（tags.js）
   const st = V.data.stats;
   const statsEl = document.getElementById("videoStats");
   if (statsEl) statsEl.innerHTML = `影片 <b>${st.videos}</b> 支（${fmtT(st.total_seconds, false)}）・ 片段 <b>${st.clips}</b> 段 ・ 尚未標記 <b>${st.unmarked}</b>`;
@@ -505,12 +506,14 @@ function renderMarkerClips() {
           <button type="button" class="pk-chip" data-act="del" aria-label="刪除片段">刪除</button>
         </div>
         ${(c.used_in && c.used_in.length) ? `<div class="cm-clip-used">用在時間軸 #${c.used_in.join("、#")}</div>` : ""}
+        ${typeof clipTagHtml === "function" ? `<div class="cm-clip-tags">${clipTagHtml(c)}</div>` : ""}
       </div>
     </div>`).join("");
   list.querySelectorAll(".cm-clip").forEach((row) => {
     const id = row.dataset.id;
     const c = mk.clips.find((x) => x.clip_id === id);
     row.querySelector('[data-act="play"]').addEventListener("click", () => selectMarkerClip(id, true));
+    if (typeof bindClipTag === "function") bindClipTag(row, c, renderMarkerClips);
     row.querySelector('[data-act="theme"]').addEventListener("change", async (e) => {
       try { Object.assign(c, (await postJSON("clips/update", { clip_id: id, theme: e.target.value || null })).clip); }
       catch (err) { toast(err.message, true); }
@@ -766,6 +769,7 @@ function renderClipPicker(first) {
           <span class="vc-dur">${c.length.toFixed(1)}s</span>${c.flag === "like" ? '<span class="vc-tag">★</span>' : ""}</span>
         <span class="cp-card-name">${esc(c.source)} ・ ${esc(c.clip_id.split("#c")[1] || "")}</span>
         <span class="cp-card-note ${short ? "warn" : ""}">${esc(note)}</span>
+        ${typeof clipTagPills === "function" ? clipTagPills(c) : ""}
       </button>`;
     }).join("");
   } else {

@@ -78,6 +78,7 @@ mvctl new --name "<活動名稱>" --music <歌.mp3> --lyrics <歌詞.txt> --phot
 10. 主辦者若開了參與者相簿，`sync` 會帶回票數（`cloud_votes`，不含攝影者自選）與「MV 優先」標記（`cloud_priority`）。`manifest` 排程時 MV 優先 +3 分、每票 +0.15（最多 +1.5），讓大家選的照片優先入選；分析照片時也可把 `cloud_note` 當作情境提示。
 11. **集合式標籤與拍攝平衡**（雲端 v1.8 起）：主辦者可在雲端設定班級、教室、主題、景別等集合與平衡規則（均衡、指定比例、保底、上下限、交叉保底），上傳者或主辦者標的值會隨 `sync` 帶回 catalog 的 `cloud_tags`（`{集合名稱: [值]}`）與 `cloud_free_tags`（一般標籤），規則存在專案的 `cloud_tags_schema`。`manifest` 排程時依同一組比例加權（專案設定「雲端拍攝平衡加權」，預設 2，0＝關閉），一般標籤每個 +0.3（最多 +0.6）；「照片分配」分頁的「雲端拍攝平衡」儀表板顯示各集合實際出場比例 vs 目標。分析照片時可把 `cloud_tags` 當作情境提示（例如主題已知是第三關）。
 12. **影片片段**（1.5.0 起）：影片放在照片資料夾即可，網頁「整理素材 → 影片」掃描並標記片段（存在專案的 `clip_catalog.json`），在「照片分配」的 slot 換成影片片段並設定速度、取景偏移、原音音量與是否壓低音樂；每段可設進場轉場（自動／淡入淡出／硬切），專案預設轉場在「開始渲染」設定。`mvctl render` 也會讀取片段。
+13. **人工標註標籤**（1.6.0 起）：catalog 的 `tags`（`{集合: [值]}`，某集合有 key 就以人工為準、空陣列＝人工清除）與 `free_tags`（有 key 就整組取代雲端）優先於 `cloud_tags`／`cloud_free_tags`；同步只更新 `cloud_*`，不會蓋掉人工值。本機自訂集合存在 project.json 的 `tag_sets`、一般標籤建議存 `free_tags`（網頁「整理素材 → ⚙️ 集合設定」或 `POST /api/projects/<ID>/tags/schema`）。批次：`POST /api/projects/<ID>/photos/tags_batch`。影片片段的標籤存在 `clip_catalog.json` 各片段的 `tags`／`free_tags`（`POST /api/projects/<ID>/clips/update`），已放進時間軸的片段會計入比例選片與標籤儀表板。分析照片時看到明確的關卡、景別等，可直接寫入 `tags`。
 
 ### 階段 0：活動前籌備（照片尚未收集時）
 1. 請使用者提供流程表（每行 `HH:MM-HH:MM 環節名稱`）、活動手冊／宣傳文案（.docx/.pdf/.txt 皆可）。（多日活動：每天的流程前加一行日期，如 `11/20` 或 `Day 2`，並用 `--end-date` 給最後一天）

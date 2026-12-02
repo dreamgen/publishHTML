@@ -245,7 +245,8 @@ def _validate_range(v: dict, t_in, t_out):
     return t_in, t_out
 
 
-def add_clip(catalog_path: Path, source: str, t_in, t_out, fields: dict = None, origin: str = "manual") -> dict:
+def add_clip(catalog_path: Path, source: str, t_in, t_out, fields: dict = None, origin: str = "manual",
+             tag_schema: dict = None) -> dict:
     fields = fields or {}
     with _lock:
         data = load_catalog(catalog_path)
@@ -270,13 +271,16 @@ def add_clip(catalog_path: Path, source: str, t_in, t_out, fields: dict = None, 
             "origin": origin,
             "created_at": _now_tw(),
         }
+        if fields.get("tags") or fields.get("free_tags"):
+            from . import tagging   # 集合式標籤與一般標籤
+            tagging.apply_update(clip, {k: fields[k] for k in ("tags", "free_tags") if k in fields}, tag_schema)
         v["next_clip_no"] = n + 1
         data["clips"].append(clip)
         save_catalog(catalog_path, data)
         return clip
 
 
-def update_clip(catalog_path: Path, clip_id: str, fields: dict) -> dict:
+def update_clip(catalog_path: Path, clip_id: str, fields: dict, tag_schema: dict = None) -> dict:
     with _lock:
         data = load_catalog(catalog_path)
         c = clip_index(data).get(clip_id)
@@ -288,6 +292,9 @@ def update_clip(catalog_path: Path, clip_id: str, fields: dict) -> dict:
         for k in CLIP_EDITABLE:
             if k in fields:
                 c[k] = fields[k]
+        if "tags" in fields or "free_tags" in fields:
+            from . import tagging   # 片段沒有雲端值，人工標註就是全部
+            tagging.apply_update(c, fields, tag_schema)
         save_catalog(catalog_path, data)
         return c
 
@@ -299,6 +306,16 @@ def delete_clip(catalog_path: Path, clip_id: str) -> bool:
         data["clips"] = [c for c in data["clips"] if c["clip_id"] != clip_id]
         save_catalog(catalog_path, data)
         return len(data["clips"]) < before
+
+
+def tag_entries(data: dict) -> dict:
+    """{ 'clip:<id>': 片段 }，附上來源影片的寬高；給比例選片與標籤儀表板把片段當成一般素材計算。"""
+    vids = video_index(data)
+    out = {}
+    for c in data.get("clips") or []:
+        v = vids.get(c.get("source")) or {}
+        out[clip_ref(c["clip_id"])] = {**c, "width": v.get("width"), "height": v.get("height")}
+    return out
 
 
 def clip_length(c: dict) -> float:

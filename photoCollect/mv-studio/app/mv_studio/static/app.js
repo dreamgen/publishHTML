@@ -1111,6 +1111,7 @@ async function renderPhotosTab(proj) {
       </label>
       <select id="filterTheme"><option value="">全部主題</option></select>
     </div>
+    <div id="tagPanel"></div>
     <div id="catalogGrid" class="grid"></div>
   `;
 
@@ -1219,6 +1220,8 @@ async function loadCatalog() {
     const data = await api(`/api/projects/${state.projectId}/photos`);
     state._themes = data.themes.map((t) => t.name);
     state._photos = data.photos;
+    state._tagSchema = data.tag_schema;   // 集合式標籤（tags.js）
+    if (typeof renderTagPanel === "function") renderTagPanel();
     const sel = document.getElementById("filterTheme");
     if (sel && !sel.dataset.filled) {
       state._themes.forEach((t) => {
@@ -1247,6 +1250,7 @@ function renderCatalogGrid() {
   let photos = state._photos || [];
   if (state.photosFilterPending) photos = photos.filter((p) => !p.analyzed);
   if (state.photosFilterTheme) photos = photos.filter((p) => p.theme === state.photosFilterTheme);
+  if (typeof tagFilter === "function") photos = photos.filter(tagFilter);
 
   grid.innerHTML = "";
   photos.forEach((p) => {
@@ -1272,7 +1276,7 @@ function renderCatalogGrid() {
           <span class="focus-coord-badge" title="鏡頭焦點位置 (X, Y)">🎯 ${Math.round(fx * 100)}%,${Math.round(fy * 100)}%</span>
         </div>
         ${p.description ? `<div style="font-size:11px;color:var(--text-dim);margin-bottom:4px;line-height:1.3;max-height:2.6em;overflow:hidden;text-overflow:ellipsis;" title="${esc(p.description)}">${esc(p.description)}</div>` : ''}
-        ${cloudTagLine(p)}
+        ${typeof tagCardHtml === "function" ? tagCardHtml(p) : cloudTagLine(p)}
         <div class="row">${themeSelectHtml(p.theme)}</div>
         <div class="row">
           <label style="color:var(--text-dim);font-size:11px;">品質評分</label>
@@ -1300,6 +1304,7 @@ function renderCatalogGrid() {
       }
       openFullscreen(imageUrl(state.projectId, p.filename));
     });
+    if (typeof bindTagCard === "function") bindTagCard(card, p);
     const themeSel = card.querySelector('[data-role="theme"]');
     const qualityInput = card.querySelector('[data-role="quality"]');
     const protInput = card.querySelector('[data-role="protagonists"]');

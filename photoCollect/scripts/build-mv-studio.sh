@@ -36,6 +36,7 @@ PY
 
 # 打包前先跑 MV Studio 的單元測試（缺 Pillow 等套件時只提示，不擋打包）
 if python3 -c "import PIL" 2>/dev/null; then
+  python3 "$SRC/app/tests/test_tagging.py" >/dev/null && echo "測試通過：test_tagging"
   python3 "$SRC/app/tests/test_tag_balance.py" >/dev/null && echo "測試通過：test_tag_balance"
   python3 "$SRC/app/tests/test_render_guards.py" >/dev/null && echo "測試通過：test_render_guards"
 else

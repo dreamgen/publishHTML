@@ -272,7 +272,7 @@ def next_batch_id(catalog: dict) -> int:
     return (max(ids) + 1) if ids else 1
 
 
-def update_photo(catalog_path: Path, filename: str, fields: dict, valid_themes: list) -> dict:
+def update_photo(catalog_path: Path, filename: str, fields: dict, valid_themes: list, tag_schema: dict = None) -> dict:
     catalog = load_catalog(catalog_path)
     idx = catalog_index_by_filename(catalog)
     entry = idx.get(filename)
@@ -305,6 +305,9 @@ def update_photo(catalog_path: Path, filename: str, fields: dict, valid_themes: 
         entry["focus_y"] = round(max(0.05, min(0.95, float(fields["focus_y"]))), 3)
     if "protagonists" in fields:
         entry["protagonists"] = normalize_protagonists(fields["protagonists"])
+    if "tags" in fields or "free_tags" in fields:
+        from . import tagging   # 集合式標籤與一般標籤（人工 > 雲端）
+        tagging.apply_update(entry, fields, tag_schema)
     if "flag" in fields:
         # 使用者挑照片時的人工標記：like（喜歡）／reject（淘汰）；空值代表清除
         flag = fields["flag"]

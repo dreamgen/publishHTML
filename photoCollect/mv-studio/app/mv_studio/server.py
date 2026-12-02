@@ -34,7 +34,7 @@ ROOT = STUDIO_DIR.parent
 STATIC_DIR = STUDIO_DIR / "static"
 
 sys.path.insert(0, str(STUDIO_DIR))
-from lib import store, themes as themes_lib, lyrics as lyrics_lib, photos as photos_lib, manifest as manifest_lib, jobs as jobs_lib, render as render_lib, subagent_batch as subagent_lib, beats as beats_lib, fs_browser as fs_lib, event_prep as event_lib, gphotos as gphotos_lib, similar as similar_lib, videos as videos_lib  # noqa: E402
+from lib import store, themes as themes_lib, lyrics as lyrics_lib, photos as photos_lib, manifest as manifest_lib, jobs as jobs_lib, render as render_lib, subagent_batch as subagent_lib, beats as beats_lib, fs_browser as fs_lib, event_prep as event_lib, gphotos as gphotos_lib, similar as similar_lib, videos as videos_lib, tagging as tagging_lib  # noqa: E402
 
 SERVER_PORT = 8787
 
@@ -264,6 +264,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_file(STATIC_DIR / "video.js", "application/javascript; charset=utf-8")
             if path == "/video.css":
                 return self._send_file(STATIC_DIR / "video.css", "text/css; charset=utf-8")
+            if path == "/tags.js":
+                return self._send_file(STATIC_DIR / "tags.js", "application/javascript; charset=utf-8")
+            if path == "/tags.css":
+                return self._send_file(STATIC_DIR / "tags.css", "text/css; charset=utf-8")
 
             if path == "/api/projects":
                 return self._send_json({"projects": store.list_projects()})
@@ -650,6 +654,30 @@ class Handler(BaseHTTPRequestHandler):
         if sub == "photos/update":
             return self.api_photos_update(project_id, proj, body)
 
+        if sub == "photos/tags_batch":
+            # 批次人工標註：{filenames, set, values | revert, free_add, free_remove, reset}
+            files = body.get("filenames") or []
+            if not isinstance(files, list) or not files:
+                return self._err("需要 filenames")
+            cat_path = store.catalog_file(project_id)
+            catalog = photos_lib.load_catalog(cat_path)
+            n = tagging_lib.batch_update(catalog["photos"], files, body, tagging_lib.schema_of(proj))
+            photos_lib.save_catalog(cat_path, catalog)
+            return self._send_json({"ok": True, "updated": n})
+
+        if sub == "tags/schema":
+            # 本機自訂集合與一般標籤建議（雲端的集合唯讀，隨同步更新）
+            patch = {}
+            try:
+                if "tag_sets" in body:
+                    patch["tag_sets"] = tagging_lib.normalize_local_sets(body["tag_sets"])
+                if "free_tags" in body:
+                    patch["free_tags"] = tagging_lib.normalize_free_list(body["free_tags"])
+            except ValueError as e:
+                return self._err(str(e))
+            p2 = store.update_project(project_id, patch)
+            return self._send_json({"ok": True, "tag_schema": tagging_lib.schema_of(p2)})
+
         if sub == "photos/auto_analyze/start":
             return self.api_start_auto_analyze(project_id, proj, body)
 
@@ -702,13 +730,14 @@ class Handler(BaseHTTPRequestHandler):
             if not body.get("source"):
                 return self._err("缺少 source（影片檔名）")
             clip = videos_lib.add_clip(clip_catalog_of(project_id), body["source"], body.get("in", 0), body.get("out", 0),
-                                       body, origin=body.get("origin", "manual"))
+                                       body, origin=body.get("origin", "manual"), tag_schema=tagging_lib.schema_of(proj))
             return self._send_json({"ok": True, "clip": clip})
 
         if sub == "clips/update":
             if not body.get("clip_id"):
                 return self._err("缺少 clip_id")
-            return self._send_json({"ok": True, "clip": videos_lib.update_clip(clip_catalog_of(project_id), body["clip_id"], body)})
+            return self._send_json({"ok": True, "clip": videos_lib.update_clip(clip_catalog_of(project_id), body["clip_id"], body,
+                                                                                tag_schema=tagging_lib.schema_of(proj))})
 
         if sub == "clips/delete":
             if not body.get("clip_id"):
@@ -867,7 +896,8 @@ class Handler(BaseHTTPRequestHandler):
             "analyzed": sum(1 for p in ps if p.get("analyzed")),
             "pending": sum(1 for p in ps if not p.get("analyzed")),
         }
-        return self._send_json({"photos": ps, "stats": stats, "themes": proj.get("themes", []), "photos_dir": str(photos_dir_of(proj))})
+        return self._send_json({"photos": ps, "stats": stats, "themes": proj.get("themes", []), "photos_dir": str(photos_dir_of(proj)),
+                                "tag_schema": tagging_lib.schema_of(proj)})
 
     def api_photos_scan(self, project_id, proj):
         catalog_path = store.catalog_file(project_id)
@@ -893,7 +923,8 @@ class Handler(BaseHTTPRequestHandler):
         if not filename:
             return self._err("缺少 filename")
         valid_themes = [t["name"] for t in proj.get("themes", [])]
-        entry = photos_lib.update_photo(store.catalog_file(project_id), filename, body, valid_themes)
+        entry = photos_lib.update_photo(store.catalog_file(project_id), filename, body, valid_themes,
+                                        tag_schema=tagging_lib.schema_of(proj))
         catalog = photos_lib.load_catalog(store.catalog_file(project_id))
         analyzed_count = sum(1 for p in catalog["photos"] if p.get("analyzed"))
         store.update_project(project_id, {"status": {**proj.get("status", {}), "photos_analyzed": analyzed_count}})
@@ -1140,7 +1171,8 @@ class Handler(BaseHTTPRequestHandler):
                     so["clip_lost"] = True
         total_cal = round(sum(s["duration"] for s in slots_out), 3)
         protagonist_stats = manifest_lib.compute_protagonist_stats(assignments, catalog_idx)
-        tag_stats = manifest_lib.compute_tag_stats(assignments, catalog_idx, proj.get("cloud_tags_schema"))
+        tag_stats = manifest_lib.compute_tag_stats(assignments, {**catalog_idx, **self._clip_tag_entries(project_id)},
+                                                   tagging_lib.balance_schema(proj))
         gphotos_status = gphotos_lib.get_selected_download_status(project_id)
         return self._send_json({
             "song_title": plan.get("song_title"),
@@ -1190,7 +1222,8 @@ class Handler(BaseHTTPRequestHandler):
             "slot": found,
             "total_duration_calc": detail["total_duration"],
             "protagonist_stats": protagonist_stats,
-            "tag_stats": manifest_lib.compute_tag_stats(assignments, catalog_idx, proj.get("cloud_tags_schema")),
+            "tag_stats": manifest_lib.compute_tag_stats(assignments, {**catalog_idx, **self._clip_tag_entries(project_id)},
+                                                        tagging_lib.balance_schema(proj)),
         })
 
     def api_manifest_duration(self, project_id, proj, body):
@@ -1240,6 +1273,10 @@ class Handler(BaseHTTPRequestHandler):
                 out.setdefault(videos_lib.clip_id_of(fn), []).append(a["slot_id"])
         return out
 
+    def _clip_tag_entries(self, project_id):
+        """已標記的影片片段（'clip:<id>' → 片段），讓比例選片與標籤儀表板把片段一起算。"""
+        return videos_lib.tag_entries(videos_lib.load_catalog(clip_catalog_of(project_id)))
+
     def api_get_videos(self, project_id, proj):
         data = videos_lib.load_catalog(clip_catalog_of(project_id))
         usage = self._clip_usage(project_id)
@@ -1257,6 +1294,7 @@ class Handler(BaseHTTPRequestHandler):
                            "suggested_count": sum(1 for c in vc if c.get("status") == "suggested")})
         return self._send_json({
             "videos": videos, "clips": clips, "themes": proj.get("themes", []),
+            "tag_schema": tagging_lib.schema_of(proj),
             "stats": {
                 "videos": len(videos),
                 "total_seconds": round(sum(v.get("duration") or 0 for v in videos), 1),
@@ -1282,6 +1320,7 @@ class Handler(BaseHTTPRequestHandler):
                 "orient": v.get("orient"), "has_audio": bool(v.get("has_audio")),
                 "exif_time": v.get("exif_time"),
                 "used_count": len(usage.get(c["clip_id"], [])),
+                "tags": tagging_lib.effective_tags(c), "free_tags": tagging_lib.effective_free(c),
             })
         items.sort(key=lambda x: (bool(theme) and x["theme"] != theme, x["used_count"], -(x["length"])))
         return self._send_json({"items": items, "videos": len(data["videos"])})
@@ -1418,7 +1457,8 @@ class Handler(BaseHTTPRequestHandler):
         ]
         tag_weight = float(body.get("tag_weight", slot_params.get("tag_weight", 2.0)))
         new_assign, stats = manifest_lib.assign_photos(slots, catalog_photos, protagonist_weight=protagonist_weight,
-                                                       tag_schema=proj.get("cloud_tags_schema"), tag_weight=tag_weight)
+                                                       tag_schema=tagging_lib.balance_schema(proj), tag_weight=tag_weight,
+                                                       extra_items=self._clip_tag_entries(project_id))
         prev_trans = {a["slot_id"]: a.get("transition") for a in manifest_lib.load_assignments(detail_path, plan)
                       if a.get("transition")} if detail_path.exists() else {}
         for a in new_assign:

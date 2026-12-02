@@ -52,6 +52,7 @@ sys.path.insert(0, str(STUDIO_DIR))
 from lib import store, lyrics as lyrics_lib, photos as photos_lib, manifest as manifest_lib  # noqa: E402
 from lib import themes as themes_lib, portable  # noqa: E402
 from lib import cloud_sync  # noqa: E402
+from lib import tagging as tagging_lib  # noqa: E402
 
 
 # ───────────────────────────────────────────────────────────────
@@ -559,6 +560,12 @@ def cmd_import(args):
 # 階段 4：排程
 # ───────────────────────────────────────────────────────────────
 
+def _clip_entries(pid):
+    """影片片段（clip_catalog.json）給比例選片計入。"""
+    from lib import videos as videos_lib
+    return videos_lib.tag_entries(videos_lib.load_catalog(store.project_dir(pid) / "clip_catalog.json"))
+
+
 def cmd_manifest(args):
     pid = args.project
     proj = get_proj(pid)
@@ -573,7 +580,8 @@ def cmd_manifest(args):
     sp = {**store.DEFAULT_SLOT_PARAMS, **(proj.get("slot_params") or {})}
     assignments, stats = manifest_lib.assign_photos(plan["timeline"], catalog.get("photos", []),
                                                     protagonist_weight=float(args.protagonist_weight or sp.get("protagonist_weight", 2.5)),
-                                                    tag_schema=proj.get("cloud_tags_schema"),
+                                                    tag_schema=tagging_lib.balance_schema(proj),
+                                                    extra_items=_clip_entries(pid),
                                                     tag_weight=float(sp.get("tag_weight", 2.0)))
     reasons = {}
     for a in assignments:

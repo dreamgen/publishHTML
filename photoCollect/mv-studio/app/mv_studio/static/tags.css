@@ -1,0 +1,29 @@
+/* MV Studio — 集合式標籤與一般標籤（v1.6） */
+.tg-toolbar { margin-top: 8px; gap: 8px; }
+.tg-title { font-weight: 700; font-size: 13px; }
+.tg-line { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 2px 0 6px; }
+.tg-pill { font-size: 11px; line-height: 1.4; padding: 1px 7px; border-radius: 999px; background: var(--accent-dim); color: var(--text); border: 1px solid var(--border); }
+.tg-pill.man { border-color: var(--orange); }
+.tg-pill.man::before { content: "✋ "; }
+.tg-pill.free { background: var(--purple-dim); }
+.tg-empty { font-size: 11px; color: var(--text-muted); }
+.tg-edit-btn { margin-left: auto; font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--text-dim); cursor: pointer; }
+.tg-edit-btn:hover { border-color: var(--accent); color: var(--text); }
+.tg-editor { border: 1px solid var(--accent); border-radius: var(--radius-sm); padding: 8px; margin-bottom: 6px; display: flex; flex-direction: column; gap: 8px; background: var(--bg-panel); }
+.tg-ed-h { display: flex; align-items: center; gap: 6px; font-size: 12px; margin-bottom: 4px; }
+.tg-ed-h span { color: var(--text-dim); font-size: 11px; }
+.tg-mini { margin-left: auto; font-size: 11px; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--orange); cursor: pointer; }
+.tg-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.tg-chip { font-size: 12px; min-height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text); cursor: pointer; }
+.tg-chip.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
+.tg-input { font-size: 12px; min-height: 28px; width: 150px; border-radius: 999px; padding: 0 10px; }
+.tg-batch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--orange-dim); border: 1px solid var(--orange); font-size: 13px; }
+.photo-card.tg-selected { outline: 3px solid var(--orange); outline-offset: -3px; }
+.tg-check { position: absolute; top: 6px; left: 6px; width: 24px; height: 24px; border-radius: 50%; border: 2px solid #fff; background: rgba(0, 0, 0, .35); color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center; font-size: 14px; z-index: 3; pointer-events: none; }
+.photo-card.tg-selected .tg-check { background: var(--orange); border-color: var(--orange); }
+.tg-setup { margin: 8px 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-panel); display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.tg-setup-h { font-weight: 700; font-size: 12px; color: var(--text-dim); margin-top: 4px; }
+.tg-setrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cm-clip-tags { margin-top: 4px; }
+.cm-clip-tags .tg-editor { margin-top: 4px; }
+.cp-card-tags { display: block; font-size: 11px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
