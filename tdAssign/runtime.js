@@ -164,6 +164,17 @@
     return `${f(d1)} – ${f(d2)}`;
   }
 
+  /* ---------------- v22 合作格：同一 jt 的分擔單位合併顯示 ---------------- */
+  const jtTagOf = (s, ctx) => (s && s.joint && !s.cancel && typeof ctx.jtTag === 'function' ? ctx.jtTag(s) : '');
+  function jtUnitOf(x, ctx) { return typeof ctx.jtUnit === 'function' ? ctx.jtUnit(x) : (x.area || ''); }
+  // 該單位的帶隊者（小組長／主廚）：有組別者取組長，否則取名單中符合資格的人
+  function jtUnitLead(x, ctx) {
+    if (!ctx.E.needsLead(x)) return '';
+    if (x.groupKey) { const l = ctx.groupLead(x.groupKey); return l ? l.n : ''; }
+    return effectiveSlotCrew(x.id, ctx).filter((c) => ctx.E.canLead(c.p, x)).map((c) => c.p.n).join('、');
+  }
+  // 同 jt 分擔單位（含自己），非合作回 [s]
+  const jtParts = (s, ctx) => (s && s.joint ? ctx.E.jointParts(ctx.M, s) : [s]);
   function effectiveSlotCrew(sid, ctx) {
     const M = ctx.M;
     const s = M && M.byId[sid];
@@ -485,7 +496,7 @@
       const w3 = Math.max(0, 100 - w1 - w2);
       return `<a class="row" href="#/m5/${h(s.id)}">
         <div class="row-h">
-          <div><span class="num small">${h(ctx.E.fmtD(s.d))} ${h(ctx.WD[s.wd])}</span> <b>${h(s.label || s.cat)}</b> ${ctx.tag('no', s.area)}</div>
+          <div><span class="num small">${h(ctx.E.fmtD(s.d))} ${h(ctx.WD[s.wd])}</span> <b>${h(s.label || s.cat)}</b> ${ctx.tag('no', s.area)}${jtTagOf(s, ctx)}</div>
           <span class="num small ${st.ok < st.need ? 't-warn' : 't-ok'}">${st.ok}／${st.need}</span>
         </div>
         <div class="rt-bar" aria-label="已確認 ${st.ok}、未回覆 ${st.wait}、請假 ${st.no}">
@@ -938,6 +949,7 @@
       <div class="kv-row"><b>出席狀態</b><span>${stTag} ${isSub ? `<span class="small t-ok">感謝您協助代班！</span>` : ''}</span></div>
       <div class="kv-row"><b>交通安排</b><span>${h(transTxt)} <a class="small" href="#/m9/${h(nextSlot.id)}">填寫／更改 (M9)</a></span></div>
       ${leadP ? `<div class="kv-row"><b>帶隊幹部</b><span>${h(leadP.n)}（${h(nextSlot.area)}）</span></div>` : ''}
+      ${nextSlot.joint && !nextSlot.cancel ? `<div class="kv-row"><b>合作單位</b><span>${jtParts(nextSlot, ctx).map((x) => `${h(jtUnitOf(x, ctx))}${jtUnitLead(x, ctx) ? '（' + h(jtUnitLead(x, ctx)) + '）' : ''}`).join('＋')}</span></div>` : ''}
       <div class="acts" style="margin-top:4px">
         <button type="button" class="btn sm ${myRv && myRv.st === 'ok' ? 'pri' : 'pri-out'}" data-act="rt-rsvp" data-sid="${h(nextSlot.id)}" data-pid="${p.id}" data-st="ok">${myRv && myRv.st === 'ok' ? '✓ 我會到' : '我會到'}</button>
         <a class="btn sm ${myRv && myRv.st === 'no' ? 'warn' : ''}" href="#/m2/${h(nextSlot.id)}?pid=${p.id}">無法出席 (M2)</a>
@@ -1014,7 +1026,7 @@
       <div class="page-head">
         <div>
           <div class="muted small">M2 無法出席回報 · <b>${h(p.n)}</b></div>
-          <h1>${h(ctx.dLabel(s))} ${h(s.label || s.cat)}</h1>
+          <h1>${h(ctx.dLabel(s))} ${h(s.label || s.cat)}</h1>${jtTagOf(s, ctx)}
         </div>
         <a class="btn" href="#/my">← 回我的服務</a>
       </div>
@@ -1111,7 +1123,7 @@
       <div class="page-head">
         <div>
           <div class="muted small">M3 小組長現場作業 · <span class="c-${h(s.area)}">${h(s.area)}</span></div>
-          <h1>當日點名與服務後回饋</h1>
+          <h1>當日點名與服務後回饋</h1>${jtTagOf(s, ctx)}
         </div>
         <div class="acts">
           <a class="btn blue-out" href="#/m10/${h(s.id)}">車輛安排 (M10)</a>
@@ -1159,6 +1171,8 @@
     const wEnd = addDays(w0, 6);
     const live = liveSlotsSorted(ctx);
     const evs = live.filter((s) => s.d >= w0 && s.d <= wEnd);
+    const jtSeen = new Set();
+    const evRows = evs.filter((s) => { if (!s.joint) return true; const k = s.jt + '|' + s.d; if (jtSeen.has(k)) return false; jtSeen.add(k); return true; });
     const pinned = Object.values(ctx.D().bulletins || {}).find((b) => b && b.tab === '公告' && b.pin)
       || DEFAULT_GUIDES[0];
 
@@ -1192,16 +1206,25 @@
       <div class="split-grid">
         <div class="split-main">
           <section class="card">
-            <div class="row-h"><h2>本週場次（${evs.length} 場）</h2><span class="muted small">點任一場次查看名單、車次與筆記</span></div>
+            <div class="row-h"><h2>本週場次（${evRows.length} 場）</h2><span class="muted small">點任一場次查看名單、車次與筆記</span></div>
             <div class="list">
-              ${evs.map((s) => {
-                const st = slotRsvpStats(s.id, ctx);
+              ${evRows.map((s) => {
+                // v22：合作格的各分擔單位合併為一筆，逐單位列出帶隊者與名單進度
+                const parts = jtParts(s, ctx), sts = parts.map((x) => slotRsvpStats(x.id, ctx));
+                const st = { crew: [].concat(...sts.map((x) => x.crew)), need: sts.reduce((t, x) => t + x.need, 0), ok: sts.reduce((t, x) => t + x.ok, 0), no: sts.reduce((t, x) => t + x.no, 0), carMiss: sts.reduce((t, x) => t + x.carMiss, 0), leadConfirmed: sts.every((x) => x.leadConfirmed) };
                 const leadP = s.groupKey ? ctx.groupLead(s.groupKey) : null;
                 const avail = st.crew.length - st.no;
                 let badge = ctx.tag('ok', '人齊');
                 if (st.carMiss > 0) badge = ctx.tag('bad', '交通未定');
                 else if (avail < st.need) badge = ctx.tag('wn', `缺 ${st.need - avail}`);
                 else if (!st.leadConfirmed) badge = ctx.tag('wn', '帶隊待覆');
+                if (parts.length > 1) {
+                  return `<a class="row" href="#/m5/${h(s.id)}">
+                  <div class="row-h"><div><span class="num small">${h(ctx.E.fmtD(s.d))}（${h(ctx.WD[s.wd])}）</span> <b>${h(s.label || s.cat)}</b> ${ctx.tag('jt', '合作：' + parts.map((x) => jtUnitOf(x, ctx)).join('＋'))}</div>${badge}</div>
+                  ${parts.map((x, i) => `<div class="muted small"><b class="c-${h(x.area)}">${h(jtUnitOf(x, ctx))}</b>${jtUnitLead(x, ctx) ? ` · 帶隊 ${h(jtUnitLead(x, ctx))}` : ''} · 應排 ${sts[i].need} 人 · 已排 ${sts[i].crew.length} 人（已覆 ${sts[i].ok}）</div>`).join('')}
+                  <div class="muted small">合計 應排 ${st.need} 人 · 已排 ${st.crew.length} 人</div>
+                </a>`;
+                }
                 return `<a class="row" href="#/m5/${h(s.id)}">
                   <div class="row-h"><div><span class="num small">${h(ctx.E.fmtD(s.d))}（${h(ctx.WD[s.wd])}）</span> <b>${h(s.label || s.cat)}</b></div>${badge}</div>
                   <div class="muted small">${leadP ? `帶隊 ${h(leadP.n)} · ` : ''}應排 ${st.need} 人 · 已排 ${st.crew.length} 人（已覆 ${st.ok}） · <b class="c-${h(s.area)}">${h(s.area)}</b></div>
@@ -1242,6 +1265,7 @@
     return `【天達堂服務通知】${ctx.dLabel(s)} ${s.label || s.cat}${s.loc ? ' · ' + s.loc : ''}\n`
       + `負責單位：${s.area}${leadP ? ' · 帶隊：' + leadP.n : ''}\n`
       + `名單（${crew.length} 人）：${crew.map((x) => x.p.n + (x.isSub ? `(代${x.origName})` : '')).join('、') || '待排'}\n`
+      + (s.joint && !s.cancel ? '【合作單位】\n' + jtParts(s, ctx).filter((x) => x.id !== s.id).map((x) => { const cx = effectiveSlotCrew(x.id, ctx); return `${jtUnitOf(x, ctx)}${jtUnitLead(x, ctx) ? ' · 帶隊：' + jtUnitLead(x, ctx) : ''}（${cx.length} 人）：${cx.map((c) => c.p.n).join('、') || '待排'}`; }).join('\n') + '\n' : '')
       + carLines;
   }
 
@@ -1274,10 +1298,20 @@
         return x.p.n;
       });
       lines.push([`${s.cat} 名單（${crew.length} 人）`, names.join('、') || '尚未排入人員']);
+      if (s.joint && !s.cancel) {
+        // v22 合作格：並列各分擔單位的帶隊者與名單（唯讀）
+        const jp = jtParts(s, ctx);
+        lines.push(['合作單位', jp.map((x) => jtUnitOf(x, ctx)).join('＋') + `（合計 ${jp.reduce((t, x) => t + effectiveSlotCrew(x.id, ctx).length, 0)}／${jp.reduce((t, x) => t + ctx.E.slotNeed(ctx.M, x), 0)} 人）`]);
+        for (const x of jp) {
+          if (x.id === s.id) continue;
+          const cx = effectiveSlotCrew(x.id, ctx), ld = jtUnitLead(x, ctx);
+          lines.push([`${jtUnitOf(x, ctx)}${ld ? ' · 帶隊 ' + ld : ''}（${cx.length} 人）`, cx.map((c) => c.p.n + (c.isSub ? `(代${c.origName})` : '')).join('、') || '尚未排入人員']);
+        }
+      }
       tabBody = lines.map(([k, v]) => `<div class="kv-row"><b>${h(k)}</b><span>${h(v)}</span></div>`).join('');
     } else if (RUI.m5Tab === '依區域') {
       const byArea = new Map();
-      for (const x of crew) {
+      for (const x of (s.joint && !s.cancel ? [].concat(...jtParts(s, ctx).map((y) => effectiveSlotCrew(y.id, ctx))) : crew)) {
         const a = x.p.a || s.area;
         if (!byArea.has(a)) byArea.set(a, []);
         byArea.get(a).push(x.p.n + (x.isSub ? '(代班)' : ''));
@@ -1362,7 +1396,7 @@
         const leadP = s.groupKey ? ctx.groupLead(s.groupKey) : null;
         return `<a class="row" href="#/m5/${h(s.id)}">
           <div class="row-h"><b>${h(ctx.dLabel(s))} ${h(s.label || s.cat)}</b><b class="c-${h(s.area)}">${h(s.area)}</b></div>
-          <div class="muted small">${h(s.cat)} · 已排 ${ctx.M.asg[s.id].p.length}／${ctx.E.slotNeed(ctx.M, s)}${leadP ? ' · 帶隊 ' + h(leadP.n) : ''}</div>
+          <div class="muted small">${h(s.cat)} · 已排 ${ctx.M.asg[s.id].p.length}／${ctx.E.slotNeed(ctx.M, s)}${leadP ? ' · 帶隊 ' + h(leadP.n) : ''}${s.joint && !s.cancel ? ' · ' + jtTagOf(s, ctx) : ''}</div>
         </a>`;
       }).join('') || '<div class="empty">找不到符合的服務工作。</div>';
     }
@@ -1565,7 +1599,7 @@
 
     return `${ctx.wsHeader('R', 'm9', area)}<main class="wide-main">
       <div class="page-head">
-        <div><div class="muted small">M9 共乘與交通登記 · ${h(p.n)}</div><h1>${h(ctx.dLabel(s))} ${h(s.label || s.cat)}</h1></div>
+        <div><div class="muted small">M9 共乘與交通登記 · ${h(p.n)}</div><h1>${h(ctx.dLabel(s))} ${h(s.label || s.cat)}</h1>${jtTagOf(s, ctx)}</div>
         <a class="btn" href="#/my">← 回我的服務</a>
       </div>
       ${cp.mode === 'offline' ? '<section class="card warnbox"><b>本場目前設定為「小組線下安排交通」</b><div class="muted small">若小組長已電話或群組統一通知上車點，可不必在此填寫。</div></section>' : ''}
@@ -1619,7 +1653,7 @@
 
     return `${ctx.wsHeader('R', 'm10', area)}<main class="wide-main">
       <div class="page-head">
-        <div><div class="muted small">M10 小組長車輛安排 · <span class="c-${h(s.area)}">${h(s.area)}</span></div><h1>${h(ctx.dLabel(s))} ${h(s.label || s.cat)}</h1></div>
+        <div><div class="muted small">M10 小組長車輛安排 · <span class="c-${h(s.area)}">${h(s.area)}</span></div><h1>${h(ctx.dLabel(s))} ${h(s.label || s.cat)}</h1>${jtTagOf(s, ctx)}</div>
         <div class="acts">
           <button type="button" class="btn pri-out" data-act="rt-m10-temp-toggle">＋ 加臨時司機</button>
           <button type="button" class="btn pri" data-act="rt-m10-copy" data-sid="${h(s.id)}">複製車次表</button>
@@ -1720,7 +1754,7 @@
     return `${ctx.wsHeader('R', 'm11', s.area)}<main class="wide-main">
       ${!ctx.me() ? '<section class="card warnbox"><b>您目前尚未登入</b><div class="muted small">臨時司機請先使用 LINE 或 Google 登入後，即可確認或管理車上乘客。</div><a class="btn sm pri" href="#/login">前往登入 →</a></section>' : ''}
       <div class="page-head">
-        <div><div class="muted small">M11 司機專區 · ${h(car.driverName)}</div><h1>${h(ctx.dLabel(s))} ${h(s.label || s.cat)}</h1></div>
+        <div><div class="muted small">M11 司機專區 · ${h(car.driverName)}</div><h1>${h(ctx.dLabel(s))} ${h(s.label || s.cat)}</h1>${jtTagOf(s, ctx)}</div>
         <div class="acts"><a class="btn" href="#/m10/${h(s.id)}">車輛總覽 (M10)</a><a class="btn" href="#/my">回我的服務</a></div>
       </div>
 

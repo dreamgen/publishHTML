@@ -49,6 +49,12 @@
           },
           "note": {
             ".validate": "newData.isString() && newData.val().length <= 300"
+          },
+          "need": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 200"
+          },
+          "jt": {
+            ".validate": "newData.isString() && newData.val().length <= 24 && newData.val().matches(/^[A-Za-z0-9_]*$/)"
           }
         }
       },
@@ -56,7 +62,10 @@
         ".read": true,
         "$sid": {
           ".write": "auth != null && (root.child('td116/admins/' + auth.uid).exists() || root.child('td116/sysadmins/' + auth.uid).exists())",
-          ".validate": "($sid.beginsWith('EX_') && $sid.matches(/^EX_[A-Za-z0-9_]+$/) && $sid.length <= 23) && newData.child('id').val() === $sid && newData.child('d').isString() && newData.child('area').isString() && newData.child('area').val().length <= 10"
+          ".validate": "($sid.beginsWith('EX_') && $sid.matches(/^EX_[A-Za-z0-9_]+$/) && $sid.length <= 23) && newData.child('id').val() === $sid && newData.child('d').isString() && newData.child('area').isString() && newData.child('area').val().length <= 10",
+          "jt": {
+            ".validate": "newData.isString() && newData.val().length <= 24 && newData.val().matches(/^[A-Za-z0-9_]*$/)"
+          }
         }
       },
       "acks": {
@@ -118,7 +127,7 @@
         ".read": true,
         "$sid": {
           "$pid": {
-            ".write": "auth != null && ((root.child('td116/admins/' + auth.uid).exists() || root.child('td116/sysadmins/' + auth.uid).exists()) || (root.child('td116/members/' + root.child('td116/acl/s/' + $sid + '/a').val() + '/' + auth.uid).child('status').val() === 'ok' && (!root.child('td116/members/' + root.child('td116/acl/s/' + $sid + '/a').val() + '/' + auth.uid).child('scope').exists() || root.child('td116/members/' + root.child('td116/acl/s/' + $sid + '/a').val() + '/' + auth.uid).child('scope/' + 'jz').val() === true))) && (data.child('pre').val() !== true || !newData.exists() || newData.child('pre').val() === true || (root.child('td116/members/' + root.child('td116/acl/s/' + $sid + '/a').val() + '/' + auth.uid).child('status').val() === 'ok' && root.child('td116/members/' + root.child('td116/acl/s/' + $sid + '/a').val() + '/' + auth.uid).child('role').val() === 'lead') || ((root.child('td116/admins/' + auth.uid).exists() || root.child('td116/sysadmins/' + auth.uid).exists()) && (root.child('td116/acl/s/' + $sid + '/a').val() !== '松山' && root.child('td116/acl/s/' + $sid + '/a').val() !== '三重' && root.child('td116/acl/s/' + $sid + '/a').val() !== '瑞芳' && root.child('td116/acl/s/' + $sid + '/a').val() !== '內湖' && root.child('td116/acl/s/' + $sid + '/a').val() !== '基隆' && root.child('td116/acl/s/' + $sid + '/a').val() !== '新莊')))",
+            ".write": "auth != null && ((root.child('td116/admins/' + auth.uid).exists() || root.child('td116/sysadmins/' + auth.uid).exists()) || (root.child('td116/members/' + root.child('td116/acl/s/' + $sid + '/a').val() + '/' + auth.uid).child('status').val() === 'ok' && (!root.child('td116/members/' + root.child('td116/acl/s/' + $sid + '/a').val() + '/' + auth.uid).child('scope').exists() || root.child('td116/members/' + root.child('td116/acl/s/' + $sid + '/a').val() + '/' + auth.uid).child('scope/' + 'jz').val() === true))) && (data.child('pre').val() !== true || !newData.exists() || newData.child('pre').val() === true || (root.child('td116/members/' + root.child('td116/acl/s/' + $sid + '/a').val() + '/' + auth.uid).child('status').val() === 'ok' && root.child('td116/members/' + root.child('td116/acl/s/' + $sid + '/a').val() + '/' + auth.uid).child('role').val() === 'lead') || ((root.child('td116/admins/' + auth.uid).exists() || root.child('td116/sysadmins/' + auth.uid).exists()) && (root.child('td116/acl/s/' + $sid + '/a').val() !== '松山' && root.child('td116/acl/s/' + $sid + '/a').val() !== '三重' && root.child('td116/acl/s/' + $sid + '/a').val() !== '瑞芳' && root.child('td116/acl/s/' + $sid + '/a').val() !== '內湖' && root.child('td116/acl/s/' + $sid + '/a').val() !== '基隆' && root.child('td116/acl/s/' + $sid + '/a').val() !== '新莊'))) || (auth != null && ((newData.child('help').isString() && (!data.exists() || data.child('help').val() === newData.child('help').val()) && !newData.child('pre').exists() && root.child('td116/acl/s/' + $sid + '/j/' + newData.child('help').val()).val() === true && root.child('td116/jtReq/' + $sid + '/' + newData.child('help').val() + '/st').val() === 'open' && root.child('td116/acl/p/' + $pid).val() === newData.child('help').val() && root.child('td116/members/' + newData.child('help').val() + '/' + auth.uid).child('status').val() === 'ok') || (!newData.exists() && data.child('help').isString() && root.child('td116/acl/s/' + $sid + '/j/' + data.child('help').val()).val() === true && root.child('td116/acl/p/' + $pid).val() === data.child('help').val() && root.child('td116/members/' + data.child('help').val() + '/' + auth.uid).child('status').val() === 'ok')))",
             ".validate": "($pid.matches(/^[0-9]+$/) && $pid.length >= 1 && $pid.length <= 9) && newData.hasChildren(['by','at']) && newData.child('by').isString() && newData.child('by').val().length <= 128 && newData.child('at').isNumber()",
             "by": {
               ".validate": "newData.isString()"
@@ -140,6 +149,9 @@
             },
             "byAuto": {
               ".validate": "newData.isString() && newData.val().length <= 4"
+            },
+            "help": {
+              ".validate": "newData.isString() && (newData.val() === '松山' || newData.val() === '三重' || newData.val() === '瑞芳' || newData.val() === '內湖' || newData.val() === '基隆' || newData.val() === '新莊')"
             },
             "$other": {
               ".validate": false
@@ -619,6 +631,24 @@
           "$nid": {
             ".write": "auth != null && ((!data.exists() && newData.child('uid').val() === auth.uid) || root.child('td116/admins/' + auth.uid).exists() || root.child('td116/sysadmins/' + auth.uid).exists())",
             ".validate": "($nid.matches(/^[A-Za-z0-9_]+$/) && $nid.length >= 1 && $nid.length <= 24) && newData.child('text').isString() && newData.child('text').val().length >= 1 && newData.child('text').val().length <= 500 && newData.child('who').isString() && newData.child('who').val().length <= 40 && newData.child('at').isNumber()"
+          }
+        }
+      },
+      "jtReq": {
+        ".read": true,
+        "$sid": {
+          ".validate": "($sid.matches(/^[A-Za-z0-9_]+$/) && $sid.length >= 1 && $sid.length <= 24)",
+          "$area": {
+            ".write": "auth != null && ((root.child('td116/admins/' + auth.uid).exists() || root.child('td116/sysadmins/' + auth.uid).exists()) || (root.child('td116/members/' + root.child('td116/acl/s/' + $sid + '/a').val() + '/' + auth.uid).child('status').val() === 'ok' && root.child('td116/acl/s/' + $sid + '/j/' + $area).val() === true && (!newData.exists() || (newData.child('from').val() === root.child('td116/acl/s/' + $sid + '/a').val() && (newData.child('uid').val() === auth.uid || newData.child('uid').val() === data.child('uid').val())))) || (root.child('td116/members/' + $area + '/' + auth.uid).child('status').val() === 'ok' && data.exists() && newData.exists() && data.child('st').val() === 'open' && newData.child('st').val() === 'done' && newData.child('n').val() === data.child('n').val() && newData.child('from').val() === data.child('from').val() && newData.child('uid').val() === data.child('uid').val() && newData.child('name').val() === data.child('name').val() && newData.child('at').val() === data.child('at').val() && newData.child('msg').val() === data.child('msg').val()))",
+            ".validate": "($area === '松山' || $area === '三重' || $area === '瑞芳' || $area === '內湖' || $area === '基隆' || $area === '新莊') && newData.hasChildren(['n','from','uid','name','at','st'])",
+            "n": { ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 50" },
+            "from": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 10" },
+            "uid": { ".validate": "newData.isString() && newData.val().length <= 128" },
+            "name": { ".validate": "newData.isString() && newData.val().length <= 40" },
+            "at": { ".validate": "newData.isNumber()" },
+            "st": { ".validate": "newData.val() === 'open' || newData.val() === 'done'" },
+            "msg": { ".validate": "newData.isString() && newData.val().length <= 200" },
+            "$other": { ".validate": false }
           }
         }
       },

@@ -29,7 +29,7 @@
 (function () {
   'use strict';
   const CFG = window.TD_CONFIG || {};
-  const TOP = ['meta', 'groups', 'groupMeta', 'assign', 'edits', 'extra', 'areas', 'members', 'sysadmins', 'admins', 'sched', 'leads', 'users', 'addedPeople', 'pov', 'acks', 'coord', 'proposals', 'nominations', 'supportReq', 'rules', 'log', 'presence', 'acl', 'config', 'rsvp', 'rsvpNote', 'checkin', 'feedback', 'carpool', 'changes', 'review', 'dispatch', 'slotNotes', 'bulletins'];
+  const TOP = ['meta', 'groups', 'groupMeta', 'assign', 'edits', 'extra', 'areas', 'members', 'sysadmins', 'admins', 'sched', 'leads', 'users', 'addedPeople', 'pov', 'acks', 'coord', 'proposals', 'nominations', 'supportReq', 'rules', 'log', 'presence', 'acl', 'config', 'rsvp', 'rsvpNote', 'checkin', 'feedback', 'carpool', 'changes', 'review', 'dispatch', 'slotNotes', 'bulletins', 'jtReq'];
   // 只有登入且有權限才讀得到的節點：讀取被拒或登出時要清掉，也不寫進本機快取（P-01）
   const PRIVATE = new Set(['pov', 'users', 'sysadmins', 'admins', 'sched', 'leads', 'rsvpNote']);
   const NO_CACHE = ['pov', 'users', 'rsvpNote'];

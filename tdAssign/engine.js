@@ -189,6 +189,50 @@ window.TDEngine = function (BASE) {
     return [];
   }
 
+  /* ---------- v22 合作格（joint slots） ----------
+   * 一個分擔單位＝一個 slot；同一 jt 且未取消的 slot ≥2 格即為合作。
+   * 預設 jt：'J_' + discSlotId + '_' + 類別族代碼（交通不推導；discSlotId 不可靠，交通全部共用）。 */
+  const JT_FAMILY = {
+    廚務: 'cook', 會館輪廚: 'cook', 環境整理: 'env', 服務: 'srv', 禮節: 'lj', 洗碗: 'wash',
+    忠恕平日: 'jzw', 忠恕週六: 'jzs', 忠恕週日: 'jzu', 大典前晚: 'eve', 協辦: 'ex'
+  };
+  const BASE_BY_ID = {};
+  BASE.slots.forEach(b => { BASE_BY_ID[b.id] = b; });
+  function defaultJtKey(b) {
+    if (!b || b.cat === '交通' || !b.discSlotId || !JT_FAMILY[b.cat]) return '';
+    return ('J_' + b.discSlotId + '_' + JT_FAMILY[b.cat]).replace(/[^A-Za-z0-9_]/g, '_');
+  }
+  // 計數鍵另含日期：同 discSlotId＋同 d＋同類別族才算（目前資料中 discSlotId 不跨日，jt 本身不含日期）
+  function defaultJtCountKey(b) { const k = defaultJtKey(b); return k ? k + '|' + b.d : ''; }
+  function jointParts(M, s) {
+    if (!s || !s.joint) return s ? [s] : [];
+    return (s.jointIds || [s.id]).map(id => M.byId[id]).filter(Boolean);
+  }
+  function jointAreas(M, s) {
+    const out = [];
+    for (const x of jointParts(M, s)) if (x.area && !out.includes(x.area)) out.push(x.area);
+    return out;
+  }
+  function jointUnitLabel(x) {
+    if (isCookSlot(x)) return (x.grp === '機動' || x.area === '機動' ? '機動組' : (x.grp ? x.grp + '組' : '')) + '（' + (x.area || '') + '）';
+    return x.area || '';
+  }
+  function jointLabel(M, s) {
+    if (!s) return '';
+    if (!s.joint) return s.area || '';
+    const parts = jointParts(M, s);
+    if (parts.every(isCookSlot)) return parts.map(jointUnitLabel).join('＋');
+    return jointAreas(M, s).join('＋');
+  }
+  function newJointId(sid) { return ('J' + String(sid || '')).replace(/[^A-Za-z0-9_]/g, '_').slice(0, 24); }
+  function splitNeed(total, n) {
+    total = Math.max(0, Math.floor(+total || 0)); n = Math.max(1, Math.floor(+n || 1));
+    const base = Math.floor(total / n), r = total - base * n, out = [];
+    for (let i = 0; i < n; i++) out.push(base + (i < r ? 1 : 0));
+    return out;
+  }
+  function shareOf(s) { const v = s ? +s.share : NaN; return isFinite(v) && s.share !== '' && s.share !== null ? v : 1; }
+
   /* ---------- 建立工作模型 ---------- */
   function buildModel() {
     const R = st.rules;
@@ -251,11 +295,49 @@ window.TDEngine = function (BASE) {
       }
       s.weekday = s.wdays > 0;
       s.groupKey = resolveSlotGroupKey(s);
+      // v22 合作鍵：edits.jt（空字串＝解除）＞ extra 自帶 jt ＞ 預設推導（見下方 defaultJt）
+      const isExtra = !BASE_BY_ID[b.id];
+      s.jt = ed.jt !== undefined && ed.jt !== null ? String(ed.jt) : (isExtra && b.jt ? String(b.jt) : '');
+      s._jtFixed = (ed.jt !== undefined && ed.jt !== null) || isExtra;
       slots.push(s);
+    }
+    // 預設推導：只看基準 slot（非交通），同 discSlotId＋同 d＋同類別族 有 2 格以上
+    const djt = {};
+    for (const b of BASE.slots) {
+      const k = defaultJtCountKey(b);
+      if (k) djt[k] = (djt[k] || 0) + 1;
+    }
+    for (const s of slots) {
+      if (s._jtFixed) continue;
+      const b = BASE_BY_ID[s.id];
+      const k = b ? defaultJtCountKey(b) : '';
+      if (k && djt[k] >= 2) s.jt = defaultJtKey(b);
     }
     slots.sort((a, b) => a.ds - b.ds || CATS.indexOf(a.cat) - CATS.indexOf(b.cat) || a.id.localeCompare(b.id));
     const byId = {};
     slots.forEach(s => { byId[s.id] = s; });
+
+    // v22 合作分組（只算未取消）；share 依名額比例（廚務合作每組 1；非合作一律 1）
+    const joints = {};
+    for (const s of slots) {
+      delete s._jtFixed;
+      s.joint = false; s.jointIds = [s.id]; s.share = 1;
+      if (s.cancel || !s.jt) continue;
+      (joints[s.jt] = joints[s.jt] || []).push(s);
+    }
+    for (const k in joints) {
+      const G = joints[k];
+      if (G.length < 2) { delete joints[k]; continue; }
+      G.sort((a, b) => (BASE_BY_ID[a.id] ? 0 : 1) - (BASE_BY_ID[b.id] ? 0 : 1) || a.ds - b.ds || a.id.localeCompare(b.id));
+      const ids = G.map(s => s.id);
+      const tot = G.reduce((t, s) => t + (+s.need || 0), 0);
+      for (const s of G) {
+        s.joint = true;
+        s.jointIds = ids.slice();
+        s.share = isCookSlot(s) ? 1 : (tot > 0 ? (+s.need || 0) / tot : 1 / G.length);
+      }
+      joints[k] = ids;
+    }
 
     const aff = {};
     for (const [a, b, v] of BASE.aff) {
@@ -281,7 +363,7 @@ window.TDEngine = function (BASE) {
       }
     }
 
-    const M = { R, slots, byId, people, pById, aff, asg, holidays, personGroups };
+    const M = { R, slots, byId, people, pById, aff, asg, holidays, personGroups, joints };
     M.personSlots = {};
     for (const s of slots) {
       if (s.cancel) continue;
@@ -453,7 +535,8 @@ window.TDEngine = function (BASE) {
     // P9 跨區 / P10 專長
     const pGroups = M.personGroups[p.id] || [];
     for (const s of list) {
-      if (!SPECIAL_AREAS.includes(s.area) && !isCookSlot(s) && p.a !== s.area) {
+      // 合作格：人員屬於任一分擔單位的區（含請合作區補充進來的人）不算跨區
+      if (!SPECIAL_AREAS.includes(s.area) && !isCookSlot(s) && p.a !== s.area && !(s.joint && jointAreas(M, s).includes(p.a))) {
         add('P9', S.P9, [s], `${p.n}（${p.a}）支援 ${s.area} ${s.cat}`);
       }
       let mm = '';
@@ -599,7 +682,7 @@ window.TDEngine = function (BASE) {
     const big = AREAS.filter(a => !wOnly.includes(a));
     const cnt = {};
     big.forEach(a => { cnt[a] = 0; });
-    for (const s of dist) if ((s.cat === '忠恕週六' || s.cat === '忠恕週日') && cnt[s.area] !== undefined) cnt[s.area] += (+s.share || 1);
+    for (const s of dist) if ((s.cat === '忠恕週六' || s.cat === '忠恕週日') && cnt[s.area] !== undefined) cnt[s.area] += shareOf(s); // 合作格依名額比例計
     const vals = Object.values(cnt), mx = Math.max(...vals), mn = Math.min(...vals);
     if (mx - mn > +P.jzDiff) {
       const hi = big.filter(a => cnt[a] === mx), lo = big.filter(a => cnt[a] === mn);
@@ -616,7 +699,7 @@ window.TDEngine = function (BASE) {
       out.push({ rule: 'P11', lvl: R.sev.P11, slots: [s.id], date: s.d, area: s.area, msg: `${s.area} ${s.cat}：已排 ${A.length} / 需要 ${need} 人` });
     }
     if (needsLead(s) && A.length && !A.some(id => canLead(M.pById[id], s)) && R.sev.P12 !== '關閉') {
-      out.push({ rule: 'P12', lvl: R.sev.P12, slots: [s.id], date: s.d, area: s.area, msg: `${s.area} ${s.cat}${s.grp ? ' ' + s.grp : ''}：沒有可帶隊的人` });
+      out.push({ rule: 'P12', lvl: R.sev.P12, slots: [s.id], date: s.d, area: s.area, msg: `${s.area} ${s.cat}${s.grp ? ' ' + s.grp : ''}：沒有可帶隊的人${s.joint ? '（合作：' + jointLabel(M, s) + '）' : ''}` });
     }
     return out;
   }
@@ -650,7 +733,7 @@ window.TDEngine = function (BASE) {
     let score = 100;
     score -= occN / Math.max(1, cap.ideal) * (+P.wLoad) * 3;
     score -= soft.length * (+P.wSoft);
-    if (!SPECIAL_AREAS.includes(s.area) && !isCookSlot(s) && p.a !== s.area) score -= +P.wCross;
+    if (!SPECIAL_AREAS.includes(s.area) && !isCookSlot(s) && p.a !== s.area && !jointAreas(M, s).includes(p.a)) score -= +P.wCross; // v22：合作區的人不扣跨區分
     if (soft.some(c => c.rule === 'P10')) score -= +P.wMismatch;
     if (p.src === 'N' || p.trainee) score -= +P.wNew;
     let affSum = 0; const mates = [];
@@ -737,7 +820,8 @@ window.TDEngine = function (BASE) {
   }
 
   /* ---------- 各區負擔統計（年度總表、改派試算、協調說明共用） ----------
-   * 次數依 share 計（聯合勤務各算 0.5）；需求人次用各格自己的 need（聯合格已各自分配人數，不再乘 share）。
+   * 次數依 share 計（v22：合作格次數依名額比例計，例 4/7、3/7；廚務合作每組 1；非合作 1）；
+   * 需求人次用各格自己的 need（合作格已各自分配名額，不再乘 share）。
    * 人均需求＝需求人次／該區可排人數（不含不再排班）；負擔比＝人均需求／六區平均（1.00＝和平均一樣）。 */
   function areaLoad(M, opt) {
     opt = opt || {};
@@ -749,7 +833,7 @@ window.TDEngine = function (BASE) {
     for (const s of M.slots) {
       if (s.cancel || !s.area || !rows[s.area]) continue;
       if (opt.filter && !opt.filter(s)) continue;
-      const o = rows[s.area], sh = +s.share || 1;
+      const o = rows[s.area], sh = shareOf(s);
       if (isCookSlot(s)) o.cook += sh;
       else if (s.cat === '環境整理' || s.cat === '服務') o.srv += sh;
       else if (s.cat === '禮節') o.lj += sh;
@@ -778,7 +862,7 @@ window.TDEngine = function (BASE) {
 
   /** 某一格由 from 改派到 to 後，兩區的負擔變化（不重建模型，直接加減） */
   function areaLoadShift(L, s, M, to) {
-    const from = s.area, n = slotNeed(M, s), sh = +s.share || 1;
+    const from = s.area, n = slotNeed(M, s), sh = shareOf(s); // 次數依名額比例計
     const one = (a, sign) => {
       const o = L.rows[a];
       if (!o) return null;
@@ -805,7 +889,8 @@ window.TDEngine = function (BASE) {
     isCookSlot, isCookPerson, isHeadCook, jobClass, canLead, needsLead, slotNeed, capOf, occasions,
     personIssues, areaIssues, slotIssues, issueKey, normAckKey, allIssues,
     evalCandidate, poolFor, rankCandidates, assignToModel, autoSchedule,
-    areaLoad, areaLoadShift
+    areaLoad, areaLoadShift,
+    jointParts, jointAreas, jointLabel, newJointId, splitNeed
   };
 };
 if (typeof module !== 'undefined') module.exports = window.TDEngine;

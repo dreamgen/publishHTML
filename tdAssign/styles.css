@@ -1156,3 +1156,24 @@ html.large-mode .rt-step { font-size: 17px; }
 @media print {
   .phase-preview, .undo-strip, .fam-pills, .sys-global-bar, .sys-add-area, .rt-step-grid { display: none !important; }
 }
+
+/* v22 合作格 */
+.tag.jt { background: var(--info-soft); color: var(--info); border: 1px solid color-mix(in srgb, var(--info) 35%, transparent); }
+.jt-inline { font-size: 12px; font-weight: 700; color: var(--info); background: var(--info-soft); border-radius: 6px; padding: 1px 6px; margin-left: 4px; white-space: nowrap; }
+.jt-box { border-left: 4px solid var(--info); display: flex; flex-direction: column; gap: 8px; }
+.jt-box h2 { margin: 0; }
+.jt-part { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); display: flex; flex-direction: column; gap: 4px; }
+.jt-names { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.jt-name { background: var(--sunk); border-radius: 6px; padding: 2px 8px; font-size: 13px; color: var(--ink); }
+.jt-name i { font-style: normal; font-size: 11px; font-weight: 700; margin-left: 4px; color: var(--info); }
+.jt-req-row { align-items: center; gap: 8px; flex-wrap: wrap; }
+.jt-req-form { display: flex; flex-direction: column; gap: 8px; border-top: 1px dashed var(--line); padding-top: 8px; }
+.jt-req-form input[readonly] { background: var(--sunk); color: var(--muted); }
+.jt-help { border-left: 4px solid var(--pre); background: var(--pre-soft); display: flex; flex-direction: column; gap: 8px; }
+.jt-help .small { color: var(--ink); }
+.jt-finder { border: 2px solid var(--pre); border-radius: 10px; padding: 10px; }
+.jt-remind { border-left: 4px solid var(--info); background: var(--info-soft); display: flex; flex-direction: column; gap: 6px; }
+.jt-rem-row { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px; background: var(--surface); color: var(--ink); text-decoration: none; border: 1px solid var(--line); }
+.jt-rem-row:hover, .jt-rem-row:focus-visible { border-color: var(--info); }
+.jt-rem-row b { font-weight: 700; }
+@media print { .jt-help, .jt-finder, .jt-req-form { display: none; } }

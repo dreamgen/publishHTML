@@ -1434,7 +1434,7 @@
    */
   function shiftPair(ctx, L, s, from, to) {
     const { E, M } = ctx;
-    const key = loadKeyOf(E, s), sh = +s.share || 1;
+    const key = loadKeyOf(E, s), sh = Number.isFinite(+s.share) ? +s.share : 1;
     const side = (a, o0, o1, dc) => ({
       area: a,
       perCap0: o0.perCap, perCap1: o1.perCap, ratio0: o0.ratio, ratio1: o1.ratio,
@@ -1487,7 +1487,7 @@
   /** 檢視器：改派參考（各候選區目前負擔、改派後變化、規則試算） */
   function renderAreaShiftTable(ctx, s, areaDelta) {
     const { E, M, esc } = ctx;
-    const opts = Object.keys(areaDelta);
+    const opts = jtFilterAreaOpts(ctx, s, Object.keys(areaDelta));
     if (opts.length < 2) return '';
     const L = E.areaLoad(M);
     const key = loadKeyOf(E, s);
@@ -1510,6 +1510,7 @@
       <div class="shift-h">${areaB(s.area)} <span class="small muted">目前負責${s.area !== baseArea ? `（原 ${esc(baseArea)}）` : ''}</span><span class="sp"></span>${s.area !== baseArea ? noteBtn(baseArea, s.area) : ''}</div>
       <div class="shift-d small num">${kLabel} ${fmtN(curO[key])} · 假日 ${fmtN(curO.hol)} · 平日 ${fmtN(curO.wk)} · 人均 ${fmt2(curO.perCap)}${fromAfter && fromAfter.perCap1 != null ? `（移出後 ${fmt2(fromAfter.perCap1)}）` : ''} · 比 <b class="${ratioCls(curO.ratio)}">${fmt2(curO.ratio)}</b></div>
     </div>`;
+    const jtLoad = s.joint ? `<div class="shift-row"><div class="shift-d small num"><b>合作各區目前負擔</b>（${kLabel}，依名額比例計）：${E.jointParts(M, s).map((x) => { const o = L.rows[x.area] || {}; return `${areaB(x.area)} ${fmtN(o[key])} 次 · 比 <span class="${ratioCls(o.ratio)}">${fmt2(o.ratio)}</span>`; }).join('　')}</div></div>` : '';
     const rows = cands.map((c) => {
       const B = c.p.B;
       return `<div class="shift-row${c === best ? ' best' : ''}">
@@ -1520,7 +1521,7 @@
     const note = CUI.a2.note && CUI.a2.note.sid === s.id ? CUI.a2.note : null;
     return `<div class="shift-ref">
       <div class="row-h"><b>改派參考：各區負擔</b><span class="small muted">六區平均人均 ${fmt2(L.avg)}</span></div>
-      <div class="shift-list">${curRow}${rows}</div>
+      <div class="shift-list">${curRow}${jtLoad}${rows}</div>
       <div class="small muted">「建議」依序比較：區層級違規最少、注意最少、改派後負擔比最低。按「說明」產生可貼到 LINE 或提案的協調說明。</div>
       ${note ? `<label class="small">協調說明（已複製，可再修改）<textarea id="a2NoteTxt" rows="7" readonly style="font-size:13px">${esc(note.text)}</textarea></label>
         <div class="acts"><button type="button" class="btn sm" data-act="a2-copy-note-again">再複製一次</button>
@@ -1658,7 +1659,8 @@
         <div class="num small">${esc(E.fmtD(s.d))}（${E.WD[s.wd]}）</div>
         <div><div style="font-weight:500">${esc(s.label || info.act || s.cat)}</div><div class="small muted">${esc(s.loc)}${s.edited ? ' · 已改派' : ''}</div></div>
         <div><b>${esc(s.cat)}</b>${s.grp ? ` <span class="small muted">${esc(s.grp)}</span>` : ''}</div>
-        <div class="${E.AREAS.includes(s.area) ? 'c-' + esc(s.area) : ''}" style="font-weight:700">${esc(s.area || '未定')}</div>
+        ${s.joint && !s.cancel ? `<div><span class="small muted">合作</span> ${E.jointParts(M, s).map((x) => x.id === s.id ? `<b class="${E.AREAS.includes(x.area) ? 'c-' + esc(x.area) : ''}">${esc(jtUnitText(E, x))}</b>` : `<span class="${E.AREAS.includes(x.area) ? 'c-' + esc(x.area) : ''}" style="opacity:.55">${esc(jtUnitText(E, x))}</span>`).join('＋')}</div>`
+        : `<div class="${E.AREAS.includes(s.area) ? 'c-' + esc(s.area) : ''}" style="font-weight:700">${esc(s.area || '未定')}</div>`}
         <div class="num small ${!s.cancel && got < need ? 't-bad' : ''}">${s.cancel ? '—' : `${got}／${need}`}</div>
         <div>${stTag} <span class="small muted">${esc(noteTxt.slice(0, 22))}${noteTxt.length > 22 ? '…' : ''}</span></div>
       </div>`;
@@ -1670,6 +1672,103 @@
     </div>`, 'table-scroll-y');
   }
 
+  /* ---- v22 合作格：負責單位（A2 檢視器） ---- */
+  const JT_COOK_GRP_AREA = { '1': '內湖', '2': '內湖', '3': '瑞芳', '7': '瑞芳', '4': '三重', '5': '三重', '6': '基隆', '機動': '機動' };
+  const JT_EXTRA_AREAS = ['青年班', '新民班'];
+  const isExtraSlot = (ctx, s) => !!((ctx.E.getState().extra || {})[s.id]);
+  /** 單位標示：廚務「3組（瑞芳）」，其餘為區名 */
+  function jtUnitText(E, x) {
+    if (E.isCookSlot(x)) return (x.grp === '機動' || x.area === '機動' ? '機動組' : (x.grp ? x.grp + '組' : '')) + '（' + (x.area || '') + '）';
+    return x.area || '';
+  }
+  /** 可加入的合作區（非廚務）或組（廚務）；回傳 [{v, t}] */
+  function jtAddOptions(ctx, s) {
+    const { E, M } = ctx;
+    const parts = E.jointParts(M, s);
+    if (E.isCookSlot(s)) {
+      const have = parts.map((x) => String(x.grp));
+      return Object.keys(JT_COOK_GRP_AREA).filter((g) => !have.includes(g))
+        .map((g) => ({ v: g, t: `${g === '機動' ? '機動組' : g + '組'}（${JT_COOK_GRP_AREA[g]}）` }));
+    }
+    const areas = E.jointAreas(M, s);
+    return E.AREAS.concat(JT_EXTRA_AREAS).filter((a) => !areas.includes(a)).map((a) => ({ v: a, t: a }));
+  }
+  /** 改派選項：合作格（非廚務）排除同組其他分擔單位已有的區 */
+  function jtFilterAreaOpts(ctx, s, opts) {
+    const { E, M } = ctx;
+    if (!s.joint || E.isCookSlot(s)) return opts;
+    const others = E.jointParts(M, s).filter((x) => x.id !== s.id).map((x) => x.area);
+    return opts.filter((a) => a === s.area || !others.includes(a));
+  }
+  const jtEven = (arr) => !arr.length || (Math.max.apply(null, arr) - Math.min.apply(null, arr) <= 1);
+  /** 合作格（含非合作原格）的原需求合計：同 jt 的基準格（含已取消）的基準名額 */
+  function jtOrigTotal(ctx, s) {
+    const { M } = ctx;
+    if (!s.jt) return null;
+    let tot = 0, any = false;
+    for (const x of M.slots) {
+      if (x.jt !== s.jt) continue;
+      const b = (ctx.BASE.slots || []).find((y) => y.id === x.id);
+      if (b) { tot += +b.need || 0; any = true; }
+    }
+    return any ? tot : null;
+  }
+
+  function renderJointBlock(ctx, s, adminEd) {
+    const { E, M, esc, tag } = ctx;
+    if (s.cat === '交通') return '';
+    const dAdm = adminEd ? '' : 'disabled';
+    const parts = E.jointParts(M, s);
+    const cook = E.isCookSlot(s);
+    const addOpts = jtAddOptions(ctx, s);
+    const noun = cook ? '合作組' : '合作區';
+    const addUi = !addOpts.length || s.cancel ? '' : (s.joint || CUI.a2.jtOpen === s.id)
+      ? `<div class="acts" style="align-items:center">
+          <select id="a2JtAdd_${esc(s.id)}" aria-label="選擇要加入的${noun}" ${dAdm}>
+            ${addOpts.map((o) => `<option value="${esc(o.v)}">${esc(o.t)}</option>`).join('')}
+          </select>
+          <button type="button" class="btn sm pri-out" data-act="a2-jt-add" data-sid="${esc(s.id)}" ${dAdm}>＋加入${noun}</button>
+          ${!s.joint ? `<button type="button" class="btn sm" data-act="a2-jt-open" data-sid="">取消</button>` : ''}
+        </div>`
+      : `<div class="acts"><button type="button" class="btn sm pri-out" data-act="a2-jt-open" data-sid="${esc(s.id)}" ${dAdm}>＋加入${noun}</button></div>`;
+    if (!s.joint) {
+      return `<div style="display:flex;flex-direction:column;gap:6px">
+        <div class="row-h"><b>負責單位</b><span class="small muted">${s.cancel ? '此日不需要' : '單一單位負責'}</span></div>
+        ${addUi}
+      </div>`;
+    }
+    const rows = parts.map((x) => {
+      const got = M.asg[x.id].p.length, nd = E.slotNeed(M, x);
+      const cur = x.id === s.id;
+      return `<div style="display:grid;grid-template-columns:1fr auto;gap:6px 8px;align-items:center;padding:6px 8px;border-radius:8px;background:${cur ? 'var(--sunk)' : 'transparent'};border:1px solid var(--line)">
+        <div style="min-width:0"><b class="${E.AREAS.includes(x.area) ? 'c-' + esc(x.area) : ''}">${esc(jtUnitText(E, x))}</b>
+          ${!cook && x.grp ? `<span class="small muted">${esc(x.grp)}</span>` : ''}
+          <span class="small num ${got < nd ? 't-warn' : 'muted'}">已排 ${got}／${nd}</span></div>
+        <div class="acts" style="flex:none;align-items:center">
+          ${cook ? '<span class="small muted">名額：整組</span>'
+            : `<label class="small" style="display:flex;align-items:center;gap:4px;min-height:0">名額<input id="a2JtNeed_${esc(x.id)}" type="number" min="0" max="200" value="${+x.need || 0}" style="width:64px" ${dAdm} data-act-change="a2-jt-need" data-sid="${esc(x.id)}" aria-label="${esc(x.area)} 名額"></label>`}
+          ${cur ? tag('ok', '目前') : `<button type="button" class="btn sm" data-act="a2-jt-view" data-sid="${esc(x.id)}">檢視</button>`}
+          <button type="button" class="btn sm warn-out" data-act="a2-jt-rm" data-sid="${esc(x.id)}" ${dAdm} title="移除這個分擔單位">移除</button>
+        </div>
+      </div>`;
+    }).join('');
+    let totalLine = '';
+    if (!cook) {
+      const tot = parts.reduce((t, x) => t + (+x.need || 0), 0);
+      const orig = jtOrigTotal(ctx, s);
+      const diff = orig != null && orig !== tot;
+      totalLine = `<div class="small ${diff ? 't-warn' : 'muted'}">名額合計 ${tot}${orig != null ? `（原需求 ${orig}）` : ''}${diff ? '：合計與原需求不同，請確認是否需要' : ''}。各區名額分開計算，負擔依名額比例；不足可由各區端「請合作區補充」。</div>`;
+    } else {
+      totalLine = '<div class="small muted">廚務各組分工由兩組自行協調，系統只並列各組主廚；每組負擔各算 1 次。</div>';
+    }
+    return `<div style="display:flex;flex-direction:column;gap:6px">
+      <div class="row-h"><b>負責單位</b><span class="small muted">合作：${esc(E.jointLabel(M, s))}</span></div>
+      ${rows}
+      ${totalLine}
+      ${addUi}
+    </div>`;
+  }
+
   function renderA2Inspector(ctx, s, bySlot, byPid) {
     if (!s) return `<div class="card"><div class="empty">點選左側任一勤務格以檢視與操作。</div></div>`;
     const { E, M, esc, dLabel, roleOf, cnt, tag } = ctx;
@@ -1677,7 +1776,7 @@
     const need = E.slotNeed(M, s);
     const gm = s.groupKey ? gmOf(ctx, s.groupKey) : null;
     const areaDelta = computeAreaDelta(ctx, s.id);
-    const areaOpts = Object.keys(areaDelta);
+    const areaOpts = jtFilterAreaOpts(ctx, s, Object.keys(areaDelta));
     const adminEd = ctx.isAdmin() && !isPub(ctx);
     const canPeople = !isPub(ctx) && ctx.can(s.area, s.groupKey ? kindOfGroup(s.groupKey) : 'jz');
     const dAdm = adminEd ? '' : 'disabled';
@@ -1737,6 +1836,8 @@
         <h2 style="font-family:var(--f-disp);font-size:21px;margin:2px 0 4px">${esc(s.label || s.cat)}</h2>
         <div class="small muted">需求 ${need} 人 · ${gm ? `連動組別 ${esc(gm.name)}（<a href="#/g/${gm.id}">進組別頁</a>）` : '依日期排人'} · 來源：${esc(s.src || '基準')}</div>
       </div>
+
+      ${renderJointBlock(ctx, s, adminEd)}
 
       <div style="display:flex;flex-direction:column;gap:6px">
         <label>負責區（改派即時試算）
@@ -2602,16 +2703,37 @@
     const wCat = Math.round(rest * 0.38), wNames = rest - wCat;
     const cols = [wDate].concat(lunar ? [wLun] : [], [wCat, wArea, wNames]);
     const head = ['日期'].concat(lunar ? ['農曆'] : [], ['類別／活動', '區／組', '名單']);
-    const items = slots.map((s) => {
-      const names = (M.asg[s.id] ? M.asg[s.id].p : []).map((pid) => fmtPrintName((M.pById[pid] || {}).n || pid, twoSp)).join('、') || '（待補）';
+    // v22 合作格：同一 jt 的分擔單位合併成一列，各單位並列自己的帶隊者與名單
+    const seenJt = new Set();
+    const rowsSrc = [];
+    for (const s of slots) {
+      if (s.joint && s.jt) {
+        if (seenJt.has(s.jt)) continue;
+        seenJt.add(s.jt);
+        const ids = new Set(slots.map((x) => x.id));
+        rowsSrc.push({ s, parts: E.jointParts(M, s).filter((x) => ids.has(x.id)) });
+      } else rowsSrc.push({ s, parts: [s] });
+    }
+    const unitTxt = (x) => E.isCookSlot(x) && x.grp ? `${x.grp}組（${x.area}）` : (x.area || '');
+    const namesOf = (x) => (M.asg[x.id] ? M.asg[x.id].p : []).map((pid) => fmtPrintName((M.pById[pid] || {}).n || pid, twoSp)).join('、') || '（待補）';
+    const leadOf = (x) => {
+      if (!E.needsLead(x)) return '';
+      const ls = (M.asg[x.id] ? M.asg[x.id].p : []).map((pid) => M.pById[pid]).filter((p) => p && E.canLead(p, x));
+      return ls.length ? `${E.isCookSlot(x) ? '主廚' : '小組長'} ${ls.map((p) => p.n).join('、')}` : '';
+    };
+    const items = rowsSrc.map(({ s, parts }) => {
+      const multi = parts.length > 1;
+      const names = multi
+        ? parts.map((x) => { const l = leadOf(x); return `【${unitTxt(x)}${l ? '・' + l : ''}】${namesOf(x)}`; }).join(' ')
+        : namesOf(s);
       const catTxt = `${s.cat} ${s.label || ''}`;
-      const areaTxt = `${s.area || ''} ${s.grp || ''}`;
+      const areaTxt = multi ? `合作 ${parts.map(unitTxt).join('＋')}` : `${s.area || ''} ${s.grp || ''}`;
       const dateTxt = `${E.fmtD(s.d)}（${E.WD[s.wd]}）`;
       const lines = Math.max(estLines(names, wNames, g), estLines(catTxt, wCat, g), estLines(areaTxt, wArea, g), estLines(dateTxt, wDate, g), lunar ? estLines(fmtLunar(s.d), wLun, g) : 1);
       const bg = CUI.a5.catColor ? `background:${catBg(s.cat)};` : '';
       return {
         kind: 'tr', h: lines * g.lh + g.pad,
-        html: `<tr style="${bg}"><td class="num">${esc(dateTxt)}</td>${lunar ? `<td>${esc(fmtLunar(s.d))}</td>` : ''}<td><b>${esc(s.cat)}</b> ${esc(s.label || '')}</td><td class="col-area">${E.AREAS.includes(s.area) ? `<span class="c-${esc(s.area)}">${esc(s.area || '')}</span>` : esc(s.area || '')} ${esc(s.grp || '')}</td><td>${esc(names)}</td></tr>`
+        html: `<tr style="${bg}"><td class="num">${esc(dateTxt)}</td>${lunar ? `<td>${esc(fmtLunar(s.d))}</td>` : ''}<td><b>${esc(s.cat)}</b> ${esc(s.label || '')}</td><td class="col-area">${multi ? '合作 ' + parts.map((x) => E.AREAS.includes(x.area) ? `<span class="c-${esc(x.area)}">${esc(unitTxt(x))}</span>` : esc(unitTxt(x))).join('＋') : `${E.AREAS.includes(s.area) ? `<span class="c-${esc(s.area)}">${esc(s.area || '')}</span>` : esc(s.area || '')} ${esc(s.grp || '')}`}</td><td>${esc(names)}</td></tr>`
       };
     });
     return { cols, head, items };
@@ -2844,7 +2966,7 @@
   function exportA5Csv(ctx) {
     const { E, M, BASE } = ctx;
     const twoSp = CUI.a5.twoCharSpace;
-    const rows = [['日期', '結束日', '星期', '平日', '活動', '類別', '負責區', '組別', '地點', '需要人數', '已排人數', '人員名單', '狀態', '備註']];
+    const rows = [['日期', '結束日', '星期', '平日', '活動', '類別', '負責區', '組別', '地點', '需要人數', '已排人數', '人員名單', '狀態', '備註', '合作單位']];
     for (const s of M.slots) {
       const A = M.asg[s.id];
       const names = A.p.map((pid) => fmtPrintName((M.pById[pid] || {}).n || pid, twoSp)).join('、');
@@ -2862,7 +2984,8 @@
         A.p.length,
         names,
         s.cancel ? '不需要' : (s.lock ? '已鎖定' : '正常'),
-        s.note || ''
+        s.note || '',
+        s.joint && !s.cancel ? E.jointLabel(M, s) : ''
       ]);
     }
     const content = '\ufeff' + rows.map((r) => r.map((v) => {
@@ -3119,6 +3242,108 @@
     if (act === 'a3-back-list') { scrollToList('a3List'); return true; }
     if (act === 'a2-show-staff') { CUI.a2.showAllStaff = true; ctx.render(); return true; }
     if (act === 'a2-show-cands') { CUI.a2.showAllCands = true; ctx.render(); return true; }
+    if (act === 'a2-jt-open') { CUI.a2.jtOpen = d.sid || ''; ctx.render(); return true; }
+    if (act === 'a2-jt-view') {
+      if (d.sid && M.byId[d.sid]) { CUI.a2.selId = d.sid; CUI.a2.showAllStaff = false; CUI.a2.showAllCands = false; }
+      ctx.render();
+      return true;
+    }
+    if (act === 'a2-jt-add') {
+      if (!ctx.need(ctx.isAdmin(), '只有總召可調整合作區')) return true;
+      if (writeBlocked(ctx, '調整合作區')) return true;
+      const s = M.byId[d.sid];
+      if (!s) return true;
+      const cook = E.isCookSlot(s);
+      const el = typeof document !== 'undefined' ? document.getElementById('a2JtAdd_' + s.id) : null;
+      const val = String(d.v || (el ? el.value : '') || '');
+      const parts = E.jointParts(M, s);
+      let area, grp;
+      if (cook) {
+        if (!Object.prototype.hasOwnProperty.call(JT_COOK_GRP_AREA, val)) { ctx.toast('請選擇要加入的組'); return true; }
+        if (parts.some((x) => String(x.grp) === val)) { ctx.toast('這一組已在合作單位內'); return true; }
+        area = JT_COOK_GRP_AREA[val]; grp = val;
+      } else {
+        if (!E.AREAS.concat(JT_EXTRA_AREAS).includes(val)) { ctx.toast('請選擇要加入的區'); return true; }
+        if (E.jointAreas(M, s).includes(val)) { ctx.toast(`${val} 已在合作單位內`); return true; }
+        area = val; grp = E.defaultGroupForAreaCat(val, s.cat) || '';
+      }
+      const jt = s.jt || E.newJointId(s.id);
+      let nid = 'EX_J' + store.pushId().slice(-6).toUpperCase();
+      while (M.byId[nid]) nid += 'x';
+      nid = nid.slice(0, 23);
+      if (!/^EX_[A-Za-z0-9_]+$/.test(nid)) { ctx.toast('無法產生勤務格代號'); return true; }
+      const up = {};
+      if (!s.jt) up['edits/' + s.id + '/jt'] = jt;
+      let newNeed = cook ? (+s.need || 0) : 0, total = 0, resplit = false;
+      if (!cook) {
+        const cur = parts.map((x) => +x.need || 0);
+        total = cur.reduce((a, b) => a + b, 0);
+        resplit = jtEven(cur);
+        if (!resplit && typeof confirm === 'function') {
+          resplit = confirm(`目前各區名額不是平分（${parts.map((x) => x.area + ' ' + (+x.need || 0)).join('、')}）。\n要重新平分名額（合計 ${total}，加入 ${area} 後共 ${parts.length + 1} 個單位）嗎？\n按「取消」＝保留各區名額，${area} 先給 0，請自行調整。`);
+        }
+        if (resplit) {
+          const sp = E.splitNeed(total, parts.length + 1);
+          parts.forEach((x, i) => {
+            if (sp[i] !== (+x.need || 0)) up[(isExtraSlot(ctx, x) ? 'extra/' : 'edits/') + x.id + '/need'] = sp[i];
+          });
+          newNeed = sp[parts.length];
+        } else if (typeof confirm !== 'function') {
+          newNeed = 0;
+        }
+      }
+      up['extra/' + nid] = { id: nid, d: s.d, e: s.e || s.d, cat: s.cat, area, grp, share: 1, need: newNeed, loc: s.loc, label: s.label || s.cat, src: '合作', jt, extra: true };
+      CUI.a2.jtOpen = '';
+      const msg = cook
+        ? `${ctx.slotName(s)} 加入合作組：${jtUnitText(E, { cat: s.cat, grp, area })}`
+        : `${ctx.slotName(s)} 加入合作區：${area}（名額 ${newNeed}／${total}）${resplit ? '，各區名額重新平分' : '，其餘名額未調整'}`;
+      store.update(Object.assign(up, ctx.logOp(area, msg)));
+      ctx.toast(cook ? `已加入合作組 ${grp === '機動' ? '機動' : grp + '組'}` : `已加入合作區 ${area}${resplit ? '，名額已重新平分' : '，請自行調整名額'}`);
+      return true;
+    }
+    if (act === 'a2-jt-rm') {
+      if (!ctx.need(ctx.isAdmin(), '只有總召可調整合作區')) return true;
+      if (writeBlocked(ctx, '調整合作區')) return true;
+      const x = M.byId[d.sid];
+      if (!x) return true;
+      const parts = E.jointParts(M, x);
+      if (!x.joint || parts.length < 2) { ctx.toast('這一格不是合作格'); return true; }
+      const cook = E.isCookSlot(x);
+      const extra = isExtraSlot(ctx, x);
+      const pids = x.groupKey ? [] : Object.keys((ctx.D().assign || {})[x.id] || {});
+      if (pids.length && typeof confirm === 'function') {
+        const names = pids.map((pid) => (M.pById[pid] || {}).n || pid).slice(0, 8).join('、');
+        if (!confirm(`${ctx.slotName(x)} 的「${jtUnitText(E, x)}」已排 ${pids.length} 人（${names}${pids.length > 8 ? '…' : ''}），${extra ? '移除後這些人會從排班移出' : '移除後這一格標為不需要，名單保留（恢復此格時會回來）'}。確定移除嗎？`)) return true;
+      }
+      const up = {};
+      if (extra) {
+        pids.forEach((pid) => { up['assign/' + x.id + '/' + pid] = null; });
+        up['extra/' + x.id] = null;
+        if (((ctx.D().edits || {})[x.id])) up['edits/' + x.id] = null;
+      } else {
+        up['edits/' + x.id + '/cancel'] = true;
+      }
+      const rest = parts.filter((y) => y.id !== x.id);
+      let resplit = false;
+      if (!cook) {
+        const cur = parts.map((y) => +y.need || 0);
+        const total = cur.reduce((a, b) => a + b, 0);
+        resplit = jtEven(cur);
+        if (!resplit && typeof confirm === 'function') {
+          resplit = confirm(`目前各區名額不是平分。要把合計 ${total} 重新平分給剩下的 ${rest.length} 個單位嗎？\n按「取消」＝其餘單位名額不動。`);
+        }
+        if (resplit) {
+          const sp = E.splitNeed(total, rest.length);
+          rest.forEach((y, i) => {
+            if (sp[i] !== (+y.need || 0)) up[(isExtraSlot(ctx, y) ? 'extra/' : 'edits/') + y.id + '/need'] = sp[i];
+          });
+        }
+      }
+      if (CUI.a2.selId === x.id) CUI.a2.selId = rest[0].id;
+      store.update(Object.assign(up, ctx.logOp(x.area, `${ctx.slotName(x)} 移除合作單位：${jtUnitText(E, x)}${pids.length ? `（${pids.length} 人移出排班）` : ''}${resplit ? '，名額重新平分' : ''}`)));
+      ctx.toast(`已移除合作單位 ${jtUnitText(E, x)}`);
+      return true;
+    }
     if (act === 'a2-create-slot') {
       if (!ctx.need(ctx.isAdmin(), '只有總召或調度台可新增勤務格')) return true;
       if (writeBlocked(ctx, '新增勤務格')) return true;
@@ -3520,12 +3745,26 @@
     if (actChange === 'a2-cat') { CUI.a2.cat = target.value; ctx.render(); return true; }
     if (actChange === 'a2-only') { CUI.a2.only = !!target.checked; ctx.render(); return true; }
     if (actChange === 'a2-cross') { CUI.a2.crossCands = !!target.checked; ctx.render(); return true; }
+    if (actChange === 'a2-jt-need') {
+      if (!ctx.need(ctx.isAdmin(), '只有總召可調整合作區名額')) { ctx.render(); return true; }
+      if (writeBlocked(ctx, '調整名額')) { ctx.render(); return true; }
+      const s = M.byId[d.sid];
+      if (!s) return true;
+      const n = Math.round(+target.value);
+      if (!(target.value !== '' && n >= 0 && n <= 200)) { ctx.toast('名額請輸入 0–200 的整數'); ctx.render(); return true; }
+      const old = +s.need || 0;
+      if (n === old) return true;
+      store.update(Object.assign({ [(isExtraSlot(ctx, s) ? 'extra/' : 'edits/') + s.id + '/need']: n }, ctx.logOp(s.area, `${ctx.slotName(s)} 名額 ${s.area} ${old}→${n}`)));
+      ctx.toast(`${s.area} 名額 ${old}→${n}`);
+      return true;
+    }
     if (actChange === 'a2-set-area') {
       if (!ctx.need(ctx.isAdmin(), '只有總召可改派勤務格負責區')) { ctx.render(); return true; }
       if (writeBlocked(ctx, '改派負責區')) { ctx.render(); return true; }
       const s = M.byId[d.sid];
       if (!s) return true;
       const newArea = target.value;
+      if (!jtFilterAreaOpts(ctx, s, [newArea]).length) { ctx.toast(`${newArea} 已是同一合作格的分擔單位，請改選其他區`); ctx.render(); return true; }
       const prevEd = Object.assign({}, (ctx.D().edits || {})[s.id] || {});
       const nextEd = Object.assign({}, prevEd);
       const base = baseSlotOf(ctx, s.id);

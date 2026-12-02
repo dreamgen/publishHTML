@@ -144,6 +144,7 @@
       if (e.lock !== undefined) o.lock = !!e.lock;
       if (e.cancel) o.cancel = true;
       if (e.note) o.note = str(e.note, 300);
+      if (typeof e.jt === 'string' && /^[A-Za-z0-9_]*$/.test(e.jt)) o.jt = e.jt.slice(0, 24); // v22 合作格
       out[sid] = o;
     }
     return out;
@@ -156,7 +157,7 @@
       out[k] = Object.assign({}, x, {
         id: k, d: x.d, e: RE_DATE.test(x.e || '') ? x.e : x.d, area: x.area,
         cat: str(x.cat, 20) || '服務', grp: str(x.grp, 20), loc: str(x.loc, 40), label: str(x.label, 60), src: str(x.src, 40),
-        need: Number.isFinite(+x.need) && +x.need > 0 ? +x.need : 1, share: Number.isFinite(+x.share) && +x.share > 0 ? +x.share : 1
+        need: Number.isFinite(+x.need) && +x.need >= 0 && x.need !== '' && x.need != null ? +x.need : 1, jt: typeof x.jt === 'string' && /^[A-Za-z0-9_]*$/.test(x.jt) ? x.jt.slice(0, 24) : '', share: Number.isFinite(+x.share) && +x.share > 0 ? +x.share : 1
       });
     }
     return out;
@@ -229,7 +230,7 @@
   const canConfirmPre = (area) => isLead(area) || (isAdmin() && !AREAS.includes(area));
   const isPublished = () => !!(D().meta && D().meta.published);
   // 一個寫入路徑需要的權限（undo 與前端判斷共用，與 database.rules.json 一致）
-  const EDIT_FIELDS = ['area', 'grp', 'need', 'loc', 'd', 'e', 'lock', 'cancel', 'note'];
+  const EDIT_FIELDS = ['area', 'grp', 'need', 'loc', 'd', 'e', 'lock', 'cancel', 'note', 'jt'];
   const RITUAL_POST_SET = new Set(['操持', '燒香禮', '請壇禮', '辦道禮', '獻供人員', '填表／掛號']);
   function pathInfo(p) {
     const k = String(p).split('/');
@@ -293,6 +294,109 @@
   const groupSlots = (gk) => M.slots.filter((s) => s.groupKey === gk && !s.cancel);
   const areaGroups = (area) => BASE.groupsMeta.filter((g) => g.area === area);
   const areaDated = (area) => M.slots.filter((s) => !s.groupKey && s.area === area && !s.cancel);
+
+  /* ---------------- v22 合作格（jtReq 請求、補充權限、顯示用小工具） ---------------- */
+  // 合作單位標示：廚務「6組（基隆）」，其餘為區名
+  function jtUnit(x) {
+    if (E.isCookSlot(x)) {
+      const gm = x.groupKey ? gmOf(x.groupKey) : null;
+      return (x.grp === '機動' || x.area === '機動' ? '機動組' : x.grp ? x.grp + '組' : (gm ? gm.name : '')) + '（' + x.area + '）';
+    }
+    return x.area;
+  }
+  const jtOthers = (s) => (s && s.joint ? E.jointParts(M, s).filter((x) => x.id !== s.id) : []);
+  const jtOtherLabel = (s) => uniq(jtOthers(s).map(jtUnit)).join('＋');
+  const jtTag = (s) => (s && s.joint && !s.cancel ? ' ' + tag('jt', '合作：與 ' + jtOtherLabel(s)) : '');
+  // 合作進度：本格與同組合計（只算未取消的格）
+  function jtProg(s) {
+    const parts = E.jointParts(M, s), cnt = (x) => (M.asg[x.id] ? M.asg[x.id].p.length : 0);
+    return { n: cnt(s), need: E.slotNeed(M, s), tn: parts.reduce((t, x) => t + cnt(x), 0), tneed: parts.reduce((t, x) => t + E.slotNeed(M, x), 0) };
+  }
+  // 讀 jtReq：只收格式合法者 → [{sid, area, n, from, name, at, st, msg}]
+  function jtAllReqs(src) {
+    const out = [], T = (src || D().jtReq) || {};
+    for (const sid of Object.keys(T)) {
+      if (!RE_SID.test(sid) || !T[sid] || typeof T[sid] !== 'object') continue;
+      for (const area of Object.keys(T[sid])) {
+        const r = T[sid][area];
+        if (!AREAS.includes(area) || !r || typeof r !== 'object') continue;
+        out.push({ sid, area, n: Math.max(1, Math.min(50, Math.round(+r.n) || 1)), from: str(r.from, 10), name: str(r.name, 40), at: +r.at || 0, st: r.st === 'done' ? 'done' : 'open', msg: str(r.msg, 200) });
+      }
+    }
+    return out;
+  }
+  const jtReqOf = (sid, area) => jtAllReqs().find((r) => r.sid === sid && r.area === area) || null;
+  // 只算「這次請求之後」補進的人（assign.at >= 請求 at）；取消後重請求不會把舊的算進來
+  const jtHelpedCount = (sid, area) => {
+    const q = jtReqOf(sid, area);
+    if (!q) return 0;
+    return pidRecs(((D().assign || {})[sid])).filter(([, r]) => r.help === area && (+r.at || 0) >= q.at).length;
+  };
+  // 被請求方的未完成請求（供 B1、B3 提醒）：格存在、未取消、仍是合作格、該區確實是合作區
+  function jtPending(area) {
+    return jtAllReqs().filter((r) => r.area === area && r.st === 'open').map((r) => ({ r, s: M.byId[r.sid] }))
+      .filter((x) => x.s && !x.s.cancel && !x.s.groupKey && x.s.joint && x.s.area !== area && E.jointAreas(M, x.s).includes(area))
+      .sort((a, b) => a.s.d.localeCompare(b.s.d) || a.s.id.localeCompare(b.s.id));
+  }
+  // 我（以排班人員身分）可補充這一格的合作區；與資料庫規則相同：open 請求＋我是該區 status ok 的成員
+  function jtHelpAreas(s) {
+    if (!s || !me() || s.cancel || s.groupKey || !s.joint) return [];
+    const ja = E.jointAreas(M, s);
+    return AREAS.filter((a) => a !== s.area && ja.includes(a) && jtReqOf(s.id, a) && jtReqOf(s.id, a).st === 'open' && (memberOf(a) || {}).status === 'ok');
+  }
+  // 這筆排班紀錄（assign）我能不能移出：本區排班人員（照舊）或是「我所屬合作區補進的人」
+  const jtCanRemoveHelp = (s, r) => !!(r && r.help && s && !s.groupKey && (memberOf(r.help) || {}).status === 'ok' && E.jointAreas(M, s).includes(r.help) && r.help !== s.area);
+  function jtRemindHtml(area) {
+    const L = jtPending(area);
+    if (!L.length) return '';
+    return `<section class="card jt-remind"><div class="row-h"><b>合作區請你們補充（${L.length} 件）</b></div>${L.slice(0, 6).map(({ r, s }) => {
+      const got = jtHelpedCount(s.id, area);
+      return `<a class="jt-rem-row" href="#/s/${esc(s.id)}"><span><b class="c-${esc(r.from)}">${esc(r.from)}</b> 請你們補 ${r.n} 人：${esc(slotName(s))}${got ? `（已補 ${got} 人）` : ''}</span>${r.msg ? `<span class="muted small">${esc(r.msg)}</span>` : ''}</a>`;
+    }).join('')}${L.length > 6 ? `<span class="muted small">還有 ${L.length - 6} 件</span>` : ''}</section>`;
+  }
+  // 唯讀合作區名單＋請求／補充區塊（B4 專用）
+  function jtSlotBlock(s, canEdit, helpAreas) {
+    if (!s.joint || s.cancel) return '';
+    const others = jtOthers(s), pr = jtProg(s);
+    const rosterOf = (x) => {
+      const ids = (M.asg[x.id] ? M.asg[x.id].p : []).map((id) => M.pById[id]).filter(Boolean);
+      const lead = ids.filter((p) => E.canLead(p, x));
+      return `<div class="jt-part"><div class="row-h"><b class="c-${esc(x.area)}">${esc(jtUnit(x))}</b><span class="num small ${ids.length < E.slotNeed(M, x) ? 't-bad' : ''}">${ids.length}／${E.slotNeed(M, x)}</span></div>
+        ${E.needsLead(x) ? `<div class="small"><span class="muted">${E.isCookSlot(x) ? '主廚' : '小組長'}：</span>${lead.length ? esc(lead.map((p) => p.n).join('、')) : '<span class="t-warn">尚未排</span>'}</div>` : ''}
+        <div class="small jt-names">${ids.length ? ids.map((p) => { const r = rec('assign', x.id, p.id); return `<span class="jt-name">${esc(p.n)}${r && r.help ? `<i>由${esc(r.help)}補</i>` : ''}</span>`; }).join('') : '<span class="muted">還沒有排人</span>'}</div></div>`;
+    };
+    let h = `<section class="card jt-box"><div class="row-h"><h2>合作區名單（唯讀）</h2>${tag('jt', '合作：與 ' + jtOtherLabel(s))}</div>
+      <div class="muted small">本區 ${pr.n}／${pr.need}・合計 ${pr.tn}／${pr.tneed}。各單位各設自己的小組長；對方名單只能看，不能改。</div>
+      ${others.map(rosterOf).join('')}</section>`;
+    // 請求方：缺人時請合作區補充
+    if (canEdit && !s.groupKey) {
+      const short = Math.max(0, pr.need - pr.n);
+      const cand = uniq(others.map((x) => x.area)).filter((a) => AREAS.includes(a) && a !== s.area);
+      const reqs = cand.map((a) => jtReqOf(s.id, a)).filter(Boolean);
+      const openReqs = reqs.filter((r) => r.st === 'open');
+      const rows = openReqs.map((r) => `<div class="row-h jt-req-row"><span>已請 <b class="c-${esc(r.area)}">${esc(r.area)}</b> 補 ${r.n} 人（等待中${jtHelpedCount(s.id, r.area) ? `，已補 ${jtHelpedCount(s.id, r.area)} 人` : ''}）${r.msg ? `<span class="muted small"> · ${esc(r.msg)}</span>` : ''}</span>
+        <button type="button" class="btn sm bad-out" data-act="jt-req-cancel" data-sid="${esc(s.id)}" data-area="${esc(r.area)}">取消請求</button></div>`).join('');
+      const doneRows = reqs.filter((r) => r.st === 'done').map((r) => `<div class="muted small">${esc(r.area)} 已補完（原請求 ${r.n} 人）</div>`).join('');
+      const freeAreas = cand.filter((a) => !openReqs.some((r) => r.area === a));
+      const form = freeAreas.length && short > 0 ? `<div class="jt-req-form">
+          <div class="grid2">
+            <label>請哪一區補充${freeAreas.length > 1 ? `<select id="jtArea">${freeAreas.map((a) => `<option>${esc(a)}</option>`).join('')}</select>` : `<input id="jtArea" type="text" value="${esc(freeAreas[0])}" readonly>`}</label>
+            <label>補幾人<input id="jtN" type="number" min="1" max="50" value="${Math.min(50, short)}"></label>
+          </div>
+          <label>備註（選填）<input id="jtMsg" type="text" maxlength="200" placeholder="例如：需要會洗碗的坤眾"></label>
+          <button type="button" class="btn pri" data-act="jt-req-send" data-sid="${esc(s.id)}">請合作區補充</button></div>` : '';
+      if (rows || doneRows || form) h += `<section class="card jt-box jt-req"><h2>請合作區補充</h2>${rows}${doneRows}${form}</section>`;
+    }
+    // 被請求方：補充模式提示
+    for (const a of helpAreas || []) {
+      const r = jtReqOf(s.id, a); if (!r) continue;
+      const got = jtHelpedCount(s.id, a);
+      h = `<section class="card jt-help"><div class="row-h"><b><span class="c-${esc(s.area)}">${esc(s.area)}</span> 請 <span class="c-${esc(a)}">${esc(a)}</span> 補 ${r.n} 人</b><span class="num ${got >= r.n ? 't-ok' : ''}">已補 ${got}／${r.n}</span></div>
+        <div class="small">補充模式：右側列出 ${esc(a)} 的人員，加入後會算進 ${esc(s.area)} 這一格的名單，並標「由${esc(a)}補」。你只能移出自己補的人。${r.msg ? `<br>備註：${esc(r.msg)}` : ''}</div>
+        <div class="act-bar2"><button type="button" class="btn pri-out" data-act="jt-done" data-sid="${esc(s.id)}" data-area="${esc(a)}">補充完成</button></div></section>` + h;
+    }
+    return h;
+  }
   const myAreas = () => WORK_AREAS.filter((a) => { const m = memberOf(a); return m && m.status === 'ok'; });
   function defaultArea() {
     const lead = WORK_AREAS.find((a) => isLead(a));
@@ -862,12 +966,22 @@
     return store.update(up);
   }
   /* 總召開 App 時自動檢查並補寫新規則依賴的節點（acl、leads、config）。
-   * acl/g/{gk}={a,k}、acl/s/{sid}={a}、acl/p/{pid}=區、leads/{uid}=true（目前任一區的區長）、config/autoApproveBind */
+   * acl/g/{gk}={a,k}、acl/s/{sid}={a, j?}、acl/p/{pid}=區、leads/{uid}=true（目前任一區的區長）、config/autoApproveBind */
   const adminSyncTried = new Set();
   function expectedAdminNodes() {
     const want = {};
     for (const gm of BASE.groupsMeta) want['acl/g/' + gm.id] = { a: gm.area, k: kindOfGroup(gm.id) };
-    for (const s of M.slots) if (RE_SID.test(s.id)) want['acl/s/' + s.id] = { a: s.area };
+    // v22 合作格：acl/s/{sid}={a, j}，j＝同組其他分擔單位的區（不含自己的區；非合作不寫 j）
+    for (const s of M.slots) {
+      if (!RE_SID.test(s.id)) continue;
+      const w = { a: s.area };
+      if (s.joint) {
+        const j = {};
+        for (const a of E.jointAreas(M, s)) if (a && a !== s.area) j[a] = true;
+        if (Object.keys(j).length) w.j = j;
+      }
+      want['acl/s/' + s.id] = w;
+    }
     for (const p of M.people) if (E.PERSON_AREAS.includes(p.a)) want['acl/p/' + p.id] = p.a;
     const leads = {};
     for (const a in D().members || {}) for (const uid in D().members[a] || {}) { const m = D().members[a][uid]; if (m && m.role === 'lead' && m.status === 'ok') leads[uid] = true; }
@@ -2006,6 +2120,7 @@
         </div>
       </div>
 
+      ${jtRemindHtml(a)}
       ${todoHtml || `<section class="card" style="border-left:4px solid var(--ok)"><b>目前沒有急迫待確認事項</b><div class="muted small">可直接檢視本區排人進度，確認無誤後送出給總召。</div></section>`}
 
       <div class="split-grid">
@@ -2077,7 +2192,7 @@
 
     const datedCards = myDated.slice().sort((x, y) => (x.done - y.done) || x.s.d.localeCompare(y.s.d)).map((x) => `<a class="row ${stClsOf(x)}" href="#/s/${esc(x.s.id)}">
       <div class="row-h"><b>${esc(slotName(x.s))}</b><span class="num ${x.n < x.need ? 't-bad' : ''}">${x.n}／${x.need} 人</span></div>
-      <div class="row-t">${tag('no', x.s.cat)}${x.pre ? tag('pre', `預排 ${x.pre}`) : ''}${x.clash ? tag('bad', `撞期 ${x.clash}`) : ''}${x.n < x.need ? tag('wn', `缺 ${x.need - x.n} 人`) : ''}${x.done ? tag('ok', '已排滿 ✓') : ''}</div>
+      <div class="row-t">${tag('no', x.s.cat)}${jtTag(x.s)}${x.pre ? tag('pre', `預排 ${x.pre}`) : ''}${x.clash ? tag('bad', `撞期 ${x.clash}`) : ''}${x.n < x.need ? tag('wn', `缺 ${x.need - x.n} 人`) : ''}${x.done ? tag('ok', '已排滿 ✓') : ''}</div>
     </a>`).join('');
 
     return `${wsHeader('home', '', a)}<main class="wide-main">
@@ -2090,6 +2205,7 @@
           <a class="btn pri-out" href="#/a/${a}">看全區月曆與排人 (B3)</a>
         </div>
       </div>
+      ${jtRemindHtml(a)}
       <div class="scope-banner">
         <div><b>您的授權範圍：${esc(a)}區・${esc(scopeNames)}</b><div class="small muted">首頁僅顯示您負責的組別與場次，其餘項目已收合不干擾操作。</div></div>
         ${tag('ok', `負責 ${myGroups.length} 組・${myDated.length} 場`)}
@@ -2215,7 +2331,7 @@
     const timelineHtml = [...byYm.entries()].map(([ym, list]) => `<div class="mem">
       <div class="small muted" style="font-weight:700">${esc(rocYmLabel(ym))}</div>
       ${list.map((s) => `<a class="row" href="#/m5/${esc(s.id)}">
-        <div class="row-h"><b>${esc(dLabel(s))}${esc(s.label || s.cat)}</b><div class="row-t">${tag('no', s.area)}${RT && RT.renderM1SlotBadge ? RT.renderM1SlotBadge(p, s, consoleCtx()) : ''}</div></div>
+        <div class="row-h"><b>${esc(dLabel(s))}${esc(s.label || s.cat)}</b><div class="row-t">${tag('no', s.area)}${jtTag(s)}${RT && RT.renderM1SlotBadge ? RT.renderM1SlotBadge(p, s, consoleCtx()) : ''}</div></div>
         <div class="muted small">${esc(s.cat)}${s.groupKey && gmOf(s.groupKey) ? ' · ' + esc(gmOf(s.groupKey).name) : ''}${s.loc ? ' · ' + esc(s.loc) : ''}</div>
       </a>`).join('')}
     </div>`).join('') || '<div class="empty">尚無已排定場次</div>';
@@ -2988,7 +3104,7 @@
     const calCellHtml = (num, slots, withWd) => {
       const dots = slots.map((s) => {
         const dtLab = `${E.fmtD(s.d)}${withWd ? `（${E.WD[s.wd]}）` : ''}`;
-        const tip = `${dtLab} ${s.cat}${s.groupKey && gmOf(s.groupKey) ? ' · ' + gmOf(s.groupKey).name : ''}`;
+        const tip = `${dtLab} ${s.cat}${s.groupKey && gmOf(s.groupKey) ? ' · ' + gmOf(s.groupKey).name : ''}${s.joint ? '（合作：與 ' + jtOtherLabel(s) + '）' : ''}`;
         return `<button type="button" class="b3-dot ${b3DotCls(s)}" data-act="b3-cal-dot" data-sid="${esc(s.id)}" data-gk="${esc(s.groupKey || '')}" title="${esc(tip)}" aria-label="${esc(dtLab + ' ' + s.cat)}"></button>`;
       }).join('');
       const dayAttr = slots.length ? ` data-act="b3-cal-dot" data-sid="${esc(slots[0].id)}" data-gk="${esc(slots[0].groupKey || '')}"` : '';
@@ -3071,7 +3187,8 @@
       const id = 'b3-slot-' + x.s.id;
       const sc = rowStCls(x, x.n < x.need);
       return `<a id="${esc(id)}" class="row ${sc} ${UI.b3FocusId === id ? 'b3-focus-pulse' : ''}" href="#/s/${esc(x.s.id)}"><div class="row-h"><b>${esc(slotName(x.s))}</b><span class="num ${x.n < x.need ? 't-bad' : ''}">${x.n}／${x.need}</span></div>
-        <div class="row-t">${tag('no', x.s.cat)}${st(x, x.n < x.need ? (x.n ? `缺 ${x.need - x.n}` : '還沒排') : '')}${pTag}${tag('no', own)}${pNote}${ed.length ? `<span class="muted small">${esc(ed.map((u) => u.name).join('、'))} 正在編輯</span>` : ''}</div></a>`;
+        <div class="row-t">${tag('no', x.s.cat)}${jtTag(x.s)}${st(x, x.n < x.need ? (x.n ? `缺 ${x.need - x.n}` : '還沒排') : '')}${pTag}${tag('no', own)}${pNote}
+        ${x.s.joint && !x.s.cancel ? `<span class="muted small">本區 ${x.n}/${x.need}・合計 ${jtProg(x.s).tn}/${jtProg(x.s).tneed}</span>` : ''}${ed.length ? `<span class="muted small">${esc(ed.map((u) => u.name).join('、'))} 正在編輯</span>` : ''}</div></a>`;
     };
 
     let mainHtml = '';
@@ -3114,7 +3231,7 @@
           const sub = it.isGroup ? `組別：${it.g.gm.name}` : `依日期排 · ${s.cat}`;
           return `<a id="${esc(id)}" class="row ${sc} ${UI.b3FocusId === id ? 'b3-focus-pulse' : ''}" href="${esc(it.href)}"><div class="row-h"><b>${esc(dateStr)} · ${esc(actLabel)}</b><span class="num ${got < need ? 't-bad' : ''}">${got}／${need}</span></div>
             <div class="muted small">${esc(sub)}${s.loc ? ` · ${esc(s.loc)}` : ''}</div>
-            <div class="row-t">${tag('no', s.cat)}${statusTags}${pTag}${tag('no', own)}${pNote}${ed.length ? `<span class="muted small">${esc(ed.map((u) => u.name).join('、'))} 正在編輯</span>` : ''}</div></a>`;
+            <div class="row-t">${tag('no', s.cat)}${jtTag(s)}${statusTags}${pTag}${tag('no', own)}${pNote}${ed.length ? `<span class="muted small">${esc(ed.map((u) => u.name).join('、'))} 正在編輯</span>` : ''}</div></a>`;
         }).join('');
         return `<details class="b3-sec" data-sec="${esc('ym-' + ym)}" open><summary class="b3-sec-sum"><span class="b3-sec-title">${esc(rocYmLabel(ym))}</span><span class="num muted">${list.length} 場</span></summary><div class="b3-sec-body"><section class="list">${rows}</section></div></details>`;
       }).join('') || '<div class="empty">沒有符合的勤務</div>';
@@ -3133,10 +3250,12 @@
           subDesc = `${g.lead ? '小組長 ' + g.lead.n + ' · ' : ''}全年 ${slots.length} 場${g.gm.need ? ` · 每場需要 ${g.gm.need} 人` : ''}`;
         }
         const id = 'b3-grp-' + g.gm.id;
+        const jtN = slots.filter((x) => x.joint).length;
+        if (jtN) subDesc += ` · 其中 ${jtN} 場與別單位合作`;
         const sc = rowStCls(g, g.n < (g.gm.need || 1));
         return `<a id="${esc(id)}" class="row ${sc} ${UI.b3FocusId === id ? 'b3-focus-pulse' : ''}" href="#/g/${esc(g.gm.id)}"><div class="row-h"><b>${esc(g.gm.name)}</b><span class="num">${g.gm.cat === '禮節' ? `${g.postCnt}／6 崗位 · ` : ''}${g.n} 人</span></div>
           <div class="muted small">${esc(subDesc)}</div>
-          <div class="row-t">${st(g, g.n < (g.gm.need || 1) ? '人數不足' : '')}${tag('no', own)}${ed.length ? `<span class="muted small">${esc(ed.map((u) => u.name).join('、'))} 正在編輯</span>` : ''}</div></a>`;
+          <div class="row-t">${jtN ? tag('jt', `合作 ${jtN} 場`) : ''}${st(g, g.n < (g.gm.need || 1) ? '人數不足' : '')}${tag('no', own)}${ed.length ? `<span class="muted small">${esc(ed.map((u) => u.name).join('、'))} 正在編輯</span>` : ''}</div></a>`;
       }).join('');
 
       const jzAll = S.dated.filter((x) => x.s.cat.startsWith('忠恕'));
@@ -3172,6 +3291,7 @@
       </div>
       ${here.length ? `<div class="pres">${avatars(here)}<span class="muted small">${here.length} 人正在作業 · 改動即時同步</span></div>` : ''}
       ${join}
+      ${jtRemindHtml(area)}
       <div class="b3-toolbar"><div class="chips">${chips}</div><div class="seg" role="group" aria-label="檢視模式"><button type="button" class="${UI.b3Mode !== 'date' && UI.b3Mode !== 'cal' ? 'on' : ''}" data-act="b3-mode" data-v="group">依組別</button><button type="button" class="${UI.b3Mode === 'date' ? 'on' : ''}" data-act="b3-mode" data-v="date">依日期</button><button type="button" class="${UI.b3Mode === 'cal' ? 'on' : ''}" data-act="b3-mode" data-v="cal">互動月曆</button></div></div>
       <div class="split-grid">
         <div class="split-main">
@@ -3191,7 +3311,7 @@
     return L.map((s) => {
       const r = s.groupKey ? rec('groups', s.groupKey, pid) : rec('assign', s.id, pid);
       const gm = s.groupKey ? gmOf(s.groupKey) : null;
-      return `<div class="other"><b>${esc(dLabel(s))}${esc(s.label || s.cat)}</b><div class="muted small">${esc(s.cat)} · ${esc(gm ? gm.name + '（組員，全年）' : s.area)} · ${esc(s.loc || '')}${r && r.n ? ` · ${esc(r.n)} 排入` : ''}</div></div>`;
+      return `<div class="other"><b>${esc(dLabel(s))}${esc(s.label || s.cat)}</b><div class="muted small">${esc(s.cat)} · ${esc(gm ? gm.name + '（組員，全年）' : s.area)}${s.joint ? ' · 合作：與 ' + esc(jtOtherLabel(s)) : ''} · ${esc(s.loc || '')}${r && r.n ? ` · ${esc(r.n)} 排入` : ''}</div></div>`;
     }).join('');
   }
   function roleOf(p) { return [p.cr, p.lead].filter(Boolean).join('、'); }
@@ -3202,7 +3322,7 @@
     const clash = iss.filter(isClash);
     const otherIds = uniq(clash.flatMap((x) => x.slots)).filter((id) => !ctxIds.includes(id));
     return `<div class="mem">
-      <div class="mem-h"><button class="link" data-act="person" data-pid="${p.id}">${esc(p.n)}</button><span class="muted small">${esc(p.a)}${p.a !== area && AREAS.includes(area) ? '（非本區）' : ''}${roleOf(p) ? ' · ' + esc(roleOf(p)) : ''}</span>${t}
+      <div class="mem-h"><button class="link" data-act="person" data-pid="${p.id}">${esc(p.n)}</button><span class="muted small">${esc(p.a)}${p.a !== area && AREAS.includes(area) && !(r && r.help) ? '（非本區）' : ''}${roleOf(p) ? ' · ' + esc(roleOf(p)) : ''}</span>${t}${r && r.help ? tag('jt', '由' + r.help + '補') : ''}
         ${canEdit ? `<button class="btn sm" data-act="rm" data-kind="${kind}" data-key="${key}" data-pid="${p.id}" data-area="${area}" data-label="${esc(label)}">移出</button>` : ''}</div>
       ${r && r.n ? `<div class="muted small">${esc(r.n)} ${r.pre ? '預排' : '排入'} · ${ago(r.at)}${r.okBy ? ` · ${esc(r.okBy)} 確認` : ''}</div>` : ''}
       ${issueLines(iss, 2)}
@@ -3232,7 +3352,8 @@
     const evs = pool.map(evalFn).sort((a, b) => (a.hard.length - b.hard.length) || b.score - a.score);
     const L = (UI.showAll || terms.length > 1) ? evs : evs.slice(0, 12);
     // 多人批次：只加入「與名冊姓名完全相符」的人（部分相符、同名多人、找不到者不加入，列在提示下方）
-    const activePlan = (terms.length > 1 && canEdit) ? (plan || (finderCtx ? batchPlan(finderCtx) : null)) : null;
+    const helpA = finderCtx && finderCtx.helpArea ? finderCtx.helpArea : ''; // v22：補充模式只能一個一個補，不做批次
+    const activePlan = (terms.length > 1 && canEdit && !helpA) ? (plan || (finderCtx ? batchPlan(finderCtx) : null)) : null;
     const evById = activePlan ? new Map(evs.map((ev) => [ev.p.id, ev])) : null;
     const planHard = activePlan ? activePlan.add.filter((p) => { const ev = evById.get(p.id); return ev ? ev.hard.length > 0 : false; }).length : 0;
     const batchBtn = (activePlan && activePlan.add.length)
@@ -3242,7 +3363,7 @@
       const p = ev.p, why = ev.hard[0] || ev.soft[0];
       return `<div class="cand"><div><button class="link" data-act="person" data-pid="${p.id}">${esc(p.n)}</button> <span class="muted small">${esc(p.a)}${roleOf(p) ? ' · ' + esc(roleOf(p)) : ''}${p.src === 'N' ? ' · 還沒服務過' : ''}</span>
         <div class="small ${ev.hard.length ? 't-bad' : ev.soft.length ? 't-warn' : 'muted'}">${why ? esc(why.msg) + (ev.hard.length ? '（排入會標成違規）' : '') : `加入後全年 ${ev.occN} 次`}${ev.lyNote ? ` · <span class="t-ok">${esc(ev.lyNote)}</span>` : ''}${ev.mates && ev.mates.length ? ` · 常和 ${esc(ev.mates.slice(0, 2).join('、'))} 同組` : ''}</div></div>
-        ${canEdit ? `<button class="btn sm ${ev.hard.length ? '' : 'pri'}" data-act="add" data-kind="${kind}" data-key="${key}" data-pid="${p.id}" data-area="${area}" data-label="${esc(label)}">${isAdmin() && !(memberOf(area) && memberOf(area).status === 'ok') && AREAS.includes(area) ? '預排' : '加入'}</button>` : ''}</div>`;
+        ${canEdit && helpA ? `<button class="btn sm ${ev.hard.length ? '' : 'pri'}" data-act="jt-add" data-sid="${esc(key)}" data-pid="${p.id}" data-help="${esc(helpA)}">補進</button>` : canEdit ? `<button class="btn sm ${ev.hard.length ? '' : 'pri'}" data-act="add" data-kind="${kind}" data-key="${key}" data-pid="${p.id}" data-area="${area}" data-label="${esc(label)}">${isAdmin() && !(memberOf(area) && memberOf(area).status === 'ok') && AREAS.includes(area) ? '預排' : '加入'}</button>` : ''}</div>`;
     }).join('') + (evs.length > L.length ? `<button class="btn wide" data-act="more">顯示全部 ${evs.length} 人</button>` : '') || '<div class="empty">沒有符合的人</div>');
   }
   // 批次計畫：每個輸入詞必須與名冊姓名完全相符且唯一才加入
@@ -3289,7 +3410,7 @@
       pool = ctx.localPool.filter((p) => !ctx.inIds.has(p.id) && matchNameTerms(p.n, terms));
     }
     let plan = null;
-    if (terms.length > 1) {
+    if (terms.length > 1 && !ctx.helpArea) {
       plan = batchPlan(ctx);
       hint = `輸入 ${terms.length} 筆，完全相符可批次加入 ${plan.add.length} 位`
         + (plan.already.length ? `；已在名單：${plan.already.join('、')}` : '')
@@ -3347,6 +3468,48 @@
     return `<section class="finder"><div class="sec-h"><h2>${UI.out ? '非本區人員 · ' + esc(UI.outArea) : '快速排人工具箱'}</h2><span class="muted small">${UI.out ? '輸入後才列出' : '可單筆點擊或貼上多人批次加入'}</span></div>
       ${ctl}${newPerForm}<div id="finderHint" class="muted small">${esc(hint)}</div><div id="finderRejects" aria-live="polite">${rejectsHtml(plan)}</div><div id="cands">${candList(kind, key, area, label, pool, evalFn, canEdit, plan)}</div>
       <div class="muted small">規則不允許的人仍可排入，但會標成違規，交給總召確認。</div></section>`;
+  }
+
+  // v22 B6：這一組有哪些場次與別的單位合作 → 唯讀列出合作單位的名單與各自小組長（廚務為主廚），不提供補充請求
+  function jtGroupBlock(gk, slots) {
+    const js = slots.filter((s) => s.joint);
+    if (!js.length) return '';
+    const map = new Map();
+    for (const s of js) for (const x of jtOthers(s)) {
+      const key = x.groupKey || ('s:' + x.id);
+      if (!map.has(key)) map.set(key, { x, dates: [] });
+      map.get(key).dates.push(E.fmtD(s.d));
+    }
+    const rows = [...map.values()].map(({ x, dates }) => {
+      const gm = x.groupKey ? gmOf(x.groupKey) : null;
+      const cook = E.isCookSlot(x);
+      let names, lead;
+      if (gm) {
+        const mem = (E.getState().groups[gm.id] || []).map((id) => M.pById[id]).filter(Boolean), ld = groupLead(gm.id);
+        names = mem.map((p) => p.n); lead = ld ? ld.n : '';
+      } else {
+        const ps = (M.asg[x.id] ? M.asg[x.id].p : []).map((id) => M.pById[id]).filter(Boolean);
+        names = ps.map((p) => p.n); lead = ps.filter((p) => E.canLead(p, x)).map((p) => p.n).join('、');
+      }
+      return `<div class="jt-part"><div class="row-h"><b class="c-${esc(x.area)}">${esc(jtUnit(x))}${gm ? ` · ${esc(gm.name)}` : ''}</b><span class="muted small">${esc(dates.slice(0, 8).join('、'))}${dates.length > 8 ? `…共 ${dates.length} 場` : ''}</span></div>
+        <div class="small"><span class="muted">${cook ? '主廚' : '小組長'}：</span>${lead ? esc(lead) : '<span class="t-warn">尚未指定</span>'}</div>
+        <div class="small jt-names">${names.length ? names.map((n) => `<span class="jt-name">${esc(n)}</span>`).join('') : '<span class="muted">還沒有人</span>'}</div></div>`;
+    }).join('');
+    return `<section class="card jt-box"><div class="row-h"><h2>合作單位名單（唯讀）</h2>${tag('jt', `合作 ${js.length} 場`)}</div>
+      <div class="muted small">這一組有 ${js.length} 場和別的單位同場。各單位各設自己的${E.isCookSlot(js[0]) ? '主廚（兩組並列，掌廚分工由兩組自行協調）' : '小組長'}；對方名單只能看，不能改，也不在這裡請對方補人。</div>${rows}</section>`;
+  }
+
+  // v22 補充模式：被請求的合作區在請求方的 B4 找「本區」人員補進（只能單筆加入，寫 help、不帶 pre）
+  function jtHelpFinder(s, helpA, inIds) {
+    UI.out = false;
+    const label = slotName(s), pool0 = M.people.filter((p) => p.a === helpA && !p.off);
+    const evalFn = (p) => evalSlotCand(p, s, inIds);
+    finderCtx = { area: helpA, inIds, kind: 'assign', key: s.id, label, evalFn, canEdit: true, localPool: pool0, helpArea: helpA };
+    const { pool, hint } = computeFinderState(finderCtx);
+    return `<section class="finder jt-finder"><div class="sec-h"><h2>補充模式 · ${esc(helpA)} 人員</h2><span class="muted small">補進 ${esc(s.area)} 這一格</span></div>
+      <label>找人（${esc(helpA)}）<input id="q" type="search" value="${esc(UI.q)}" data-input="q" placeholder="輸入姓名"></label>
+      <div id="finderHint" class="muted small">${esc(hint)}</div><div id="finderRejects" aria-live="polite"></div><div id="cands">${candList('assign', s.id, helpA, label, pool, evalFn, true, null)}</div>
+      <div class="muted small">補進的人不需區長確認，名單上會標「由${esc(helpA)}補」。規則不允許的人仍可補進，但會標成違規。</div></section>`;
   }
 
   function undoStripHtml(area) {
@@ -3418,8 +3581,9 @@
       <div class="split-grid">
         <div class="split-main">
           <section class="card"><div class="small muted"><b>這一組今年負責 ${slots.length} 場</b>（總召排定）</div>
-            <div class="dates">${slots.map((s) => `<span>${esc(dLabel(s))}${esc(s.label || s.cat)}</span>`).join('') || '<span>尚未排定場次</span>'}</div>
+            <div class="dates">${slots.map((s) => `<span>${esc(dLabel(s))}${esc(s.label || s.cat)}${s.joint ? ` <span class="jt-inline">合作：與 ${esc(jtOtherLabel(s))}</span>` : ''}</span>`).join('') || '<span>尚未排定場次</span>'}</div>
             <div class="muted small">改組員會套用到這 ${slots.length} 場。某一天有人不能來，是定版後在調度台找代班，不在這裡改。</div></section>
+          ${jtGroupBlock(gk, slots)}
           ${ed.length ? `<div class="edbox">${avatars(ed)}<span>${esc(ed.map((u) => u.name).join('、'))} 也在改這一組，改動會立刻出現。</span></div>` : ''}
           ${!canEdit ? `<div class="card muted">${me() ? '您不是這一區的排班人員，只能瀏覽。' : '登入並成為排班人員後才能調整。'}</div>` : ''}
           ${postsHtml}
@@ -3447,6 +3611,8 @@
     const s = M.byId[sid]; if (!s) return vHome();
     if (s.groupKey) { location.replace('#/g/' + s.groupKey); return ''; }
     const area = s.area, canEdit = can(area, 'jz'), label = slotName(s);
+    const helpAreas = jtHelpAreas(s), helpA = !canEdit && helpAreas.length ? helpAreas[0] : ''; // v22：補充模式（被請求的合作區）
+    const jp = s.joint && !s.cancel ? jtProg(s) : null;
     const A = M.asg[sid].p.map((id) => M.pById[id]).filter(Boolean), inIds = new Set(A.map((p) => p.id));
     const need = E.slotNeed(M, s);
     const rows = A.map((p) => ({ p, r: rec('assign', sid, p.id), iss: personIssuesIn(p.id, [sid]) }))
@@ -3465,8 +3631,8 @@
       <div class="page-head">
         <div>
           <div class="muted small"><a href="#/">工作區首頁</a> ／ <a href="#/a/${area}">${esc(area)} 排人</a> ／ 依日期勤務 (B4)</div>
-          <h1>${esc(label)}</h1>
-          <div class="muted small" style="margin-top:4px">${esc(s.loc || '')} · 需要 ${need} 人 · <b class="${A.length < need ? 't-bad' : 't-ok'}">已排 ${A.length}</b></div>
+          <div class="row-t"><h1>${esc(label)}</h1>${jtTag(s)}</div>
+          <div class="muted small" style="margin-top:4px">${esc(s.loc || '')} · 需要 ${need} 人 · <b class="${A.length < need ? 't-bad' : 't-ok'}">已排 ${A.length}</b>${jp ? ` · 本區 ${jp.n}/${jp.need}・合計 <b class="${jp.tn < jp.tneed ? 't-bad' : 't-ok'}">${jp.tn}/${jp.tneed}</b>` : ''}</div>
         </div>
         <div class="acts">
           <a class="btn" href="#/a/${area}">← 回 ${esc(area)} 排人</a>
@@ -3480,11 +3646,12 @@
           ${preList.length ? `<div class="pre-banner"><div><b>預排 ${preList.length} 人：</b>${esc(preList.map((x) => x.p.n).join('、'))}（總召或調度台先排的）。必須由區長確認或重排。</div>
             ${leadEdit ? `<div class="act-bar2"><button class="btn pri" data-act="pre-all-ok" data-sid="${sid}" data-area="${area}" data-label="${esc(label)}">全部確認</button>
               <button class="btn pre-out" data-act="pre-all-rm" data-sid="${sid}" data-area="${area}" data-label="${esc(label)}">全部重排（移出）</button></div>` : ''}</div>` : ''}
-          ${!canEdit ? `<div class="card muted">${me() ? '您不是這一區的排班人員，只能瀏覽。' : '登入並成為排班人員後才能調整。'}</div>` : ''}
+          ${jtSlotBlock(s, canEdit, helpAreas)}
+          ${!canEdit ? `<div class="card muted">${me() ? (helpA ? `這一格由 ${esc(area)} 負責，您目前是以 ${esc(helpA)} 的身分補充，只能加入或移出自己補的人。` : s.joint ? `這是合作格，名單由各單位自己排；您不是 ${esc(area)} 的排班人員，只能瀏覽。` : '您不是這一區的排班人員，只能瀏覽。') : '登入並成為排班人員後才能調整。'}</div>` : ''}
           ${slotOnly.length ? `<div class="card">${issueLines(slotOnly, 4)}</div>` : ''}
           <section class="card members"><h2>已排人員</h2>
-            ${loud.map((x) => memberRow(x.p, x.r, x.iss, 'assign', sid, area, label, canEdit, [sid])).join('')}
-            ${showQuiet ? quiet.map((x) => memberRow(x.p, x.r, x.iss, 'assign', sid, area, label, canEdit, [sid])).join('') : `<button class="btn wide" data-act="more">其餘 ${quiet.length} 人沒有問題，點開看全部</button>`}
+            ${loud.map((x) => memberRow(x.p, x.r, x.iss, 'assign', sid, area, label, canEdit || jtCanRemoveHelp(s, x.r), [sid])).join('')}
+            ${showQuiet ? quiet.map((x) => memberRow(x.p, x.r, x.iss, 'assign', sid, area, label, canEdit || jtCanRemoveHelp(s, x.r), [sid])).join('') : `<button class="btn wide" data-act="more">其餘 ${quiet.length} 人沒有問題，點開看全部</button>`}
             ${!A.length ? '<div class="empty">還沒有排人</div>' : ''}</section>
           ${canEdit && !s.cancel ? `<div class="act-bar2">
             <button class="btn" data-act="slot-last-year" data-sid="${sid}">帶入去年名單</button>
@@ -3494,7 +3661,7 @@
           <div class="muted small">沒有網路時照常可以排，連上後自動同步；同一個人被兩邊同時改到時，兩邊都看得到提示。</div>` : ''}
         </div>
         <aside class="split-side inspector" aria-label="候選人搜尋">
-          ${s.cancel ? '<div class="empty">這一格已取消，不能再排入人員。</div>' : canEdit ? finder(area, inIds, 'assign', sid, label, (p) => evalSlotCand(p, s, inIds), canEdit, local) : '<div class="empty">登入並取得本區排班權限後可從此處搜尋排入人員。</div>'}
+          ${s.cancel ? '<div class="empty">這一格已取消，不能再排入人員。</div>' : helpA ? jtHelpFinder(s, helpA, inIds) : canEdit ? finder(area, inIds, 'assign', sid, label, (p) => evalSlotCand(p, s, inIds), canEdit, local) : '<div class="empty">登入並取得本區排班權限後可從此處搜尋排入人員。</div>'}
         </aside>
       </div>
     </main>`;
@@ -3792,6 +3959,11 @@
         });
       }
     }
+    // v22 合作區請本區補充（放最前面）
+    asks.unshift(...jtPending(area).map(({ r, s: s0 }) => {
+      const got = jtHelpedCount(s0.id, area);
+      return { cls: 'pl', tag: '合作補充', t: `${r.from} 請你們補 ${r.n} 人：${slotName(s0)}${got ? `（已補 ${got} 人）` : ''}`, d: r.msg ? `備註：${r.msg}` : '進入對方這一格，以補充模式加入本區人員。', acts: `<a class="btn sm blue-out" href="#/s/${esc(s0.id)}">去補人</a>` };
+    }));
     // 4) 帶隊與儲備廚師提名提醒
     const nom = (D().nominations || {})[area] || {};
     if (!nom.updatedAt) {
@@ -3819,7 +3991,7 @@
       else if (s.lock) { tCls = 'pre'; tLab = '已鎖定'; }
       return `<div class="task-grid">
         <div class="num small">${esc(dLabel(s))}</div>
-        <div><a href="${s.groupKey ? '#/g/' + s.groupKey : '#/s/' + s.id}" style="text-decoration:none;font-weight:700">${esc(s.label || s.cat)}</a> <span class="muted small">${esc(s.cat)}</span></div>
+        <div><a href="${s.groupKey ? '#/g/' + s.groupKey : '#/s/' + s.id}" style="text-decoration:none;font-weight:700">${esc(s.label || s.cat)}</a> <span class="muted small">${esc(s.cat)}</span>${jtTag(s)}</div>
         <div class="num small ${a < need ? 't-bad' : ''}">${a}／${need}</div>
         <div>${tag(tCls, tLab)} <span class="muted small">${esc(tNote)}</span></div>
         <div><a class="link" href="#/p/new?area=${area}&slot=${s.id}">調整</a></div>
@@ -4149,7 +4321,9 @@
       toast, need, logOp, touchArea, stamp, addPerson, removePerson, confirmPre,
       evalInSlot, evalSlotCand, evalInGroup, areaStats, areaMetrics, allAreaLoadRank, render,
       // 階段 1 共用工具
-      isPreFor, canConfirmPre, isPublished, mkUndo, canPath, kindOfGroup, normAcks, autoApproveBind, afterCount
+      isPreFor, canConfirmPre, isPublished, mkUndo, canPath, kindOfGroup, normAcks, autoApproveBind, afterCount,
+      // v22 合作格
+      jtTag, jtUnit, jtOtherLabel, jtProg
     };
   }
   // 給 console.js 與後續階段使用的共用介面（同一組函式，與 consoleCtx() 相同來源）
@@ -4538,8 +4712,59 @@
       // 區以資料為準（不信任按鈕上的 data-area）
       const owner = d.kind === 'groups' ? gmOf(d.key) : d.kind === 'assign' ? M.byId[d.key] : null;
       if (!owner || !(+d.pid > 0) || !M.pById[+d.pid] && a === 'add') return;
+      // v22：合作區可移出「自己補進」的人（資料庫規則允許，且不寫 areas/changes、不留復原）
+      const helpRm = a === 'rm' && d.kind === 'assign' && jtCanRemoveHelp(owner, rec('assign', d.key, +d.pid)) && !can(owner.area, 'jz');
+      if (helpRm) {
+        const r0 = rec('assign', d.key, +d.pid), p0 = M.pById[+d.pid];
+        store.update(Object.assign({ [`assign/${d.key}/${+d.pid}`]: null }, logOp(r0.help, `${slotName(owner)}（${owner.area}）移出自己補的 ${p0 ? p0.n : d.pid}`)));
+        toast(`已移出 ${p0 ? p0.n : ''}`);
+        return;
+      }
       if (!need(can(owner.area, d.kind === 'groups' ? kindOfGroup(d.key) : 'jz'))) return;
       if (a === 'add') addPerson(d.kind, d.key, +d.pid, owner.area, d.label); else removePerson(d.kind, d.key, +d.pid, owner.area, d.label);
+    }
+    else if (a === 'jt-add') {
+      // v22 補充：assign/{sid}/{pid} 只帶 by、n、at、help（規則：不得帶 pre）
+      const s0 = M.byId[d.sid], p = M.pById[+d.pid], h = d.help;
+      if (!s0 || !p || !AREAS.includes(h)) return;
+      if (s0.cancel) return toast('這一格已取消，不能再排人');
+      if (!need(jtHelpAreas(s0).includes(h), '這一格目前沒有請你們區補充，或您不是該區的排班人員')) return;
+      if (!need(p.a === h, '補充只能補進本區人員')) return;
+      if (rec('assign', s0.id, p.id)) return toast(`${p.n} 已在名單上`);
+      const r = jtReqOf(s0.id, h), got = jtHelpedCount(s0.id, h) + 1, full = !!(r && got >= r.n);
+      const up = { [`assign/${s0.id}/${p.id}`]: stamp({ help: h }) };
+      if (full) up[`jtReq/${s0.id}/${h}/st`] = 'done';
+      store.update(Object.assign(up, logOp(h, `${slotName(s0)}（${s0.area} 請 ${h} 補充）補進 ${p.n}${full ? '，補充完成' : ''}`)));
+      toast(full ? `已補進 ${p.n}，${s0.area} 要的人數補滿了` : `已補進 ${p.n}（${got}／${r ? r.n : '?'}）`);
+    }
+    else if (a === 'jt-done') {
+      const s0 = M.byId[d.sid], h = d.area;
+      if (!s0 || !AREAS.includes(h) || !jtReqOf(s0.id, h)) return;
+      if (!need(jtHelpAreas(s0).includes(h) || isAdmin(), '只有被請求區的排班人員可以標示補充完成')) return;
+      store.update(Object.assign({ [`jtReq/${s0.id}/${h}/st`]: 'done' }, logOp(h, `${slotName(s0)}（${s0.area} 請 ${h} 補充）標示補充完成，共補 ${jtHelpedCount(s0.id, h)} 人`)));
+      toast('已標示補充完成');
+    }
+    else if (a === 'jt-req-send') {
+      const s0 = M.byId[d.sid];
+      if (!s0 || s0.groupKey || !s0.joint || s0.cancel) return toast('這一格不能請合作區補充');
+      if (!need(can(s0.area, 'jz'), '只有本區排班人員可以請合作區補充')) return;
+      const area = String((($('#jtArea') || {}).value) || '').trim(), n = Math.round(+(($('#jtN') || {}).value));
+      const msg = String((($('#jtMsg') || {}).value) || '').trim().slice(0, 200);
+      if (!AREAS.includes(area) || area === s0.area || !E.jointAreas(M, s0).includes(area)) return toast('請選擇這一格的合作區');
+      if (!(n >= 1 && n <= 50)) return toast('補充人數請填 1–50');
+      const old = jtReqOf(s0.id, area);
+      if (old && old.st === 'open') return toast(`已經請 ${area} 補充了`);
+      const rc = { n, from: s0.area, uid: me().uid, name: String(me().name || '').slice(0, 40), at: Date.now(), st: 'open' };
+      if (msg) rc.msg = msg;
+      store.update(Object.assign({ [`jtReq/${s0.id}/${area}`]: rc }, logOp(s0.area, `${slotName(s0)} 請 ${area} 補 ${n} 人${msg ? '：' + msg : ''}`)));
+      toast(`已請 ${area} 補 ${n} 人`);
+    }
+    else if (a === 'jt-req-cancel') {
+      const s0 = M.byId[d.sid], area = d.area;
+      if (!s0 || !AREAS.includes(area) || !jtReqOf(s0.id, area)) return;
+      if (!need(can(s0.area, 'jz'), '只有本區排班人員可以取消請求')) return;
+      store.update(Object.assign({ [`jtReq/${s0.id}/${area}`]: null }, logOp(s0.area, `${slotName(s0)} 取消對 ${area} 的補充請求`)));
+      toast('已取消請求');
     }
     else if (a === 'add-batch') {
       const owner = d.kind === 'groups' ? gmOf(d.key) : d.kind === 'assign' ? M.byId[d.key] : null;
@@ -4851,6 +5076,7 @@
     bringLastYearSlot, autoFillSlot, adoptProposalOption, revertProposal,
     consoleCtx, isLargeMode, toggleLargeMode,
     detectRole, activeRole, roleBadges,
-    isSysAdmin, isCoordAdmin, isAdmin, collectAllAccounts
+    isSysAdmin, isCoordAdmin, isAdmin, collectAllAccounts,
+    jtAllReqs, jtPending, jtHelpAreas, jtCanRemoveHelp, jtProg, jtOtherLabel, jtRemindHtml, jtSlotBlock
   };
 })();
