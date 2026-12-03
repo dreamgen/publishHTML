@@ -176,22 +176,162 @@ function stripPlacePrefix(placeId) {
   return String(placeId || '').replace(/^places\//, '').trim();
 }
 
+const GOOGLE_PLACE_FIELDS = [
+  'displayName',
+  'formattedAddress',
+  'location',
+  'rating',
+  'userRatingCount',
+  'regularOpeningHours',
+  'priceLevel',
+  'photos',
+  'reviews',
+  'googleMapsURI',
+  'nationalPhoneNumber',
+  'websiteURI',
+  'businessStatus',
+];
+
+async function mapGooglePlaceToRecord(gPlace, fallbackItem = {}) {
+  const loc = gPlace.location;
+  const lat = typeof loc?.lat === 'function' ? loc.lat() : Number(loc?.lat);
+  const lng = typeof loc?.lng === 'function' ? loc.lng() : Number(loc?.lng);
+
+  let openStatus = fallbackItem.openStatus || 'unknown';
+  try {
+    if (typeof gPlace.isOpen === 'function') {
+      const isOpenNow = await gPlace.isOpen();
+      if (isOpenNow === true) openStatus = 'open';
+      else if (isOpenNow === false) openStatus = 'closed';
+    }
+  } catch {
+    // ignore
+  }
+
+  const weekdayDesc = gPlace.regularOpeningHours?.weekdayDescriptions;
+  const hoursSummary =
+    Array.isArray(weekdayDesc) && weekdayDesc.length
+      ? weekdayDesc.slice(0, 2).join('；')
+      : fallbackItem.hoursSummary || '';
+
+  let photoUrl = fallbackItem.photoUrl || '';
+  try {
+    if (Array.isArray(gPlace.photos) && gPlace.photos.length && typeof gPlace.photos[0].getURI === 'function') {
+      photoUrl = gPlace.photos[0].getURI({ maxWidth: 480 });
+    }
+  } catch {
+    // ignore
+  }
+
+  const reviewSnippets = Array.isArray(fallbackItem.reviewSnippets)
+    ? [...fallbackItem.reviewSnippets]
+    : [];
+  const rawReviews = [];
+  if (Array.isArray(gPlace.reviews) && gPlace.reviews.length) {
+    for (const r of gPlace.reviews.slice(0, 3)) {
+      const txt = String(r?.text || '').trim();
+      if (!txt) continue;
+      rawReviews.push(txt.slice(0, 140) + (txt.length > 140 ? '…' : ''));
+      if (reviewSnippets.length < 2) {
+        reviewSnippets.push({
+          title: txt.slice(0, 80) + (txt.length > 80 ? '…' : ''),
+          url: gPlace.googleMapsURI || fallbackItem.mapsUrl || '',
+        });
+      }
+    }
+  }
+
+  const placeId = gPlace.id ? `places/${gPlace.id}` : fallbackItem.placeId || '';
+  const name = String(gPlace.displayName || fallbackItem.name || '').trim();
+  const address = String(gPlace.formattedAddress || fallbackItem.address || '').trim();
+  const mapsUrl = gPlace.googleMapsURI || fallbackItem.mapsUrl || '';
+
+  return {
+    ...fallbackItem,
+    placeId,
+    place_id: placeId,
+    name,
+    address,
+    lat: isValidCoord(lat, lng) ? lat : fallbackItem.lat ?? null,
+    lng: isValidCoord(lat, lng) ? lng : fallbackItem.lng ?? null,
+    coordSource: isValidCoord(lat, lng) ? 'google' : fallbackItem.coordSource || 'none',
+    rating: Number.isFinite(Number(gPlace.rating))
+      ? Number(Number(gPlace.rating).toFixed(1))
+      : fallbackItem.rating ?? null,
+    reviewCount: Number.isFinite(Number(gPlace.userRatingCount))
+      ? gPlace.userRatingCount
+      : fallbackItem.reviewCount ?? null,
+    priceLevel: mapGooglePriceLevel(gPlace.priceLevel) || fallbackItem.priceLevel || '',
+    openStatus,
+    hoursSummary,
+    photoUrl,
+    phone: gPlace.nationalPhoneNumber || fallbackItem.phone || '',
+    website: gPlace.websiteURI || fallbackItem.website || '',
+    mapsUrl,
+    url: mapsUrl,
+    reviewSnippets,
+    review_snippets: reviewSnippets,
+    _rawReviewsForModel: rawReviews,
+  };
+}
+
+/**
+ * Live Google Places text search used by Gemini Free Tier function calling
+ * so real Taiwan venues, ratings, hours, reviews, and Maps URLs are returned.
+ */
+export async function searchGooglePlacesLive(
+  query,
+  { center, radiusMeters = 3500, maxResultCount = 8 } = {}
+) {
+  const cleanQuery = String(query || '').trim();
+  if (!cleanQuery) return { places: [], rawSummaryForModel: [] };
+  if (typeof globalThis.google?.maps?.importLibrary !== 'function') {
+    throw new Error('Google Maps Places SDK 尚未載入');
+  }
+
+  const { Place } = await globalThis.google.maps.importLibrary('places');
+  const req = {
+    textQuery: cleanQuery,
+    fields: GOOGLE_PLACE_FIELDS,
+    language: 'zh-TW',
+    maxResultCount: Math.min(10, Math.max(1, Number(maxResultCount) || 8)),
+  };
+  if (center && isValidCoord(center.lat, center.lng)) {
+    req.locationBias = {
+      center: { lat: Number(center.lat), lng: Number(center.lng) },
+      radius: Math.min(25000, Math.max(500, Number(radiusMeters) || 3500)),
+    };
+  }
+
+  const { places } = await Place.searchByText(req);
+  const rawList = Array.isArray(places) ? places : [];
+  const mapped = await Promise.all(rawList.map((gp) => mapGooglePlaceToRecord(gp)));
+
+  const rawSummaryForModel = mapped.map((p) => ({
+    placeId: p.placeId,
+    name: p.name,
+    address: p.address,
+    lat: p.lat,
+    lng: p.lng,
+    rating: p.rating,
+    reviewCount: p.reviewCount,
+    openStatus: p.openStatus,
+    hoursSummary: p.hoursSummary,
+    priceLevel: p.priceLevel,
+    phone: p.phone,
+    mapsUrl: p.mapsUrl,
+    reviews: p._rawReviewsForModel,
+  }));
+
+  const cleanPlaces = mapped.map(({ _rawReviewsForModel, ...rest }) => rest);
+  return {
+    places: cleanPlaces,
+    rawSummaryForModel,
+  };
+}
+
 async function fetchGooglePlaceDetails(Place, item, center) {
-  const fields = [
-    'displayName',
-    'formattedAddress',
-    'location',
-    'rating',
-    'userRatingCount',
-    'regularOpeningHours',
-    'priceLevel',
-    'photos',
-    'reviews',
-    'googleMapsURI',
-    'nationalPhoneNumber',
-    'websiteURI',
-    'businessStatus',
-  ];
+  const fields = GOOGLE_PLACE_FIELDS;
 
   let gPlace = null;
   const bareId = stripPlacePrefix(item.placeId);
@@ -226,68 +366,9 @@ async function fetchGooglePlaceDetails(Place, item, center) {
   }
 
   if (!gPlace) return null;
-
-  const loc = gPlace.location;
-  const lat = typeof loc?.lat === 'function' ? loc.lat() : Number(loc?.lat);
-  const lng = typeof loc?.lng === 'function' ? loc.lng() : Number(loc?.lng);
-
-  let openStatus = item.openStatus || 'unknown';
-  try {
-    if (typeof gPlace.isOpen === 'function') {
-      const isOpenNow = await gPlace.isOpen();
-      if (isOpenNow === true) openStatus = 'open';
-      else if (isOpenNow === false) openStatus = 'closed';
-    }
-  } catch {
-    // ignore
-  }
-
-  const weekdayDesc = gPlace.regularOpeningHours?.weekdayDescriptions;
-  const hoursSummary = Array.isArray(weekdayDesc) && weekdayDesc.length
-    ? weekdayDesc.slice(0, 2).join('；')
-    : item.hoursSummary;
-
-  let photoUrl = item.photoUrl || '';
-  try {
-    if (Array.isArray(gPlace.photos) && gPlace.photos.length && typeof gPlace.photos[0].getURI === 'function') {
-      photoUrl = gPlace.photos[0].getURI({ maxWidth: 480 });
-    }
-  } catch {
-    // ignore
-  }
-
-  const reviewSnippets = Array.isArray(item.reviewSnippets) ? [...item.reviewSnippets] : [];
-  if (Array.isArray(gPlace.reviews) && gPlace.reviews.length && !reviewSnippets.length) {
-    for (const r of gPlace.reviews.slice(0, 2)) {
-      const txt = String(r?.text || '').trim();
-      if (txt) {
-        reviewSnippets.push({
-          title: txt.slice(0, 80) + (txt.length > 80 ? '…' : ''),
-          url: gPlace.googleMapsURI || item.mapsUrl,
-        });
-      }
-    }
-  }
-
-  return {
-    ...item,
-    placeId: gPlace.id ? `places/${gPlace.id}` : item.placeId,
-    name: gPlace.displayName || item.name,
-    address: gPlace.formattedAddress || item.address,
-    lat: isValidCoord(lat, lng) ? lat : item.lat,
-    lng: isValidCoord(lat, lng) ? lng : item.lng,
-    coordSource: isValidCoord(lat, lng) ? 'google' : item.coordSource,
-    rating: Number.isFinite(Number(gPlace.rating)) ? Number(Number(gPlace.rating).toFixed(1)) : item.rating,
-    reviewCount: Number.isFinite(Number(gPlace.userRatingCount)) ? gPlace.userRatingCount : item.reviewCount,
-    priceLevel: mapGooglePriceLevel(gPlace.priceLevel) || item.priceLevel,
-    openStatus,
-    hoursSummary,
-    photoUrl,
-    phone: gPlace.nationalPhoneNumber || item.phone || '',
-    website: gPlace.websiteURI || item.website || '',
-    mapsUrl: gPlace.googleMapsURI || item.mapsUrl,
-    reviewSnippets,
-  };
+  const mapped = await mapGooglePlaceToRecord(gPlace, item);
+  const { _rawReviewsForModel, ...clean } = mapped;
+  return clean;
 }
 
 /**
@@ -316,6 +397,9 @@ export async function enrichPlaces(
         const batch = list.slice(i, i + concurrency);
         await Promise.all(
           batch.map(async (item, offset) => {
+            if (item.coordSource === 'google' && (item.photoUrl || item.hoursSummary)) {
+              return;
+            }
             try {
               const enriched = await fetchGooglePlaceDetails(Place, item, center);
               if (enriched) {

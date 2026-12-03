@@ -19,7 +19,9 @@ function groundingBadgeLabel(mode) {
   if (mode === 'maps+search') return 'Google Maps + 搜尋';
   if (mode === 'maps') return 'Google Maps';
   if (mode === 'search') return 'Google 搜尋';
+  if (mode === 'places_sdk') return 'Google Places 即時搜尋';
   if (mode === 'demo') return '範例預覽';
+  if (mode === 'none') return 'Gemini 知識回覆';
   return 'Gemini 回覆';
 }
 

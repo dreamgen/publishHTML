@@ -9,6 +9,7 @@ import {
   buildContextualInput,
   buildLocalHistoryDigest,
   buildModelFallbackChain,
+  clearFreeTierGroundingCache,
   createSseParserState,
   extractFromInteractionObject,
   flushSseBuffer,
@@ -379,6 +380,165 @@ test('places: geocodeManualLocation resolves Taiwan landmark via Nominatim fallb
     assert.equal(fetchCount, 1);
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+test('gemini: 429 on built-in grounding falls back to places_sdk client function calling and preserves rich Places fields', async () => {
+  clearFreeTierGroundingCache();
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    requests.push(body);
+
+    const hasBuiltInGrounding = (body.tools || []).some(
+      (t) => t.type === 'google_maps' || t.type === 'google_search'
+    );
+    if (hasBuiltInGrounding) {
+      return new Response(
+        JSON.stringify({ error: { message: 'You exceeded your current quota, please check your plan.' } }),
+        { status: 429, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Turn 1 of client tool loop -> model requests search_google_places
+    if (typeof body.input === 'string') {
+      return new Response(
+        JSON.stringify({
+          id: 'int_tool_call_1',
+          steps: [
+            {
+              type: 'function_call',
+              id: 'fc_places_1',
+              name: 'search_google_places',
+              arguments: { query: '南港區 素食 久坐餐廳', radius_meters: 3000 },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Turn 2 of client tool loop -> final model output after receiving function_result
+    return new Response(
+      JSON.stringify({
+        id: 'int_tool_done_2',
+        steps: [
+          {
+            type: 'model_output',
+            content: [
+              {
+                type: 'text',
+                text: '推薦 **蔬漫小姐 Miss Green 南港**！\n\n```askmaps-data\n{"places":[{"name":"蔬漫小姐 Miss Green 南港","category":"蔬食餐廳","highlights":"不限時、空間寬敞"}],"followUps":["看停車資訊"]}\n```',
+              },
+            ],
+          },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  try {
+    let toolCalledWith = null;
+    const res = await sendAskMapsTurn({
+      apiKey: 'FREE_TIER_KEY_A',
+      model: 'gemini-3.1-flash-lite',
+      userText: '附近素食且可以久坐的餐廳',
+      context: { center: { lat: 25.055, lng: 121.607, label: '臺北市南港區' } },
+      thread: { messages: [] },
+      settings: {
+        useMapsGrounding: true,
+        useSearchGrounding: true,
+        enableStreaming: false,
+        autoFallbackModel: true,
+      },
+      hasClientPlacesTool: true,
+      onClientToolCall: async (fc) => {
+        toolCalledWith = fc;
+        return {
+          places: [
+            {
+              name: '蔬漫小姐 Miss Green 南港',
+              placeId: 'places/ChIJ_NANGANG_1',
+              place_id: 'places/ChIJ_NANGANG_1',
+              address: '台北市南港區忠孝東路七段',
+              lat: 25.0531,
+              lng: 121.6068,
+              rating: 4.6,
+              reviewCount: 410,
+              openStatus: 'open',
+              hoursSummary: '11:30 - 21:00',
+              photoUrl: 'https://lh3.googleusercontent.com/sample-photo',
+              url: 'https://maps.google.com/?cid=777',
+              coordSource: 'google',
+              review_snippets: [{ title: '座位寬敞適合久坐聊天', url: 'https://maps.google.com/?cid=777' }],
+            },
+          ],
+          rawSummaryForModel: [{ name: '蔬漫小姐 Miss Green 南港', rating: 4.6 }],
+        };
+      },
+    });
+
+    assert.equal(res.groundingMode, 'places_sdk');
+    assert.equal(res.usedModel, 'gemini-3.1-flash-lite');
+    assert.equal(res.freeTierFallback, true);
+    assert.equal(toolCalledWith.name, 'search_google_places');
+
+    // Verify function_result request payload matches Interactions v1 schema
+    const finalReq = requests[requests.length - 1];
+    assert.equal(finalReq.previous_interaction_id, 'int_tool_call_1');
+    assert.equal(finalReq.input[0].type, 'function_result');
+    assert.equal(finalReq.input[0].call_id, 'fc_places_1');
+
+    const parsed = parseAskMapsResponse(res.text, { mapsPlaces: res.mapsPlaces });
+    assert.equal(parsed.places.length, 1);
+    assert.equal(parsed.places[0].lat, 25.0531);
+    assert.equal(parsed.places[0].coordSource, 'google');
+    assert.equal(parsed.places[0].photoUrl, 'https://lh3.googleusercontent.com/sample-photo');
+    assert.equal(parsed.places[0].openStatus, 'open');
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearFreeTierGroundingCache();
+  }
+});
+
+test('gemini: 429 on built-in grounding without client Places SDK falls back cleanly to knowledge mode (none)', async () => {
+  clearFreeTierGroundingCache();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if ((body.tools || []).length > 0) {
+      return new Response(
+        JSON.stringify({ error: { message: 'You exceeded your current quota' } }),
+        { status: 429, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        id: 'int_none_1',
+        steps: [{ type: 'model_output', content: [{ type: 'text', text: '備援模式回覆成功' }] }],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  try {
+    const res = await sendAskMapsTurn({
+      apiKey: 'FREE_TIER_KEY_B',
+      model: 'gemini-3.1-flash-lite',
+      userText: '推薦南港素食',
+      context: {},
+      thread: { messages: [] },
+      settings: { useMapsGrounding: true, useSearchGrounding: true, enableStreaming: false },
+      hasClientPlacesTool: false,
+    });
+    assert.equal(res.groundingMode, 'none');
+    assert.equal(res.text, '備援模式回覆成功');
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearFreeTierGroundingCache();
   }
 });
 

@@ -19,6 +19,7 @@ import {
   geocodeManualLocation,
   haversineKm,
   reverseGeocodeNominatim,
+  searchGooglePlacesLive,
 } from './places.js';
 import {
   buildRouteShareText,
@@ -524,6 +525,10 @@ async function handleSendPrompt(rawText) {
   };
 
   try {
+    const hasClientPlacesTool =
+      mapController.getActiveEngine() === 'google' &&
+      typeof globalThis.google?.maps?.importLibrary === 'function';
+
     const response = await sendAskMapsTurn({
       apiKey: state.settings.geminiApiKey,
       model: state.settings.model || 'gemini-4-hydrogen',
@@ -532,6 +537,16 @@ async function handleSendPrompt(rawText) {
       thread: { ...thread, messages: priorMessages },
       settings: state.settings,
       signal: state.abortController.signal,
+      hasClientPlacesTool,
+      onClientToolCall: async (fc) => {
+        if (fc?.name === 'search_google_places') {
+          return searchGooglePlacesLive(fc.arguments?.query || promptText, {
+            center: currentCenter,
+            radiusMeters: fc.arguments?.radius_meters || 3500,
+          });
+        }
+        return { places: [] };
+      },
       onStatus: (statusText) => {
         aiMsg.statusText = statusText;
         scheduleChatRender();
@@ -568,8 +583,20 @@ async function handleSendPrompt(rawText) {
       thread.lastInteractionId = response.interactionId;
       thread.lastInteractionModel = response.usedModel || state.settings.model;
     }
+    if (response.freeTierFallback && !state.notifiedFreeTierPlaces) {
+      state.notifiedFreeTierPlaces = true;
+      showToast(
+        response.groundingMode === 'places_sdk'
+          ? '已自動切換為「免費版 Gemini + Google Places 即時搜尋」模式'
+          : '免費版 Gemini 金鑰不支援內建 Google Grounding，已自動以備援模式回覆。',
+        'info'
+      );
+    }
     if (response.fallbackFrom) {
-      showToast(`「${response.fallbackFrom}」目前高負載，已自動改用「${response.usedModel}」完成回覆。`, 'warn');
+      showToast(
+        `「${response.fallbackFrom}」目前忙碌或達配額上限，已自動改用「${response.usedModel}」完成回覆。`,
+        'warn'
+      );
     }
     thread.updatedAt = Date.now();
     mergeThreadPlaces(thread, parsed.places);

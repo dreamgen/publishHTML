@@ -1,4 +1,4 @@
-const SW_VERSION = 'v3';
+const SW_VERSION = 'v4';
 const CACHE_PREFIX = 'askMaps-';
 const CACHE_NAME = `${CACHE_PREFIX}${SW_VERSION}`;
 

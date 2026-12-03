@@ -238,6 +238,26 @@ export function parseAskMapsResponse(rawText, groundingInfo = {}) {
     if (matched) {
       if (placeId && !matched.placeId) matched.placeId = placeId;
       if (url) matched.mapsUrl = url;
+      if (isValidCoord(item?.lat, item?.lng)) {
+        matched.lat = Number(item.lat);
+        matched.lng = Number(item.lng);
+        if (item.coordSource) matched.coordSource = String(item.coordSource);
+      }
+      if (item?.address && !matched.address) matched.address = String(item.address).trim();
+      if (Number.isFinite(Number(item?.rating)) && Number(item.rating) > 0) {
+        matched.rating = Number(Number(item.rating).toFixed(1));
+      }
+      if (Number.isFinite(Number(item?.reviewCount)) && Number(item.reviewCount) > 0) {
+        matched.reviewCount = Math.round(Number(item.reviewCount));
+      }
+      if (item?.priceLevel && !matched.priceLevel) matched.priceLevel = String(item.priceLevel).trim();
+      if (item?.openStatus && item.openStatus !== 'unknown') matched.openStatus = String(item.openStatus);
+      if (item?.hoursSummary && !matched.hoursSummary) matched.hoursSummary = String(item.hoursSummary).trim();
+      if (item?.phone && !matched.phone) matched.phone = String(item.phone).trim();
+      if (item?.website && !matched.website) matched.website = sanitizeUrl(item.website);
+      const safePhoto = sanitizeUrl(item?.photoUrl);
+      if (safePhoto && !matched.photoUrl) matched.photoUrl = safePhoto;
+
       if (snippets.length) {
         const existingUrls = new Set(matched.reviewSnippets.map((s) => s.url || s.title));
         for (const s of snippets) {
@@ -250,10 +270,11 @@ export function parseAskMapsResponse(rawText, groundingInfo = {}) {
       structuredPlaces.push(
         normalizePlace(
           {
+            ...item,
             name,
             placeId,
             mapsUrl: url || buildFallbackMapsUrl(name),
-            category: 'Maps 參考地點',
+            category: item?.category || 'Maps 參考地點',
             reviewSnippets: snippets,
           },
           structuredPlaces.length
