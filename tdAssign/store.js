@@ -32,9 +32,12 @@
   const TOP = ['meta', 'groups', 'groupMeta', 'assign', 'edits', 'extra', 'areas', 'members', 'sysadmins', 'admins', 'sched', 'leads', 'users', 'addedPeople', 'pov', 'acks', 'coord', 'proposals', 'nominations', 'supportReq', 'rules', 'log', 'presence', 'acl', 'config', 'rsvp', 'rsvpNote', 'checkin', 'feedback', 'carpool', 'changes', 'review', 'dispatch', 'slotNotes', 'bulletins', 'jtReq'];
   TOP.push('hold'); // v23 排人狀態（不預排／後補 N 人）
   TOP.push('slotMeta'); // v23 忠恕輪值職務（小組長、負責角色）
+  TOP.push('annc', 'adj'); // v25 排區公告（公開）、排區微調草稿與操作紀錄（只有總召／系統管理員）
   // 只有登入且有權限才讀得到的節點：讀取被拒或登出時要清掉，也不寫進本機快取（P-01）
-  const PRIVATE = new Set(['pov', 'users', 'sysadmins', 'admins', 'sched', 'leads', 'rsvpNote']);
-  const NO_CACHE = ['pov', 'users', 'rsvpNote'];
+  const PRIVATE = new Set(['pov', 'users', 'sysadmins', 'admins', 'sched', 'leads', 'rsvpNote', 'adj']);
+  const NO_CACHE = ['pov', 'users', 'rsvpNote', 'adj'];
+  // v25：只有總召／系統管理員才訂閱（避免其他人每次啟動都收到讀取被拒）
+  const ADMIN_ONLY = new Set(['adj']);
   const BAD_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
   const ILLEGAL = /[.#$\[\]\/]/; // RTDB 鍵不允許的字元（路徑分段後的單一鍵）
 
@@ -271,8 +274,18 @@
       }
       flushing = false; s.emit();
     }
+    const isAdminNow = () => { const u = curUid(); return !!(u && (((s.data.admins || {})[u]) || ((s.data.sysadmins || {})[u]))); };
+    // admins／sysadmins 讀到後決定要不要訂閱 ADMIN_ONLY 節點；失去權限時取消訂閱並清掉
+    function gateAdminOnly() {
+      const ok = isAdminNow();
+      for (const k of ADMIN_ONLY) {
+        if (ok && !listening[k]) sub(k);
+        else if (!ok && listening[k]) { if (typeof listening[k] === 'function') listening[k](); listening[k] = null; if (dropPrivate([k])) s.emit(); }
+      }
+    }
     function sub(key) {
       if (listening[key]) return;
+      if (ADMIN_ONLY.has(key) && !isAdminNow()) return;
       // N-7：log 只訂閱最近 LOG_LIMIT 筆（push id 依時間排序），避免被灌爆後每個人啟動都下載整個節點
       const r0 = dbm.ref(db, root + key);
       const rq = key === 'log' && dbm.query && dbm.limitToLast ? dbm.query(r0, dbm.limitToLast(LOG_LIMIT)) : r0;
@@ -281,7 +294,9 @@
         if (v == null) delete s.data[key]; else s.data[key] = v;
         // 尚未送出的本機改動要疊回去，畫面才不會跳回舊值
         for (const ent of outbox) if (mine(ent)) for (const p in ent.map) if (p.split('/')[0] === key) setPath(s.data, p, ent.map[p]);
-        saveCache(); s.ready = true; s.emit();
+        saveCache(); s.ready = true;
+        if (key === 'admins' || key === 'sysadmins') gateAdminOnly();
+        s.emit();
       }, () => {
         listening[key] = null;
         if (PRIVATE.has(key) && dropPrivate([key])) s.emit();
@@ -321,7 +336,7 @@
           }
         } else {
           s.user = null;
-          dropPrivate(['pov', 'users', 'sysadmins', 'admins', 'sched', 'leads', 'rsvpNote']);
+          dropPrivate(['pov', 'users', 'sysadmins', 'admins', 'sched', 'leads', 'rsvpNote', 'adj']);
         }
         s.authReady = true;
         count();

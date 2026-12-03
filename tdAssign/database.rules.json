@@ -728,6 +728,80 @@
           ".write": "auth != null && (root.child('td116/admins/' + auth.uid).exists() || root.child('td116/sysadmins/' + auth.uid).exists() || root.child('td116/sched/' + auth.uid).exists())",
           ".validate": "($id.matches(/^[A-Za-z0-9_]+$/) && $id.length >= 1 && $id.length <= 24) && newData.hasChildren(['tab','title','at']) && (newData.child('tab').val() === '公告' || newData.child('tab').val() === '指南') && newData.child('title').isString() && newData.child('title').val().length >= 1 && newData.child('title').val().length <= 120 && (!newData.child('body').exists() || (newData.child('body').isString() && newData.child('body').val().length <= 2000)) && (!newData.child('cat').exists() || (newData.child('cat').isString() && newData.child('cat').val().length <= 20))"
         }
+      },
+      "annc": {
+        ".read": true,
+        ".write": "auth != null && (root.child('td116/admins/' + auth.uid).exists() || root.child('td116/sysadmins/' + auth.uid).exists())",
+        "cur": {
+          ".validate": "newData.hasChildren(['ver','at','by']) && newData.child('ver').isNumber() && newData.child('ver').val() >= 1 && newData.child('ver').val() % 1 === 0",
+          "ver": { ".validate": "newData.isNumber()" },
+          "at": { ".validate": "newData.isNumber()" },
+          "by": { ".validate": "newData.isString() && newData.val().length <= 128" },
+          "name": { ".validate": "newData.isString() && newData.val().length <= 40" },
+          "note": { ".validate": "newData.isString() && newData.val().length <= 500" },
+          "init": { ".validate": "newData.isBoolean()" },
+          "diff": { ".validate": "newData.hasChildren()" },
+          "conf": {
+            "$area": {
+              ".write": "auth != null && data.exists() && data.child('st').val() !== 'na' && (root.child('td116/members/' + $area + '/' + auth.uid).child('status').val() === 'ok' && root.child('td116/members/' + $area + '/' + auth.uid).child('role').val() === 'lead') && newData.child('by').val() === auth.uid && (newData.child('st').val() === 'ok' || newData.child('st').val() === 'q') && newData.child('v').val() === root.child('td116/annc/cur/ver').val()",
+              ".validate": "($area === '松山' || $area === '三重' || $area === '瑞芳' || $area === '內湖' || $area === '基隆' || $area === '新莊') && newData.hasChildren(['st']) && (newData.child('st').val() === 'wait' || newData.child('st').val() === 'ok' || newData.child('st').val() === 'q' || newData.child('st').val() === 'na')",
+              "st": { ".validate": "newData.isString()" },
+              "msg": { ".validate": "newData.isString() && newData.val().length <= 300" },
+              "by": { ".validate": "newData.isString() && newData.val().length <= 128" },
+              "name": { ".validate": "newData.isString() && newData.val().length <= 40" },
+              "at": { ".validate": "newData.isNumber()" },
+              "v": { ".validate": "newData.isNumber()" },
+              "$other": { ".validate": false }
+            }
+          },
+          "$other": { ".validate": false }
+        },
+        "hist": {
+          "$ver": {
+            ".validate": "$ver.matches(/^[0-9]{1,4}$/) && newData.hasChildren(['at','by'])",
+            "at": { ".validate": "newData.isNumber()" },
+            "by": { ".validate": "newData.isString() && newData.val().length <= 128" },
+            "name": { ".validate": "newData.isString() && newData.val().length <= 40" },
+            "note": { ".validate": "newData.isString() && newData.val().length <= 500" },
+            "init": { ".validate": "newData.isBoolean()" },
+            "steps": { ".validate": "newData.isNumber()" },
+            "diff": { ".validate": "newData.hasChildren()" },
+            "$other": { ".validate": false }
+          }
+        },
+        "$other": { ".validate": false }
+      },
+      "adj": {
+        ".read": "auth != null && (root.child('td116/admins/' + auth.uid).exists() || root.child('td116/sysadmins/' + auth.uid).exists())",
+        ".write": "auth != null && (root.child('td116/admins/' + auth.uid).exists() || root.child('td116/sysadmins/' + auth.uid).exists())",
+        ".validate": "newData.hasChildren(['v','ptr'])",
+        "v": { ".validate": "newData.isNumber() && newData.val() >= 1" },
+        "ptr": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 500 && newData.val() % 1 === 0" },
+        "at": { ".validate": "newData.isNumber()" },
+        "by": { ".validate": "newData.isString() && newData.val().length <= 128" },
+        "draft": {
+          "edits": { "$sid": { ".validate": "$sid.matches(/^[A-Za-z0-9_]+$/) && $sid.length >= 1 && $sid.length <= 24" } },
+          "extra": { "$sid": { ".validate": "($sid.beginsWith('EX_') && $sid.matches(/^EX_[A-Za-z0-9_]+$/) && $sid.length <= 23) && newData.child('id').val() === $sid && newData.child('d').isString() && newData.child('area').isString()" } },
+          "$other": { ".validate": false }
+        },
+        "steps": {
+          "$i": {
+            ".validate": "$i.matches(/^([0-9]|[1-9][0-9]|[1-4][0-9][0-9])$/) && newData.hasChildren(['k','t','at','by','ch'])",
+            "k": { ".validate": "newData.isString() && newData.val().length <= 12" },
+            "t": { ".validate": "newData.isString() && newData.val().length <= 200" },
+            "fx": { ".validate": "newData.isString() && newData.val().length <= 200" },
+            "at": { ".validate": "newData.isNumber()" },
+            "by": { ".validate": "newData.isString() && newData.val().length <= 128" },
+            "name": { ".validate": "newData.isString() && newData.val().length <= 40" },
+            "ch": {
+              "$j": {
+                ".validate": "newData.hasChildren(['p']) && newData.child('p').isString() && newData.child('p').val().matches(/^(edits|extra)\\/[A-Za-z0-9_]{1,24}$/)"
+              }
+            },
+            "$other": { ".validate": false }
+          }
+        },
+        "$other": { ".validate": false }
       }
     }
   }

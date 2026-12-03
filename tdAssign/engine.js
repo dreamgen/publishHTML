@@ -37,7 +37,7 @@ window.TDEngine = function (BASE) {
         holidays: Object.keys(BASE.hol || {}).join(' '),
         weekdayOnlyAreas: '基隆', noCookAreas: '松山 新莊',
         jzMax: 2, cookGap: 7, densDays: 7, densMax: 3, jzDiff: 1,
-        hard: 7, soft: 30, satSunExempt: true,
+        hard: 7, soft: 30, satSunExempt: true, trafficSoft: true,
         cookIdeal: 6, cookMax: 10, otherIdeal: 4, otherMax: 6,
         wdMax: 3, wdScope: '上班或未填', hotelDays: 3,
         oldAge: 80, minorAge: 18,
@@ -61,8 +61,8 @@ window.TDEngine = function (BASE) {
     { id: 'A9', lv: '區', name: '禮節、洗碗連兩場同區', desc: '依日期排序，相鄰兩場禮節（或洗碗）是同一區。' },
     { id: 'A10', lv: '區', name: '沒有廚務組的區不排廚務', desc: '', params: [['noCookAreas', '區（空白分隔）', 'text']] },
     { id: 'A11', lv: '區', name: '假日忠恕各區次數平均', desc: '五個大區的忠恕週六＋週日次數，最多與最少相差超過幾次就提醒。', params: [['jzDiff', '容許差距', 'num']] },
-    { id: 'P1', lv: '人', name: '同日兼職（C8）', desc: '同一人同一天有兩項工作時，依下方對照表判斷允許、注意或違規。', matrix: true },
-    { id: 'P2', lv: '人', name: '同日跨地點', desc: '同一人同一天被排在兩個不同地點（天達堂、道院、會館、德光）。' },
+    { id: 'P1', lv: '人', name: '同日兼職（C8）', desc: '同一人同一天有兩項工作時，依下方對照表判斷允許、注意或違規。其中一項是交通時，違規降為注意（交通為彈性調度）。', matrix: true, params: [['trafficSoft', '交通重疊時違規降為注意', 'bool']] },
+    { id: 'P2', lv: '人', name: '同日跨地點', desc: '同一人同一天被排在兩個不同地點（天達堂、道院、會館、德光）。其中一項是交通時，違規降為注意（依 P1 的「交通重疊時違規降為注意」設定）。' },
     { id: 'P3', lv: '人', name: '兩次服務間隔（C10）嚴重', desc: '兩次服務相隔天數在此以內。多日活動算一次；同日兼職算一次。', params: [['hard', '天數以內', 'num'], ['satSunExempt', '週六環境整理接週日不計', 'bool']] },
     { id: 'P3b', lv: '人', name: '兩次服務間隔（C10）提醒', desc: '超過嚴重天數、但在此天數以內。', params: [['soft', '天數以內', 'num']] },
     { id: 'P4', lv: '人', name: '主廚、大廚只做廚務（C12）', desc: '主廚、大廚被排到廚務以外的工作。' },
@@ -451,6 +451,8 @@ window.TDEngine = function (BASE) {
   function personIssues(M, p, list) {
     const R = M.R, S = R.sev, P = R.p, out = [];
     const add = (rule, lvl, slots, msg) => {
+      // v26：交通為彈性調度，同日重疊（P1 兼職、P2 跨地點）牽涉交通時，違規降為注意
+      if (lvl === '違規' && P.trafficSoft !== false && (rule === 'P1' || rule === 'P2') && slots.some(s => s.cat === '交通')) { lvl = '注意'; msg += '（交通彈性調度，降為注意）'; }
       if (lvl && lvl !== '關閉' && lvl !== '允許') {
         out.push({ rule, lvl, pid: p.id, slots: slots.map(s => s.id), date: slots[0] ? slots[0].d : '', area: p.a, msg });
       }

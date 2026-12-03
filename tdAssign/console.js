@@ -38,7 +38,10 @@
       crossCands: false,
       loadOpen: true,
       loadScope: 'year',
-      note: null
+      note: null,
+      // v25 排區公告與微調：雙表互換（各表獨立篩選）、細項對話框、操作紀錄、公告面板、看公告版
+      dual: { L: { area: '', cat: '', only: '', q: '' }, R: { area: '', cat: '', only: '', q: '' } },
+      selL: '', selR: '', dlg: '', logOpen: false, pubOpen: false, notifyOff: {}, viewLive: false
     },
     a3: {
       q: '',
@@ -434,7 +437,11 @@
   const isPub = (ctx) => !!(ctx.isPublished && ctx.isPublished());
   /** C-02：定版後 A1–A4 的寫入端一律擋下（回傳 true＝已擋，呼叫端直接 return） */
   function writeBlocked(ctx, what) {
-    if (!isPub(ctx)) return false;
+    if (!isPub(ctx)) {
+      // v25：A2「看公告版」是唯讀檢視，調整請切回草稿
+      if (a2LiveRO(ctx) && ctx.route && (ctx.route() || {}).v === 'a2') { ctx.toast(`目前在看已公告版本（唯讀），請先按「回到草稿」再${what || '修改'}`); return true; }
+      return false;
+    }
     ctx.toast(`已定版鎖定，無法${what || '修改'}：定版後的異動請走調度台並留紀錄，或由總召先到 A5 解除定版`);
     return true;
   }
@@ -1554,15 +1561,16 @@
     return (ctx.BASE.slots || []).find((x) => x.id === id) || ((ctx.E.getState().extra || {})[id]) || null;
   }
 
-  function filteredA2Slots(ctx, bySlot) {
+  function filteredA2Slots(ctx, bySlot, fl) {
     const { E, M } = ctx;
+    const F = fl || CUI.a2; // v25：雙表互換各表有自己的區／類別／檢查狀態／搜尋（月份共用）
     let L = M.slots.slice();
     if (CUI.a2.month) L = L.filter((s) => slotMonthMatch(s, CUI.a2.month));
-    if (CUI.a2.area) L = L.filter((s) => s.area === CUI.a2.area);
-    if (CUI.a2.cat) {
-      L = L.filter((s) => (CUI.a2.cat === '忠恕' ? s.cat.startsWith('忠恕') : s.cat === CUI.a2.cat));
+    if (F.area) L = L.filter((s) => s.area === F.area);
+    if (F.cat) {
+      L = L.filter((s) => (F.cat === '忠恕' ? s.cat.startsWith('忠恕') : s.cat === F.cat));
     }
-    const only = CUI.a2.only === true ? 'any' : CUI.a2.only;
+    const only = F.only === true ? 'any' : F.only;
     if (only) {
       L = L.filter((s) => {
         if (only === 'cancel') return !!s.cancel;
@@ -1581,8 +1589,8 @@
         return true;
       });
     }
-    if (CUI.a2.q) {
-      const q = CUI.a2.q.trim();
+    if (F.q) {
+      const q = F.q.trim();
       L = L.filter((s) => {
         const act = ((ctx.BASE.days[s.d] || {}).act || '');
         if (act.includes(q) || (s.label || '').includes(q) || (s.cat || '').includes(q) || (s.area || '').includes(q) || (s.loc || '').includes(q)) return true;
@@ -1693,7 +1701,7 @@
 
       return `<div class="a2-grid ${selCls}" data-act="a2-sel" data-sid="${s.id}" role="button" tabindex="0" style="cursor:pointer${s.cancel ? ';opacity:0.55' : ''}">
         <div class="num small">${esc(E.fmtD(s.d))}（${E.WD[s.wd]}）</div>
-        <div><div style="font-weight:500">${esc(s.label || info.act || s.cat)}</div><div class="small muted">${esc(s.loc)}${s.edited ? ' · 已改派' : ''}</div></div>
+        <div><div style="font-weight:500">${esc(s.label || info.act || s.cat)}</div><div class="small muted">${esc(s.loc)}${s.edited ? ' · 已改派' : ''}${a2ChgNote(ctx, s) ? ` · <span class="t-warn">${esc(a2ChgNote(ctx, s))}</span>` : ''}</div></div>
         <div><b>${esc(s.cat)}</b>${s.grp ? ` <span class="small muted">${esc(s.grp)}</span>` : ''}</div>
         ${s.joint && !s.cancel ? `<div><span class="small muted">合作</span> ${E.jointParts(M, s).map((x) => x.id === s.id ? `<b class="${E.AREAS.includes(x.area) ? 'c-' + esc(x.area) : ''}">${esc(jtUnitText(E, x))}</b>` : `<span class="${E.AREAS.includes(x.area) ? 'c-' + esc(x.area) : ''}" style="opacity:.55">${esc(jtUnitText(E, x))}</span>`).join('＋')}</div>`
         : `<div class="${E.AREAS.includes(s.area) ? 'c-' + esc(s.area) : ''}" style="font-weight:700">${esc(s.area || '未定')}</div>`}
@@ -1813,8 +1821,9 @@
     const gm = s.groupKey ? gmOf(ctx, s.groupKey) : null;
     const areaDelta = computeAreaDelta(ctx, s.id);
     const areaOpts = jtFilterAreaOpts(ctx, s, Object.keys(areaDelta));
-    const adminEd = ctx.isAdmin() && !isPub(ctx);
+    const adminEd = ctx.isAdmin() && !isPub(ctx) && !a2LiveRO(ctx);
     const canPeople = !isPub(ctx) && ctx.can(s.area, s.groupKey ? kindOfGroup(s.groupKey) : 'jz');
+    const chgNote = a2ChgNote(ctx, s); // v25 草稿與公告版不同
     const dAdm = adminEd ? '' : 'disabled';
     const dPpl = canPeople ? '' : 'disabled';
     const grpOpts = E.groupOptionsForSlot(s);
@@ -1871,6 +1880,7 @@
         <div class="num small muted">${esc(dLabel(s))} · ${esc(s.loc)}${s.lock ? ' · 已鎖定' : ''}${s.cancel ? ' · 此日不需要' : ''}</div>
         <h2 style="font-family:var(--f-disp);font-size:21px;margin:2px 0 4px">${esc(s.label || s.cat)}</h2>
         <div class="small muted">需求 ${need} 人 · ${gm ? `連動組別 ${esc(gm.name)}（<a href="#/g/${gm.id}">進組別頁</a>）` : '依日期排人'} · 來源：${esc(s.src || '基準')}</div>
+        ${chgNote ? `<div class="small t-warn">${esc(chgNote)}</div>` : ''}
       </div>
 
       ${renderJointBlock(ctx, s, adminEd)}
@@ -1890,6 +1900,9 @@
             <option value="">不指定組別</option>
             ${grpOpts.map((g) => `<option value="${esc(g)}" ${g === s.grp ? 'selected' : ''}>${esc(g)}</option>`).join('')}
           </select>
+        </label>` : ''}
+        ${!s.joint && !s.cancel ? `<label>需要人數
+          <input id="a2Need_${esc(s.id)}" type="number" min="0" max="200" value="${+s.need || 0}" ${dAdm} data-act-change="a2-jt-need" data-sid="${esc(s.id)}" style="max-width:120px">
         </label>` : ''}
         <div class="small muted">每個選項顯示改派後增減的區層級違規與注意。${M.R.p.weekdayOnlyAreas ? `${esc(M.R.p.weekdayOnlyAreas)}只排平日。` : ''}</div>
         ${renderAreaShiftTable(ctx, s, areaDelta)}
@@ -1946,7 +1959,318 @@
     </div>`;
   }
 
-  function renderA2(ctx) {
+  /** A2 篩選列（區／類別／檢查狀態／搜尋）；v25 雙表互換的左右表以 sfx 'L'／'R' 共用同一組選項 */
+  function renderA2Filters(ctx, F, sfx) {
+    const { E, esc } = ctx;
+    const pane = sfx ? ` data-pane="${sfx}"` : '';
+    const side = sfx === 'L' ? '左表' : sfx === 'R' ? '右表' : '';
+    return `<select id="a2AreaSel${sfx}" aria-label="${side}篩選負責區" data-act-change="a2-area"${pane} style="min-height:44px;border-radius:8px;border:1px solid var(--line);padding:0 10px;background:var(--surface)">
+            <option value="">全部的區</option>
+            ${E.ALL_WORK_AREAS.map((a) => `<option value="${a}" ${F.area === a ? 'selected' : ''}>${a}</option>`).join('')}
+          </select>
+          <select id="a2CatSel${sfx}" aria-label="${side}篩選類別" data-act-change="a2-cat"${pane} style="min-height:44px;border-radius:8px;border:1px solid var(--line);padding:0 10px;background:var(--surface)">
+            <option value="">全部類別</option>
+            ${['廚務', '會館輪廚', '環境整理', '服務', '禮節', '洗碗', '忠恕', '忠恕平日', '忠恕週六', '忠恕週日', '大典前晚', '協辦', '交通'].map((c) => `<option value="${c}" ${F.cat === c ? 'selected' : ''}>${c}</option>`).join('')}
+          </select>
+          <select id="a2OnlySel${sfx}" aria-label="${side}篩選檢查狀態" data-act-change="a2-only"${pane} style="min-height:44px;border-radius:8px;border:1px solid var(--line);padding:0 10px;background:var(--surface)">
+            ${[
+              ['', '全部狀態'],
+              ['any', '只看有問題'],
+              ['v', '只看違規'],
+              ['n', '只看注意'],
+              ['short', '只看人數不足'],
+              ['hold', '不預排／後補'],
+              ['lock', '已鎖定'],
+              ['ok', '無問題'],
+              ['cancel', '不需要（取消）']
+            ].map(([v, label]) => `<option value="${v}" ${F.only === v ? 'selected' : ''}>${label}</option>`).join('')}
+          </select>
+          <input id="a2Q${sfx}" type="search" data-input="a2Q${sfx}" value="${esc(F.q)}" placeholder="搜尋活動、勤務或姓名" aria-label="${side}搜尋總表" style="min-height:44px;border-radius:8px;border:1px solid var(--line);padding:0 12px;background:var(--surface)">`;
+  }
+
+  /* ================================================================
+   * v25 排區公告、微調草稿、復原與雙表互換（A2）
+   * 資料與寫入攔截在 app.js（ctx.adj）：公告 v1 後 edits／extra 的寫入一律進 adj/draft 並記一步
+   * ================================================================ */
+  const useDraft = (ctx) => !!(ctx.adj && ctx.adj.hasDraft() && !CUI.a2.viewLive);
+  const a2Scope = (ctx, fn) => (useDraft(ctx) ? ctx.adj.scope(fn) : fn());
+  /** 看公告版（有草稿時）＝唯讀 */
+  const a2LiveRO = (ctx) => !!(ctx.adj && ctx.adj.hasDraft() && CUI.a2.viewLive);
+  const fmtAt = (t) => {
+    if (!t) return '';
+    const d = new Date(+t), p2 = (n) => String(n).padStart(2, '0');
+    return `${p2(d.getMonth() + 1)}/${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+  };
+  function cellSig(E, Mx, id) {
+    const s = Mx && Mx.byId[id];
+    if (!s) return '-';
+    const parts = s.joint ? E.jointParts(Mx, s) : [s];
+    return JSON.stringify([!!s.cancel, !!s.lock, parts.map((x) => [x.area || '', x.grp || '', +x.need || 0])]);
+  }
+  function cellText(E, Mx, id) {
+    const s = Mx && Mx.byId[id];
+    if (!s) return '無此格';
+    if (s.cancel) return '此日不需要';
+    if (s.joint) return E.jointParts(Mx, s).map((x) => `${jtUnitText(E, x)} ${+x.need || 0}`).join('＋') + ' 人';
+    return `${E.isCookSlot(s) ? jtUnitText(E, s) : (s.area || '未定') + (s.grp ? ' ' + s.grp : '')} ${+s.need || 0} 人`;
+  }
+  /** 草稿與公告版不同的格：「已改（vN 為 ○○）」 */
+  function a2ChgNote(ctx, s) {
+    if (!useDraft(ctx)) return '';
+    const LM = ctx.adj.liveM(), cur = ctx.adj.cur();
+    if (!LM || !cur || cellSig(ctx.E, ctx.M, s.id) === cellSig(ctx.E, LM, s.id)) return '';
+    return `已改（v${+cur.ver} 為 ${cellText(ctx.E, LM, s.id)}）`;
+  }
+  function swapReason(ctx, A, B) {
+    if (!A || !B) return '';
+    if (A.id === B.id) return '左右選到同一格。';
+    if (A.cancel || B.cancel) return '已取消（此日不需要）的格不能互換，請先恢復。';
+    if (A.cat !== B.cat) return `兩格勤務類別不同（${A.cat}／${B.cat}），不能互換。`;
+    if (A.joint || B.joint) return '合作格不能直接互換，請先在細項移除合作區。';
+    if (A.area === B.area) return `兩格都是 ${A.area} 負責，同一區不能互換。`;
+    return '';
+  }
+  /** 互換＝兩格交換負責區（組別依改派的預設組別；換回原負責區則還原基準） */
+  function swapUp(ctx, A, B) {
+    const { E } = ctx;
+    const ed = ctx.D().edits || {};
+    const mk = (x, to) => {
+      const next = Object.assign({}, ed[x.id] || {});
+      const base = baseSlotOf(ctx, x.id);
+      if (base && to === base.area) { delete next.area; delete next.grp; }
+      else { next.area = to; next.grp = E.defaultGroupForAreaCat(to, x.cat) || ''; }
+      return Object.keys(next).length ? next : null;
+    };
+    return { ['edits/' + A.id]: mk(A, B.area), ['edits/' + B.id]: mk(B, A.area) };
+  }
+  function swapImpact(ctx, A, B) {
+    const nodes = JSON.parse(JSON.stringify(ctx.adj.nodes()));
+    const up = swapUp(ctx, A, B);
+    for (const p in up) { const sid = p.split('/')[1]; if (up[p]) nodes.edits[sid] = up[p]; else delete nodes.edits[sid]; }
+    const s0 = ctx.adj.statOf(ctx.M), s1 = ctx.adj.statOf(ctx.adj.modelWith(nodes));
+    return [A.area, B.area].filter((a) => s0[a]).map((a) => ({ area: a, b: s0[a], a: s1[a] }));
+  }
+
+  /** 版本列：已公告版本、目前草稿、各區確認、可見規則、區長提問 */
+  function renderAnncBar(ctx) {
+    const { esc, tag } = ctx;
+    if (!ctx.adj) return '';
+    const cur = ctx.adj.cur(), admin = ctx.isAdmin(), pub = isPub(ctx);
+    if (!cur) {
+      return `<section class="card annc-bar no-print" aria-label="排區公告">
+        <div class="annc-bar-row">
+          <div><div class="small muted">已公告版本（各區看到的）</div><b>尚未公告（草案）</b></div>
+          <div class="annc-sep" aria-hidden="true"></div>
+          <div><div class="small muted">目前排區</div><b>調整直接生效，各區看到時標「草案（尚未公告）」</b></div>
+          <div class="acts"><button type="button" class="btn pri" data-act="a2-pub-open" ${admin && !pub ? '' : 'disabled'}>公告 v1（初稿）</button></div>
+        </div>
+        <div class="small muted">可見規則：v1 初稿各區都看得到，並標註「草案」；v2 起各區只看得到已公告版本，微調中的草稿與操作紀錄只有總召看得到。公告 v1 後，A2 的排區調整會先存成草稿，可上一步／重做，公告後才生效。</div>
+      </section>`;
+    }
+    const ver = +cur.ver;
+    const raw = admin ? ctx.adj.raw() : null;
+    const steps = raw ? ctx.adj.steps(raw) : [], ptr = raw ? ctx.adj.ptr(raw, steps) : 0;
+    const diff = admin ? ctx.adj.diff() : [];
+    const draftTxt = !admin ? '只有總召看得到' : !raw ? `與 v${ver} 相同` : diff.length ? `微調中 · 與 v${ver} 相比 ${diff.length} 格不同 · 第 ${ptr}／${steps.length} 步` : `與 v${ver} 相同 · 第 ${ptr}／${steps.length} 步`;
+    const conf = cur.conf || {};
+    const chips = ctx.E.AREAS.map((a) => {
+      const c = conf[a] || {}, st = ctx.adj.ST[c.st] ? c.st : 'na', lab = ctx.adj.ST[st];
+      const tip = `${a}：${lab[1]}${c.name ? '（' + c.name + (c.at ? ' ' + fmtAt(c.at) : '') + '）' : ''}`;
+      return `<span class="tag ${lab[0]}" title="${esc(tip)}"><b class="c-${esc(a)}">${esc(a)}</b>${esc(lab[1])}</span>`;
+    }).join('');
+    const qs = ctx.E.AREAS.filter((a) => (conf[a] || {}).st === 'q' && (conf[a] || {}).msg);
+    const ro = a2LiveRO(ctx), canEd = admin && !pub && !ro;
+    return `<section class="card annc-bar no-print" aria-label="排區公告與微調">
+      <div class="annc-bar-row">
+        <div><div class="small muted">已公告版本（各區看到的）</div><b>排區 v${ver}${ver === 1 ? ' 初稿' : ''}</b> <span class="small muted">${esc(fmtAt(cur.at).slice(0, 5))} 公告</span></div>
+        ${admin ? `<div class="annc-sep" aria-hidden="true"></div>
+        <div><div class="small muted">目前草稿（只有總召看得到）</div><b class="${diff.length ? 't-warn' : 't-ok'}">${esc(draftTxt)}</b></div>` : ''}
+        ${admin ? `<div class="acts">
+          <button type="button" class="btn" data-act="adj-undo" ${canEd && ptr > 0 ? '' : 'disabled'}>↶ 上一步</button>
+          <button type="button" class="btn" data-act="adj-redo" ${canEd && ptr < steps.length ? '' : 'disabled'}>↷ 重做</button>
+          ${CUI.a2.mode !== 'dual' ? `<button type="button" class="btn ${CUI.a2.logOpen ? 'pri-out' : ''}" data-act="a2-log-toggle" aria-pressed="${CUI.a2.logOpen ? 'true' : 'false'}" ${admin ? '' : 'disabled'}>操作紀錄（${steps.length}）</button>` : ''}
+          <button type="button" class="btn pri" data-act="a2-pub-open" ${canEd && diff.length ? '' : 'disabled'}>公告變更（${diff.length} 格）</button>
+        </div>` : ''}
+      </div>
+      <div class="row-t" style="flex-wrap:wrap;gap:6px"><span class="small muted">v${ver} 各區確認</span>${chips}</div>
+      <div class="small muted">可見規則：v1 初稿各區都看得到，並標註「草案」；v2 起各區只看得到已公告版本，微調中的草稿與操作紀錄只有總召看得到。</div>
+      ${raw ? `<div class="row-h" role="status"><span class="small ${ro ? 't-warn' : ''}"><b>${ro ? `目前顯示 v${ver} 公告版（唯讀）` : '目前顯示：草稿'}</b>${ro ? '。要調整請切回草稿。' : `。下方總表、檢查與試算都以草稿計算；各區仍看到 v${ver}。`}</span>
+        <button type="button" class="btn sm" data-act="a2-view-live" aria-pressed="${ro ? 'true' : 'false'}">${ro ? '回到草稿' : `看 v${ver} 公告版`}</button></div>` : ''}
+      ${qs.map((a) => `<div class="iss warn"><b>${esc(a)}區長提出問題：</b>「${esc(conf[a].msg)}」 — ${esc(fmtAt(conf[a].at))}</div>`).join('')}
+    </section>`;
+  }
+
+  /** 操作紀錄（自上次公告後）：新的在上；可回到任一步或退回公告版本 */
+  function renderAdjLog(ctx) {
+    const { esc, tag } = ctx;
+    const cur = ctx.adj && ctx.adj.cur();
+    if (!cur || !ctx.isAdmin()) return '';
+    const ver = +cur.ver;
+    const raw = ctx.adj.raw(), steps = raw ? ctx.adj.steps(raw) : [], ptr = raw ? ctx.adj.ptr(raw, steps) : 0;
+    const canEd = !isPub(ctx) && !a2LiveRO(ctx);
+    const items = steps.map((sp, i) => {
+      const isCur = i === ptr - 1, done = i < ptr;
+      return `<div class="adj-step ${isCur ? 'cur' : ''} ${done ? '' : 'undone'}">
+        <div class="row-h small"><span>第 ${i + 1} 步 · ${esc(fmtAt(sp.at))} · ${esc(sp.name || '總召')}</span>${isCur ? tag('ok', '目前') : done ? tag('no', '已套用') : tag('wn', '已復原')}</div>
+        <div>${esc(sp.t.replace(/^〔排區草稿〕/, ''))}</div>
+        ${sp.fx ? `<div class="small muted">${esc(sp.fx)}</div>` : ''}
+        <div><button type="button" class="btn sm" data-act="adj-go" data-n="${i + 1}" ${isCur || !canEd ? 'disabled' : ''}>回到這一步</button></div>
+      </div>`;
+    }).reverse().join('');
+    return `<section class="card adj-log" aria-label="操作紀錄">
+      <div class="row-h"><h2 style="margin:0">操作紀錄</h2><span class="small muted">自 v${ver} 公告後 · ${steps.length} 步</span></div>
+      ${items || '<div class="small muted">還沒有微調。A2 的改派、互換、人數、合作單位等調整會一步一步記在這裡。</div>'}
+      <button type="button" class="btn wide ${ptr === 0 ? 'pri-out' : ''}" data-act="adj-go" data-n="0" ${ptr === 0 || !canEd ? 'disabled' : ''}><b>v${ver} 已公告版本</b><span class="small muted"> · 最多退回到這裡（全部復原）</span></button>
+      <div class="small muted">只能退回到上次公告。公告後紀錄封存為 v${ver} 的歷史，不能再復原。復原後再做新的調整，已復原的步驟會被取代。</div>
+    </section>`;
+  }
+
+  /** 公告變更面板：淨差異依區分組、通知區長確認、公告說明 */
+  function renderAnncPanel(ctx) {
+    const { esc, tag, E } = ctx;
+    if (!CUI.a2.pubOpen || !ctx.adj || !ctx.isAdmin()) return '';
+    const cur = ctx.adj.cur();
+    const close = '<button type="button" class="btn sm" data-act="a2-pub-close">收起</button>';
+    if (!cur) {
+      return `<section class="card warnbox annc-panel" aria-label="公告 v1">
+        <div class="row-h"><h2 style="margin:0">公告排區 v1（初稿）</h2>${close}</div>
+        <div class="small">把目前的排區（負責區與組別）公告為 v1 初稿，六區區長都會在區長首頁看到「排區公告 v1」並請他們確認。之後的調整先存成草稿，公告 v2 時才更新給各區。</div>
+        <label>公告說明（給各區區長）<textarea id="a2PubNote" rows="3" maxlength="500" placeholder="例：116 年排區初稿，請確認本區負責的場次"></textarea></label>
+        <button type="button" class="btn pri" data-act="annc-pub" ${isPub(ctx) ? 'disabled' : ''}>發布 v1，通知 6 區</button>
+      </section>`;
+    }
+    const ver = +cur.ver, next = ver + 1;
+    const diff = ctx.adj.diff(), LM = ctx.adj.liveM(), DM = ctx.adj.draftM();
+    const kCls = { 承接: 'ok', 新增: 'ok', 恢復: 'ok', 移出: 'bad', 取消: 'bad', 人數: 'pl', 組別: 'pl', 合作: 'pre', 鎖定: 'no', 改派: 'pl' };
+    const areas = E.AREAS.filter((a) => diff.some((e) => ctx.adj.areasOf(e).includes(a)));
+    const others = diff.filter((e) => !ctx.adj.areasOf(e).length);
+    const line = (e, a) => { const ln = ctx.adj.line(e, a); return ln ? `<div class="annc-line">${tag(kCls[ln.k] || 'pl', ln.k)}<span>${esc(ctx.adj.title(e))}<span class="small muted">　${esc(ln.t)}</span></span></div>` : ''; };
+    const notifyN = areas.filter((a) => !CUI.a2.notifyOff[a]).length;
+    return `<section class="card warnbox annc-panel" aria-label="公告變更">
+      <div class="row-h"><h2 style="margin:0">公告變更 v${ver} → v${next}</h2>${close}</div>
+      <div class="small muted">只列出與 v${ver} 相比的淨變更（${diff.length} 格）。微調中試過又改回的不列入。</div>
+      ${areas.map((a) => `<div class="annc-area">
+        <label class="ck"><input type="checkbox" data-act-change="a2-pub-notify" data-area="${esc(a)}" ${CUI.a2.notifyOff[a] ? '' : 'checked'}><b class="c-${esc(a)}">${esc(a)}</b><span class="small muted">通知區長確認 · 場次 ${ctx.adj.count(LM, a)} → ${ctx.adj.count(DM, a)}</span></label>
+        ${diff.filter((e) => ctx.adj.areasOf(e).includes(a)).map((e) => line(e, a)).join('')}
+      </div>`).join('')}
+      ${others.length ? `<div class="annc-area"><b>其他單位</b>${others.map((e) => line(e, '')).join('')}</div>` : ''}
+      <label>公告說明（給各區區長）<textarea id="a2PubNote" rows="3" maxlength="500" placeholder="例：12/11 冬季大典前晚改由瑞芳承接，請區長確認本區變更"></textarea></label>
+      <button type="button" class="btn pri" data-act="annc-pub" ${diff.length && !isPub(ctx) ? '' : 'disabled'}>發布 v${next}，通知 ${notifyN} 區</button>
+    </section>`;
+  }
+
+  /** 雙表互換：一張表（含選取鈕） */
+  function renderA2PaneList(ctx, side, bySlot) {
+    const { E, M, BASE, esc, cnt, tag } = ctx;
+    const F = CUI.a2.dual[side];
+    const slots = filteredA2Slots(ctx, bySlot, F);
+    const sel = side === 'L' ? CUI.a2.selL : CUI.a2.selR;
+    let v = 0, n = 0;
+    const rows = slots.map((s) => {
+      const c = cnt(bySlot[s.id]);
+      if (c.v) v++; else if (c.n) n++;
+      const got = M.asg[s.id].p.length, need = E.slotNeed(M, s);
+      const hd = E.holdOf(s), gap = E.holdGap(hd, got, need);
+      const on = sel === s.id;
+      const chg = a2ChgNote(ctx, s);
+      const info = BASE.days[s.d] || {};
+      const st = s.cancel ? tag('no', '不需要') : c.v ? tag('bad', `違規 ${c.v}`) : c.n ? tag('wn', `注意 ${c.n}`) : gap > 0 ? tag('wn', got ? `缺 ${gap}` : '待排') : tag('ok', '通過');
+      const units = (s.joint && !s.cancel ? E.jointParts(M, s) : [s]).map((x, i) => `<b class="${E.AREAS.includes(x.area) ? 'c-' + esc(x.area) : ''}">${i ? '＋' : ''}${esc(E.isCookSlot(x) ? jtUnitText(E, x) : x.area || '未定')}</b>`).join('');
+      const nm = `${E.fmtD(s.d)} ${info.act || s.label || s.cat}（${s.cat}）`;
+      return `<div class="a2-dual-row ${on ? 'row-sel' : ''} ${chg ? 'a2-chg' : ''}"${s.cancel ? ' style="opacity:.6"' : ''}>
+        <button type="button" class="pick-btn" data-act="a2-pick" data-pane="${side}" data-sid="${esc(s.id)}" aria-pressed="${on ? 'true' : 'false'}" aria-label="選為${side === 'L' ? '左' : '右'}表互調格：${esc(nm)}"><span class="pick-dot" aria-hidden="true"></span></button>
+        <button type="button" class="a2-row-btn" data-act="a2-dlg" data-sid="${esc(s.id)}" aria-label="開啟細項：${esc(nm)}">
+          <span class="num small">${esc(E.fmtD(s.d))}（${E.WD[s.wd]}）</span>
+          <span class="a2-row-act"><span>${esc(info.act || s.label || s.cat)}</span><span class="small ${chg ? 't-warn' : 'muted'}">${esc(chg || (s.joint && !s.cancel ? '合作 · ' + cellText(E, M, s.id) : `${s.loc || ''} · ${got}／${need} 人`))}</span></span>
+          <span><b>${esc(s.cat)}</b>${s.grp && !E.isCookSlot(s) ? ` <span class="small muted">${esc(s.grp)}</span>` : ''}</span>
+          <span>${units}</span>
+          <span>${st}</span>
+        </button>
+      </div>`;
+    }).join('');
+    return { html: `<div class="a2-dual-table">
+        <div class="a2-dual-row hd"><span>互調</span><span class="a2-row-btn hd"><span>日期</span><span>活動</span><span>勤務</span><span>負責</span><span>檢查</span></span></div>
+        ${rows || '<div class="empty">沒有符合條件的勤務格</div>'}
+      </div>`, count: slots.length, v, n };
+  }
+  function renderA2Dual(ctx, bySlot) {
+    const panes = ['L', 'R'].map((side) => {
+      const r = renderA2PaneList(ctx, side, bySlot);
+      return `<section class="card a2-pane" aria-label="${side === 'L' ? '左表' : '右表'}">
+        <div class="row-h"><b>${side === 'L' ? '左表' : '右表'}</b><span class="small muted" id="a2PaneCnt${side}">${r.count} 格 · 違規 ${r.v} · 注意 ${r.n}</span></div>
+        <div class="acts a2-pane-filters">${renderA2Filters(ctx, CUI.a2.dual[side], side)}</div>
+        ${tw((side === 'L' ? '左表' : '右表') + '勤務格', `<div id="a2Pane${side}">${r.html}</div>`, 'table-scroll-y a2-pane-scroll')}
+      </section>`;
+    }).join('');
+    return `<div class="a2-dual">${panes}</div>${renderSwapBar(ctx)}`;
+  }
+  function renderSwapBar(ctx) {
+    const { E, M, BASE, esc } = ctx;
+    const A = CUI.a2.selL ? M.byId[CUI.a2.selL] : null, B = CUI.a2.selR ? M.byId[CUI.a2.selR] : null;
+    const lab = (s) => `${E.fmtD(s.d)} ${(BASE.days[s.d] || {}).act || s.label || s.cat}（${s.cat}）`;
+    const who = (s) => (s.joint && !s.cancel ? E.jointLabel(M, s) : s.area || '未定');
+    let title = '左右兩表各選一格（同類勤務、不同區，不限同一天）即可互換';
+    let hint = '點列左側的圓點選取；點列的其他位置開啟細項，可改派、改人數或設定合作單位。', bad = false, impact = '', can = false;
+    if (A && B) {
+      title = `${lab(A)}（${who(A)}）⇄ ${lab(B)}（${who(B)}）`;
+      const why = swapReason(ctx, A, B);
+      if (why) { hint = why; bad = true; }
+      else {
+        can = true;
+        hint = ctx.adj && ctx.adj.cur() ? '互換後可隨時按「上一步」還原。' : '尚未公告 v1：互換會直接生效（沒有上一步）。';
+        try {
+          impact = swapImpact(ctx, A, B).map((x) => {
+            const dv = x.a.v - x.b.v;
+            return `<span class="tag ${dv < 0 ? 'ok' : dv > 0 ? 'bad' : 'no'}"><b class="c-${esc(x.area)}">${esc(x.area)}</b> 違規 ${x.b.v} → ${x.a.v} · 注意 ${x.b.n} → ${x.a.n} · 場次 ${x.b.cnt} → ${x.a.cnt}</span>`;
+          }).join(' ');
+        } catch (e) { impact = ''; }
+      }
+    } else if (A || B) {
+      const X = A || B;
+      title = `已選 ${lab(X)}（${who(X)}）`;
+      hint = `再從${A ? '右' : '左'}表選一格同為「${X.cat}」、不同區的勤務（不限同一天）。`;
+    }
+    const canEd = ctx.isAdmin() && !isPub(ctx) && !a2LiveRO(ctx);
+    return `<section class="card swap-bar ${can ? 'on' : ''}" aria-label="互換">
+      <div class="row-h" style="align-items:flex-start">
+        <div style="min-width:0;flex:1 1 320px;display:flex;flex-direction:column;gap:4px" aria-live="polite">
+          <b>${esc(title)}</b>
+          <span class="small ${bad ? 't-bad' : 'muted'}">${esc(hint)}</span>
+          ${impact ? `<div class="row-t" style="flex-wrap:wrap;gap:6px">${impact}</div>` : ''}
+        </div>
+        <div class="acts" style="flex:none">
+          <button type="button" class="btn" data-act="a2-sel-clear" ${A || B ? '' : 'disabled'}>清除選取</button>
+          <button type="button" class="btn pri" data-act="a2-swap" ${can && canEd ? '' : 'disabled'}>互換</button>
+        </div>
+      </div>
+    </section>`;
+  }
+  /** 雙表互換：點列開啟的細項對話框（沿用右側檢視器，含負責單位） */
+  function renderA2Dlg(ctx, bySlot, byPid) {
+    const { E, M, BASE, esc } = ctx;
+    const s = CUI.a2.dlg ? M.byId[CUI.a2.dlg] : null;
+    if (!s) return '';
+    const chg = a2ChgNote(ctx, s);
+    const info = BASE.days[s.d] || {};
+    const pickOk = !s.joint && !s.cancel;
+    return `<div class="sheet-bg" data-act="a2-dlg-close"></div><aside class="sheet a2-dlg" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="a2DlgTitle">
+      <div class="row-h">
+        <div style="min-width:0"><div class="num small muted">${esc(ctx.dLabel(s))} · ${esc(s.id)}</div><b id="a2DlgTitle" style="font-size:18px">${esc(info.act || s.label || s.cat)}</b></div>
+        <button type="button" class="btn sm ghost" data-act="a2-dlg-close" aria-label="關閉">✕ 關閉</button>
+      </div>
+      ${chg ? `<div class="iss warn">${esc(chg)}</div>` : ''}
+      ${renderA2Inspector(ctx, s, bySlot, byPid)}
+      <div class="acts">
+        <button type="button" class="btn pri-out" data-act="a2-pick" data-pane="L" data-sid="${esc(s.id)}" data-close="1" ${pickOk ? '' : 'disabled'}>選為左表互調格</button>
+        <button type="button" class="btn pri-out" data-act="a2-pick" data-pane="R" data-sid="${esc(s.id)}" data-close="1" ${pickOk ? '' : 'disabled'}>選為右表互調格</button>
+      </div>
+      ${pickOk ? '' : `<div class="small muted">${s.cancel ? '已取消的格' : '合作格'}不能互換${s.joint ? '，要換區請先移除合作區' : ''}。</div>`}
+    </aside>`;
+  }
+
+  /** v25：有草稿時 A2 以草稿模型繪製（引擎狀態在 draftScope 結束時還原） */
+  function renderA2(ctx) { return a2Scope(ctx, () => renderA2In(ctx)); }
+  function renderA2In(ctx) {
     const { E, M, ISS, esc, wsHeader, cnt } = ctx;
     const { bySlot, byPid } = buildIndexes(ctx);
     const live = M.slots.filter((s) => !s.cancel);
@@ -1990,6 +2314,7 @@
 
     return `${wsHeader('A', 'a2', ctx.defaultArea())}<main class="wide-main">
       ${CONSOLE_CSS}${unseededBanner(ctx)}${modeBanner(ctx)}
+      ${renderAnncBar(ctx)}
       <div class="kpi-grid">
         <div class="kpi-card"><div class="kpi-l">年度勤務格</div><div class="kpi-v">${live.length}</div><div class="kpi-s">已鎖定 ${lockedCnt} · 取消 ${M.slots.length - live.length}</div></div>
         <div class="kpi-card"><div class="kpi-l">已排人次／需要</div><div class="kpi-v">${totalGot.toLocaleString()}</div><div class="kpi-s">需要 ${totalNeed.toLocaleString()}（${totalNeed ? Math.round(totalGot / totalNeed * 100) : 0}%）</div></div>
@@ -2003,42 +2328,26 @@
           ${monthBtns.map(([v, label]) => `<button type="button" class="month-btn ${CUI.a2.month === v ? 'on' : ''}" data-act="a2-month" data-v="${v}">${label}</button>`).join('')}
         </div>
         <div class="acts">
-          <select id="a2AreaSel" aria-label="篩選負責區" data-act-change="a2-area" style="min-height:44px;border-radius:8px;border:1px solid var(--line);padding:0 10px;background:var(--surface)">
-            <option value="">全部的區</option>
-            ${E.ALL_WORK_AREAS.map((a) => `<option value="${a}" ${CUI.a2.area === a ? 'selected' : ''}>${a}</option>`).join('')}
-          </select>
-          <select id="a2CatSel" aria-label="篩選類別" data-act-change="a2-cat" style="min-height:44px;border-radius:8px;border:1px solid var(--line);padding:0 10px;background:var(--surface)">
-            <option value="">全部類別</option>
-            ${['廚務', '會館輪廚', '環境整理', '服務', '禮節', '洗碗', '忠恕', '忠恕平日', '忠恕週六', '忠恕週日', '大典前晚', '協辦', '交通'].map((c) => `<option value="${c}" ${CUI.a2.cat === c ? 'selected' : ''}>${c}</option>`).join('')}
-          </select>
-          <select id="a2OnlySel" aria-label="篩選檢查狀態" data-act-change="a2-only" style="min-height:44px;border-radius:8px;border:1px solid var(--line);padding:0 10px;background:var(--surface)">
-            ${[
-              ['', '全部狀態'],
-              ['any', '只看有問題'],
-              ['v', '只看違規'],
-              ['n', '只看注意'],
-              ['short', '只看人數不足'],
-              ['hold', '不預排／後補'],
-              ['lock', '已鎖定'],
-              ['ok', '無問題'],
-              ['cancel', '不需要（取消）']
-            ].map(([v, label]) => `<option value="${v}" ${CUI.a2.only === v ? 'selected' : ''}>${label}</option>`).join('')}
-          </select>
-          <input id="a2Q" type="search" data-input="a2Q" value="${esc(CUI.a2.q)}" placeholder="搜尋活動、勤務或姓名" aria-label="搜尋總表" style="min-height:44px;border-radius:8px;border:1px solid var(--line);padding:0 12px;background:var(--surface)">
+          ${CUI.a2.mode === 'dual' ? '' : renderA2Filters(ctx, CUI.a2, '')}
           <button type="button" class="btn ${CUI.a2.loadOpen ? 'pri-out' : ''}" data-act="a2-load-toggle" aria-pressed="${CUI.a2.loadOpen ? 'true' : 'false'}">各區統計</button>
-          <button type="button" class="btn" data-act="a2-mode">${CUI.a2.mode === 'matrix' ? '切換為列表' : '切換為矩陣'}</button>
-          <button type="button" class="btn pri" data-act="a2-add-toggle" ${ctx.isAdmin() && !isPub(ctx) ? '' : 'disabled'}>＋ 新增勤務</button>
+          <button type="button" class="btn" data-act="a2-mode">${CUI.a2.mode === 'list' ? '切換為矩陣' : '切換為列表'}</button>
+          <button type="button" class="btn ${CUI.a2.mode === 'dual' ? 'pri-out' : ''}" data-act="a2-dual" aria-pressed="${CUI.a2.mode === 'dual' ? 'true' : 'false'}">雙表互換</button>
+          <button type="button" class="btn pri" data-act="a2-add-toggle" ${ctx.isAdmin() && !isPub(ctx) && !a2LiveRO(ctx) ? '' : 'disabled'}>＋ 新增勤務</button>
         </div>
       </div>
 
       ${addForm}
       ${renderA2LoadSection(ctx, selSlot)}
 
+      ${CUI.a2.mode === 'dual' ? `<div class="split-grid">
+        <div class="split-main">${renderA2Dual(ctx, bySlot)}</div>
+        ${(() => { const side = renderAnncPanel(ctx) + renderAdjLog(ctx); return side ? `<aside class="split-side" aria-label="公告與操作紀錄">${side}</aside>` : ''; })()}
+      </div>` : `${CUI.a2.pubOpen ? renderAnncPanel(ctx) : ''}${CUI.a2.logOpen ? renderAdjLog(ctx) : ''}
       <div class="split-grid">
         <div class="split-main" id="a2List">${renderA2List(ctx, filtered, bySlot, selId)}</div>
         <aside class="split-side inspector" aria-label="勤務格細節">${renderA2Inspector(ctx, selSlot, bySlot, byPid)}</aside>
-      </div>
-    </main>`;
+      </div>`}
+    </main>${CUI.a2.mode === 'dual' ? renderA2Dlg(ctx, bySlot, byPid) : ''}`;
   }
 
   /* ================================================================
@@ -3208,7 +3517,12 @@
    * 事件委派（Click / Change / SearchInput）
    * ================================================================ */
 
+  /** v25：A2 的動作在草稿作用域內執行（讀草稿、寫入由 app.js 轉進 adj/draft） */
   function handleClick(act, d, ev, ctx) {
+    if (act && /^a2-/.test(act) && useDraft(ctx)) return ctx.adj.scope(() => handleClickIn(act, d, ev, ctx));
+    return handleClickIn(act, d, ev, ctx);
+  }
+  function handleClickIn(act, d, ev, ctx) {
     if (!act) return false;
     const { E, M, store } = ctx;
 
@@ -3256,7 +3570,67 @@
 
     // A2
     if (act === 'a2-month') { CUI.a2.month = d.v; ctx.render(); return true; }
-    if (act === 'a2-mode') { CUI.a2.mode = CUI.a2.mode === 'matrix' ? 'list' : 'matrix'; ctx.render(); return true; }
+    if (act === 'a2-mode') { CUI.a2.mode = CUI.a2.mode === 'list' ? 'matrix' : 'list'; CUI.a2.dlg = ''; ctx.render(); return true; }
+    // v25 排區公告與微調
+    if (act === 'a2-dual') { CUI.a2.mode = CUI.a2.mode === 'dual' ? 'list' : 'dual'; CUI.a2.dlg = ''; ctx.render(); return true; }
+    if (act === 'a2-pick') {
+      const k = d.pane === 'R' ? 'selR' : 'selL';
+      if (d.close) { CUI.a2[k] = d.sid; CUI.a2.dlg = ''; } else CUI.a2[k] = CUI.a2[k] === d.sid ? '' : d.sid;
+      ctx.render(); return true;
+    }
+    if (act === 'a2-sel-clear') { CUI.a2.selL = ''; CUI.a2.selR = ''; ctx.render(); return true; }
+    if (act === 'a2-dlg') { if (M.byId[d.sid]) { CUI.a2.dlg = d.sid; CUI.a2.selId = d.sid; CUI.a2.showAllStaff = false; CUI.a2.showAllCands = false; } ctx.render(); return true; }
+    if (act === 'a2-dlg-close') { CUI.a2.dlg = ''; ctx.render(); return true; }
+    if (act === 'a2-log-toggle') { CUI.a2.logOpen = !CUI.a2.logOpen; ctx.render(); return true; }
+    if (act === 'a2-pub-open') { CUI.a2.pubOpen = true; ctx.render(); return true; }
+    if (act === 'a2-pub-close') { CUI.a2.pubOpen = false; ctx.render(); return true; }
+    if (act === 'a2-view-live') { CUI.a2.viewLive = !CUI.a2.viewLive; CUI.a2.dlg = ''; ctx.render(); return true; }
+    if (act === 'a2-swap') {
+      if (!ctx.need(ctx.isAdmin(), '只有總召可互換負責區')) return true;
+      if (writeBlocked(ctx, '互換負責區')) return true;
+      const A = M.byId[CUI.a2.selL], B = M.byId[CUI.a2.selR];
+      if (!A || !B) { ctx.toast('請左右兩表各選一格'); return true; }
+      const why = swapReason(ctx, A, B);
+      if (why) { ctx.toast(why); return true; }
+      const up = swapUp(ctx, A, B);
+      const lab = (s) => `${E.fmtD(s.d)} ${(ctx.BASE.days[s.d] || {}).act || s.label || s.cat}（${s.cat}）`;
+      ctx.adj.hint('swap');
+      store.update(Object.assign(up, ctx.logOp(A.area, `互換 ${lab(A)}（${A.area}）⇄ ${lab(B)}（${B.area}）`)));
+      CUI.a2.selL = ''; CUI.a2.selR = '';
+      ctx.toast(`已互換：${A.area} ⇄ ${B.area}`);
+      return true;
+    }
+    if (act === 'adj-undo' || act === 'adj-redo' || act === 'adj-go') {
+      if (!ctx.adj) return true;
+      if (writeBlocked(ctx, '復原排區草稿')) return true;
+      const raw = ctx.adj.raw();
+      if (!raw) return true;
+      const ptr = ctx.adj.ptr(raw);
+      const n = act === 'adj-undo' ? ptr - 1 : act === 'adj-redo' ? ptr + 1 : +d.n;
+      ctx.adj.go(n);
+      return true;
+    }
+    if (act === 'annc-pub') {
+      if (!ctx.adj) return true;
+      if (!ctx.need(ctx.isAdmin(), '只有總召可以公告排區')) return true;
+      if (writeBlocked(ctx, '公告排區')) return true;
+      const cur = ctx.adj.cur();
+      const el = typeof document !== 'undefined' ? document.getElementById('a2PubNote') : null;
+      const note = el ? el.value : '';
+      if (!cur) {
+        if (typeof confirm === 'function' && !confirm('把目前的排區公告為 v1（初稿），並請六區區長確認？\n公告後，A2 的排區調整會先存成草稿，公告 v2 時才更新給各區。')) return true;
+        if (ctx.adj.publish({ note })) { CUI.a2.pubOpen = false; ctx.render(); }
+        return true;
+      }
+      const diff = ctx.adj.diff();
+      const areas = E.AREAS.filter((a) => diff.some((e) => ctx.adj.areasOf(e).includes(a)));
+      const notify = {};
+      for (const a of areas) notify[a] = !CUI.a2.notifyOff[a];
+      const k = areas.filter((a) => notify[a]).length;
+      if (typeof confirm === 'function' && !confirm(`發布排區 v${+cur.ver + 1}？\n變更 ${diff.length} 格，通知 ${k} 區區長確認${areas.length > k ? `（${areas.filter((a) => !notify[a]).join('、')} 不通知）` : ''}。\n發布後操作紀錄封存，不能再退回 v${cur.ver}。`)) return true;
+      if (ctx.adj.publish({ note, notify })) { CUI.a2.pubOpen = false; CUI.a2.notifyOff = {}; CUI.a2.selL = ''; CUI.a2.selR = ''; CUI.a2.viewLive = false; ctx.render(); }
+      return true;
+    }
     if (act === 'a2-add-toggle') { CUI.a2.addOpen = !CUI.a2.addOpen; ctx.render(); return true; }
     if (act === 'a2-load-toggle') { CUI.a2.loadOpen = !CUI.a2.loadOpen; ctx.render(); return true; }
     if (act === 'a2-load-scope') { CUI.a2.loadScope = d.v === 'month' ? 'month' : 'year'; ctx.render(); return true; }
@@ -3295,7 +3669,7 @@
     if (act === 'a2-show-cands') { CUI.a2.showAllCands = true; ctx.render(); return true; }
     if (act === 'a2-jt-open') { CUI.a2.jtOpen = d.sid || ''; ctx.render(); return true; }
     if (act === 'a2-jt-view') {
-      if (d.sid && M.byId[d.sid]) { CUI.a2.selId = d.sid; CUI.a2.showAllStaff = false; CUI.a2.showAllCands = false; }
+      if (d.sid && M.byId[d.sid]) { CUI.a2.selId = d.sid; CUI.a2.showAllStaff = false; CUI.a2.showAllCands = false; if (CUI.a2.dlg) CUI.a2.dlg = d.sid; }
       ctx.render();
       return true;
     }
@@ -3392,6 +3766,7 @@
         }
       }
       if (CUI.a2.selId === x.id) CUI.a2.selId = rest[0].id;
+      if (CUI.a2.dlg === x.id) CUI.a2.dlg = rest[0].id; // v25 對話框跟著換到剩下的單位
       store.update(Object.assign(up, ctx.logOp(x.area, `${ctx.slotName(x)} 移除合作單位：${jtUnitText(E, x)}${pids.length ? `（${pids.length} 人移出排班）` : ''}${resplit ? '，名額重新平分' : ''}`)));
       ctx.toast(`已移除合作單位 ${jtUnitText(E, x)}`);
       return true;
@@ -3785,6 +4160,10 @@
   }
 
   function handleChange(actChange, target, d, ev, ctx) {
+    if (actChange && /^a2-/.test(actChange) && useDraft(ctx)) return ctx.adj.scope(() => handleChangeIn(actChange, target, d, ev, ctx));
+    return handleChangeIn(actChange, target, d, ev, ctx);
+  }
+  function handleChangeIn(actChange, target, d, ev, ctx) {
     if (!actChange) return false;
     const { E, M, store } = ctx;
 
@@ -3794,12 +4173,15 @@
 
     // A2
     if (actChange === 'a2-ns-opt') { CUI.a2.ns = Object.assign({}, CUI.a2.ns || {}, { [d.k]: target.value }); ctx.render(); return true; }
-    if (actChange === 'a2-area') { CUI.a2.area = target.value; ctx.render(); return true; }
-    if (actChange === 'a2-cat') { CUI.a2.cat = target.value; ctx.render(); return true; }
-    if (actChange === 'a2-only') { CUI.a2.only = target.value; ctx.render(); return true; }
+    if (actChange === 'a2-area' || actChange === 'a2-cat' || actChange === 'a2-only') {
+      const k = actChange.slice(3);
+      const F = d.pane === 'L' || d.pane === 'R' ? CUI.a2.dual[d.pane] : CUI.a2; // v25 雙表各自篩選
+      F[k] = target.value; ctx.render(); return true;
+    }
+    if (actChange === 'a2-pub-notify') { CUI.a2.notifyOff = Object.assign({}, CUI.a2.notifyOff, { [d.area]: !target.checked }); ctx.render(); return true; }
     if (actChange === 'a2-cross') { CUI.a2.crossCands = !!target.checked; ctx.render(); return true; }
     if (actChange === 'a2-jt-need') {
-      if (!ctx.need(ctx.isAdmin(), '只有總召可調整合作區名額')) { ctx.render(); return true; }
+      if (!ctx.need(ctx.isAdmin(), '只有總召可調整人數與名額')) { ctx.render(); return true; }
       if (writeBlocked(ctx, '調整名額')) { ctx.render(); return true; }
       const s = M.byId[d.sid];
       if (!s) return true;
@@ -3807,8 +4189,9 @@
       if (!(target.value !== '' && n >= 0 && n <= 200)) { ctx.toast('名額請輸入 0–200 的整數'); ctx.render(); return true; }
       const old = +s.need || 0;
       if (n === old) return true;
-      store.update(Object.assign({ [(isExtraSlot(ctx, s) ? 'extra/' : 'edits/') + s.id + '/need']: n }, ctx.logOp(s.area, `${ctx.slotName(s)} 名額 ${s.area} ${old}→${n}`)));
-      ctx.toast(`${s.area} 名額 ${old}→${n}`);
+      const nWord = s.joint ? '名額' : '需要人數'; // v25 非合作格也可在檢視器調整需要人數
+      store.update(Object.assign({ [(isExtraSlot(ctx, s) ? 'extra/' : 'edits/') + s.id + '/need']: n }, ctx.logOp(s.area, `${ctx.slotName(s)} ${nWord} ${s.area} ${old}→${n}`)));
+      ctx.toast(`${s.area} ${nWord} ${old}→${n}`);
       return true;
     }
     if (actChange === 'a2-set-area') {
@@ -4008,7 +4391,20 @@
       CUI.a2.q = String(val || '').trim();
       if (typeof document !== 'undefined') {
         const el = document.getElementById('a2List');
-        if (el) el.innerHTML = renderA2List(ctx);
+        if (el) el.innerHTML = a2Scope(ctx, () => renderA2List(ctx));
+      }
+      return true;
+    }
+    if (k === 'a2QL' || k === 'a2QR') { // v25 雙表各自搜尋
+      const side = k.slice(3);
+      CUI.a2.dual[side].q = String(val || '').trim();
+      if (typeof document !== 'undefined') {
+        const el = document.getElementById('a2Pane' + side), cn = document.getElementById('a2PaneCnt' + side);
+        if (el) a2Scope(ctx, () => {
+          const r = renderA2PaneList(ctx, side, buildIndexes(ctx).bySlot);
+          el.innerHTML = r.html;
+          if (cn) cn.textContent = `${r.count} 格 · 違規 ${r.v} · 注意 ${r.n}`;
+        });
       }
       return true;
     }
@@ -4046,6 +4442,9 @@
     loadNoteHtml,
     simulateRulesDelta,
     QRGen,
+    // v25：雙表互換細項對話框（app.js 的抽屜焦點管理與 Esc 關閉）
+    sheetKey: (v) => (v === 'a2' && CUI.a2.mode === 'dual' && CUI.a2.dlg ? 'a2d' + CUI.a2.dlg : ''),
+    closeSheet: () => { if (CUI.a2.dlg) { CUI.a2.dlg = ''; return true; } return false; },
     fmtLunar,
     _ui: CUI
   };

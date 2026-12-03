@@ -35,7 +35,8 @@
     b3Mode: 'group', b3CalYm: '', b3FocusId: '',
     pAddOptOpen: false, a6RemindOpen: false, a6PickAreaOpen: false,
     viewAs: '', guestQ: '', myFamPid: 0, r1RemindOpen: false,
-    sysQ: '', sysRoleFilter: 'all', sysAddUidOpen: false, sysLogAll: false
+    sysQ: '', sysRoleFilter: 'all', sysAddUidOpen: false, sysLogAll: false,
+    anncAsk: '', anncRedo: '' // v25 區長回覆排區公告
   };
 
   /* ---------------- 設定與狀態工具 ---------------- */
@@ -70,7 +71,9 @@
     store.update(Object.assign({ 'config/autoApproveBind': !!val }, logOp('總召', val ? '綁定審核切為測試期立即生效' : '綁定審核切為正式審核')));
     toast(val ? '已切為測試模式：姓名綁定立即生效' : '已切為正式審核：綁定需區長或小組長確認');
   }
-  const D = () => store.data || {};
+  // v25：排區草稿作用域（draftScope）內，D() 的 edits／extra 換成總召的草稿
+  let draftDepth = 0, draftData = null, renderAfterDraft = false;
+  const D = () => (draftDepth && draftData) ? draftData : (store.data || {});
   const draftVer = () => (D().meta && D().meta.version) || CFG.draftVersion || 'v9.3';
   function nextDraftVer(cur) {
     const m = String(cur || 'v9.3').match(/^v?(\d+)\.(\d+)$/);
@@ -84,6 +87,7 @@
   const MODEL_KEYS = ['rules', 'groups', 'assign', 'edits', 'extra', 'addedPeople', 'pov', 'acks', 'proposals', 'sysadmins', 'admins', 'sched'];
   MODEL_KEYS.push('hold'); // v23 排人狀態
   MODEL_KEYS.push('slotMeta'); // v23 忠恕輪值職務（指定小組長影響 P12）
+  MODEL_KEYS.push('annc', 'adj'); // v25 排區公告與草稿（草稿模型 DM）
   let lastModelSig = null;
   function dataSigs() {
     const d = D(), parts = {};
@@ -123,6 +127,7 @@
       for (const sid of c.slots) (bySlot[sid] = bySlot[sid] || []).push(c);
       if (c.pid != null) (byPid[c.pid] = byPid[c.pid] || []).push(c);
     }
+    adjBuildDraft(st); // v25 總召的排區草稿模型
     slotProps = {};
     for (const pr of propList()) {
       if (pr.status === 'resolved') continue;
@@ -130,6 +135,386 @@
     }
     return true;
   }
+
+  /* ---------------- v25 排區公告與微調草稿（annc／adj） ----------------
+   * edits／extra＝已公告、大家使用的版本；公告 v1 之後，總召的排區調整一律寫進 adj/draft（只有總召讀寫），
+   * 每一次調整記一步 adj/steps/{i}＝{k, t, at, by, name, fx?, ch:[{p:'edits/S014', o, n}]}，adj/ptr＝已套用步數。
+   * 「公告變更」時把草稿與公告版的淨差異寫進 annc/cur，草稿一次寫回 edits／extra，adj 清空。 */
+  const ADJ_MAX_STEPS = 500;
+  const RE_ADJ_P = /^(edits|extra)\/[A-Za-z0-9_]{1,24}$/;
+  let DM = null, DISS = [], DbySlot = {}, DbyPid = {}, draftSt = null, liveSt = null, LM = null, LISS = [];
+  let adjBypass = false, adjKindHint = '';
+  const jclone = (v) => (v == null ? v : JSON.parse(JSON.stringify(v)));
+  function anncCur() {
+    const c = ((store.data || {}).annc || {}).cur;
+    return c && typeof c === 'object' && Number.isInteger(+c.ver) && +c.ver >= 1 ? c : null;
+  }
+  // 草稿只認目前公告版號（別處已公告新版時，舊草稿視為不存在）
+  function adjRaw() {
+    const a = (store.data || {}).adj, c = anncCur();
+    return a && typeof a === 'object' && c && +a.v === +c.ver ? a : null;
+  }
+  function adjSteps(a) {
+    const o = (a && a.steps) || {}, out = [];
+    for (let i = 0; i < ADJ_MAX_STEPS; i++) {
+      const x = o[i];
+      if (!x || typeof x !== 'object') break;
+      out.push({ k: String(x.k || ''), t: String(x.t || ''), at: +x.at || 0, by: String(x.by || ''), name: String(x.name || ''), fx: String(x.fx || ''),
+        ch: (Array.isArray(x.ch) ? x.ch : Object.values(x.ch || {})).filter((c) => c && RE_ADJ_P.test(String(c.p))).map((c) => ({ p: c.p, o: c.o == null ? null : c.o, n: c.n == null ? null : c.n })) });
+    }
+    return out;
+  }
+  const adjPtr = (a, steps) => Math.max(0, Math.min((steps || adjSteps(a)).length, Math.floor(+((a || {}).ptr) || 0)));
+  const adjOn = () => !!anncCur() && isAdmin();
+  const hasDraft = () => isAdmin() && !!adjRaw();
+  const draftNodes = (a) => ({ edits: (a && a.draft && a.draft.edits) || {}, extra: (a && a.draft && a.draft.extra) || {} });
+  function stateWith(src) { return Object.assign({}, liveSt || E.getState(), { edits: cleanEdits(src.edits), extra: cleanExtra(src.extra) }); }
+  /** 以指定的 edits／extra 建一份模型（引擎狀態用完一定還原） */
+  function modelWith(src) {
+    const save = E.getState();
+    try { E.setState(stateWith(src)); return E.buildModel(); } finally { E.setState(save); }
+  }
+  function adjBuildDraft(st) {
+    liveSt = st; LM = M; LISS = ISS;
+    DM = null; DISS = []; DbySlot = {}; DbyPid = {}; draftSt = null;
+    const a = hasDraft() ? adjRaw() : null;
+    if (!a) return;
+    draftSt = stateWith(draftNodes(a));
+    try {
+      E.setState(draftSt);
+      DM = E.buildModel();
+      DISS = E.allIssues(DM);
+    } finally { E.setState(st); }
+    for (const c of DISS) {
+      c.ack = st.acks[c.key] || null;
+      c.accepted = !!(c.ack && c.ack.st === '接受例外');
+      for (const sid of c.slots) (DbySlot[sid] = DbySlot[sid] || []).push(c);
+      if (c.pid != null) (DbyPid[c.pid] = DbyPid[c.pid] || []).push(c);
+    }
+  }
+  /** 在草稿作用域內執行：M／ISS／引擎狀態／D() 的 edits、extra 都換成草稿；期間的重繪延到結束後 */
+  function draftScope(fn) {
+    if (draftDepth || !DM || !draftSt) return fn();
+    const sv = { M, ISS, bySlot, byPid, st: E.getState() };
+    const dn = draftNodes(adjRaw());
+    draftData = Object.assign({}, store.data || {}, { edits: dn.edits, extra: dn.extra });
+    draftDepth++;
+    M = DM; ISS = DISS; bySlot = DbySlot; byPid = DbyPid; E.setState(draftSt);
+    try { return fn(); }
+    finally {
+      draftDepth--; draftData = null;
+      M = sv.M; ISS = sv.ISS; bySlot = sv.bySlot; byPid = sv.byPid; E.setState(sv.st);
+      if (renderAfterDraft) { renderAfterDraft = false; render(); }
+    }
+  }
+  function adjGuessKind(t) {
+    t = String(t || '');
+    if (/互換/.test(t)) return 'swap';
+    if (/合作/.test(t)) return 'jt';
+    if (/改派/.test(t)) return 'move';
+    if (/名額|人數/.test(t)) return 'need';
+    if (/組別/.test(t)) return 'grp';
+    if (/新增勤務/.test(t)) return 'add';
+    if (/不需要|恢復/.test(t)) return 'cancel';
+    if (/鎖定/.test(t)) return 'lock';
+    if (/提案/.test(t)) return 'prop';
+    return 'edit';
+  }
+  /** 區層級違規／注意與場次（不含接受例外）：{ 區: {v, n, cnt} } */
+  function areaStatOf(Mx) {
+    const acks = normAcks(), out = {};
+    for (const a of AREAS) out[a] = { v: 0, n: 0, cnt: 0 };
+    for (const s of Mx.slots) if (!s.cancel && out[s.area]) out[s.area].cnt++;
+    for (const c of E.areaIssues(Mx)) {
+      const ak = acks[E.issueKey(c)];
+      if ((ak && ak.st === '接受例外') || !out[c.area]) continue;
+      if (c.lvl === '違規') out[c.area].v++; else out[c.area].n++;
+    }
+    return out;
+  }
+  function slotAreasIn(Mx, sid) {
+    const s = Mx.byId[sid]; if (!s) return [];
+    return E.jointParts(Mx, s).map((x) => x.area).filter((a) => AREAS.includes(a));
+  }
+  function adjEffect(before, after, ch) {
+    try {
+      const m0 = modelWith(before), m1 = modelWith(after);
+      const areas = new Set();
+      for (const c of ch) { const sid = c.p.split('/')[1]; for (const a of slotAreasIn(m0, sid).concat(slotAreasIn(m1, sid))) areas.add(a); }
+      if (!areas.size) return '';
+      const s0 = areaStatOf(m0), s1 = areaStatOf(m1);
+      return [...areas].map((a) => `${a} 違規 ${s0[a].v}→${s1[a].v}`).join('；').slice(0, 200);
+    } catch (e) { return ''; }
+  }
+  /** 全域寫入攔截：公告 v1 之後，總召對 edits／extra 的寫入改寫進草稿並記一步 */
+  function routeModelWrites(map) {
+    if (adjBypass || !map || typeof map !== 'object') return map;
+    const isModel = (p) => /^(edits|extra)(\/|$)/.test(p);
+    const keys = Object.keys(map);
+    if (!keys.some(isModel)) return map;
+    const kind = adjKindHint; adjKindHint = '';
+    if (!adjOn() || !me() || isPublished()) return map; // 定版後的異動（C2 調度台）照舊直接生效
+    const a0 = adjRaw(), cur = anncCur();
+    const base = jclone(a0 ? draftNodes(a0) : { edits: (store.data || {}).edits || {}, extra: (store.data || {}).extra || {} });
+    const next = jclone(base);
+    const out = {}, touched = new Set();
+    for (const p of keys) {
+      if (!isModel(p)) { out[p] = map[p]; continue; }
+      const segs = p.split('/');
+      if (segs.length === 1) {
+        next[segs[0]] = jclone(map[p]) || {};
+        for (const k of Object.keys(base[segs[0]]).concat(Object.keys(next[segs[0]]))) touched.add(segs[0] + '/' + k);
+        continue;
+      }
+      touched.add(segs[0] + '/' + segs[1]);
+      window.TDStore.setPath(next, p, jclone(map[p]));
+      next.edits = next.edits || {}; next.extra = next.extra || {}; // setPath 刪到空時會連上層一起清掉
+    }
+    const ch = [];
+    for (const k of touched) {
+      if (!RE_ADJ_P.test(k)) continue;
+      const [n0, sid] = k.split('/');
+      const o = base[n0][sid] == null ? null : base[n0][sid], nv = next[n0][sid] == null ? null : next[n0][sid];
+      if (!sameVal(o, nv)) ch.push({ p: k, o, n: nv });
+    }
+    // 移除合作 extra 格時的「移出排班」延到公告時才做（草稿可復原）
+    const removedEx = ch.filter((c) => c.p.startsWith('extra/') && c.o && !c.n).map((c) => c.p.slice(6));
+    for (const p of Object.keys(out)) {
+      const sg = p.split('/');
+      if ((sg[0] === 'assign' || sg[0] === 'slotMeta') && removedEx.includes(sg[1]) && out[p] === null) delete out[p];
+    }
+    if (!ch.length) return out;
+    const steps = a0 ? adjSteps(a0) : [], ptr = a0 ? adjPtr(a0, steps) : 0;
+    if (ptr >= ADJ_MAX_STEPS) { toast(`微調已達 ${ADJ_MAX_STEPS} 步上限，請先公告或退回`); return {}; }
+    const logKey = Object.keys(out).find((p) => /^log\/[^/]+$/.test(p) && out[p] && typeof out[p].msg === 'string') || '';
+    const msg = logKey ? out[logKey].msg : '調整排區';
+    const step = { k: kind || adjGuessKind(msg), t: String(msg).slice(0, 200), at: Date.now(), by: me().uid, name: String(me().name || '').slice(0, 40), ch };
+    const fx = adjEffect(base, next, ch);
+    if (fx) step.fx = fx;
+    if (!a0) {
+      out.adj = { v: +cur.ver, ptr: 1, at: Date.now(), by: me().uid, steps: { 0: step }, draft: { edits: next.edits, extra: next.extra } };
+    } else {
+      for (const c of ch) out['adj/draft/' + c.p] = c.n;
+      out['adj/steps/' + ptr] = step;
+      for (let i = ptr + 1; i < steps.length; i++) out['adj/steps/' + i] = null;
+      out['adj/ptr'] = ptr + 1;
+    }
+    // v25 review fix：log 為公開可讀，草稿調整的內容（互換／改派…）不可寫進去；操作內容已記在 adj/steps（只有總召讀得到）
+    if (logKey) delete out[logKey];
+    return out;
+  }
+  { const raw = store.update; store.update = (map) => raw(routeModelWrites(map)); }
+
+  /** 上一步／重做／回到第 n 步（0＝已公告版本）：一次寫入 */
+  function adjGoto(target) {
+    if (!need(isAdmin(), '只有總召可復原排區草稿')) return;
+    if (isPublished()) return toast('已定版鎖定，無法調整排區');
+    const a = adjRaw(); if (!a) return;
+    const steps = adjSteps(a), ptr = adjPtr(a, steps);
+    target = Math.max(0, Math.min(steps.length, Math.floor(+target || 0)));
+    if (target === ptr) return;
+    const vals = {};
+    if (target < ptr) { for (let i = ptr - 1; i >= target; i--) for (const c of steps[i].ch) vals[c.p] = c.o; }
+    else { for (let i = ptr; i < target; i++) for (const c of steps[i].ch) vals[c.p] = c.n; }
+    const up = { 'adj/ptr': target };
+    for (const p in vals) up['adj/draft/' + p] = vals[p] == null ? null : vals[p];
+    store.update(Object.assign(up, logOp('總召', target < ptr ? `排區草稿：復原到第 ${target} 步（v${a.v} 之後）` : `排區草稿：重做到第 ${target} 步`)));
+    toast(target < ptr ? (target ? `已復原到第 ${target} 步` : `已退回 v${a.v} 公告版本`) : `已重做到第 ${target} 步`);
+  }
+
+  /* ---- 淨差異（公告版 Ma 與草稿 Mb） ---- */
+  const unitOf = (s) => { const u = { a: s.area || '', n: +s.need || 0 }; if (s.grp) u.g = String(s.grp); return u; };
+  function anncDiff(Ma, Mb) {
+    if (!Ma || !Mb) return [];
+    const par = {};
+    const f = (x) => { if (par[x] === undefined) par[x] = x; while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
+    const un = (x, y) => { const rx = f(x), ry = f(y); if (rx !== ry) par[rx] = ry; };
+    for (const Mx of [Ma, Mb]) {
+      const byJt = {};
+      for (const s of Mx.slots) { f(s.id); if (s.jt) (byJt[s.jt] = byJt[s.jt] || []).push(s.id); }
+      for (const k in byJt) for (const id of byJt[k]) un(id, byJt[k][0]);
+    }
+    const sig = (Mx, id) => { const s = Mx.byId[id]; return s ? JSON.stringify([s.area || '', s.grp || '', +s.need || 0, !!s.cancel, !!s.lock]) : '-'; };
+    const groups = {};
+    for (const id in par) (groups[f(id)] = groups[f(id)] || []).push(id);
+    const out = [];
+    for (const r in groups) {
+      const ids = groups[r];
+      if (!ids.some((id) => sig(Ma, id) !== sig(Mb, id))) continue;
+      const side = (Mx) => {
+        const xs = ids.map((id) => Mx.byId[id]).filter(Boolean)
+          .sort((x, y) => ((BASE.slots || []).some((b) => b.id === x.id) ? 0 : 1) - ((BASE.slots || []).some((b) => b.id === y.id) ? 0 : 1) || x.id.localeCompare(y.id));
+        const live = xs.filter((s) => !s.cancel);
+        const o = { units: live.map(unitOf) };
+        if (xs.length && !live.length) o.cancel = true;
+        if (live.some((s) => s.lock)) o.lock = true;
+        return { o, ref: live[0] || xs[0] || null };
+      };
+      const A = side(Ma), B = side(Mb), ref = B.ref || A.ref;
+      if (!ref) continue;
+      const F = A.o.units, T = B.o.units;
+      let kind = 'jt';
+      if (!F.length && T.length) kind = 'add';
+      else if (F.length && !T.length) kind = 'rm';
+      else if (F.length === 1 && T.length === 1) kind = F[0].a !== T[0].a ? 'move' : F[0].n !== T[0].n ? 'need' : (F[0].g || '') !== (T[0].g || '') ? 'grp' : 'lock';
+      else if (sameVal(F, T)) kind = 'lock';
+      out.push({ sid: ref.id, d: ref.d, label: String((BASE.days[ref.d] || {}).act || ref.label || ref.cat).slice(0, 60), cat: ref.cat, from: A.o, to: B.o, kind });
+    }
+    out.sort((x, y) => String(x.d).localeCompare(String(y.d)) || x.sid.localeCompare(y.sid));
+    return out;
+  }
+  function anncUnitsText(units, cat) {
+    const cook = E.isCookSlot({ cat });
+    return (units || []).map((u) => (cook && u.g ? (u.g === '機動' ? '機動組' : u.g + '組') + '（' + u.a + '）' : u.a) + ' ' + (+u.n || 0)).join('＋') + ' 人';
+  }
+  const anncAreasOf = (e) => [...new Set(((e.from || {}).units || []).concat(((e.to || {}).units || [])).map((u) => u.a).filter((a) => AREAS.includes(a)))];
+  const anncTitle = (e) => `${E.fmtD(e.d)}（${E.WD[E.wdOf(e.d)]}）${e.label} · ${e.cat}`;
+  /** 從某一區的角度描述一格變更：{k: 承接／移出／人數／合作／取消／新增…, t} */
+  function anncLine(e, area) {
+    const F = (e.from || {}).units || [], T = (e.to || {}).units || [];
+    const inF = !area || F.some((u) => u.a === area), inT = !area || T.some((u) => u.a === area);
+    if (!inF && !inT) return null;
+    if (!F.length && T.length) return { k: (e.from || {}).cancel ? '恢復' : '新增', t: anncUnitsText(T, e.cat) };
+    if (F.length && !T.length) return { k: '取消', t: `此日不需要（原 ${anncUnitsText(F, e.cat)}）` };
+    if (F.length === 1 && T.length === 1) {
+      if (F[0].a !== T[0].a) return area && inT && !inF ? { k: '承接', t: `原 ${F[0].a}` } : area && inF && !inT ? { k: '移出', t: `改由 ${T[0].a}` } : { k: '改派', t: `${F[0].a} → ${T[0].a}` };
+      if ((+F[0].n || 0) !== (+T[0].n || 0)) return { k: '人數', t: `${+F[0].n || 0} → ${+T[0].n || 0} 人` };
+      if ((F[0].g || '') !== (T[0].g || '')) return { k: '組別', t: `${F[0].g || '無'} → ${T[0].g || '無'}` };
+      return { k: '鎖定', t: (e.to || {}).lock ? '鎖定這一格' : '解除鎖定' };
+    }
+    if (sameVal(F, T)) return { k: '鎖定', t: (e.to || {}).lock ? '鎖定這一格' : '解除鎖定' };
+    return { k: '合作', t: `${anncUnitsText(T, e.cat)}（原 ${anncUnitsText(F, e.cat)}）` };
+  }
+  const anncCount = (Mx, area) => Mx ? Mx.slots.filter((s) => !s.cancel && s.area === area).length : 0;
+  function anncDiffNow() { return hasDraft() && DM && LM ? anncDiff(LM, DM) : []; }
+
+  /** 公告：沒有 annc 時公告 v1 初稿；之後公告草稿為 v(n+1) */
+  function anncPublish(opts) {
+    opts = opts || {};
+    if (!need(isAdmin(), '只有總召可以公告排區')) return false;
+    if (isPublished()) { toast('已定版鎖定，無法公告排區'); return false; }
+    const cur = anncCur(), now = Date.now(), nm = String(me().name || '').slice(0, 40);
+    const note = String(opts.note || '').trim().slice(0, 500);
+    const up = {};
+    if (!cur) {
+      const conf = {}; for (const a of AREAS) conf[a] = { st: 'wait' };
+      up['annc/cur'] = { ver: 1, at: now, by: me().uid, name: nm, note, init: true, conf };
+      up['annc/hist/1'] = { at: now, by: me().uid, name: nm, note, init: true, steps: 0 };
+      up.adj = null;
+      Object.assign(up, logOp('總召', '公告排區 v1（初稿），請六區區長確認'));
+      adjBypass = true; try { store.update(up); } finally { adjBypass = false; }
+      toast('已公告排區 v1（初稿）');
+      return true;
+    }
+    const a = adjRaw();
+    const diff = anncDiffNow();
+    if (!a || !diff.length) { toast('草稿與已公告版本相同，沒有可公告的變更'); return false; }
+    const ver = +cur.ver + 1;
+    const dn = draftNodes(a), L = store.data || {};
+    for (const n0 of ['edits', 'extra']) {
+      const live = L[n0] || {}, dr = dn[n0];
+      for (const sid of new Set(Object.keys(live).concat(Object.keys(dr)))) {
+        if (!RE_SID.test(sid) || sameVal(live[sid], dr[sid])) continue;
+        up[n0 + '/' + sid] = dr[sid] == null ? null : dr[sid];
+        if (n0 === 'extra' && live[sid] && dr[sid] == null) { // 公告移除的合作 extra 格：這時才移出排班、清職務
+          for (const pid of Object.keys((L.assign || {})[sid] || {})) up['assign/' + sid + '/' + pid] = null;
+          if ((L.slotMeta || {})[sid]) up['slotMeta/' + sid] = null;
+        }
+      }
+    }
+    const notify = opts.notify || {}, conf = {};
+    let k = 0;
+    for (const ar of AREAS) {
+      const hit = diff.some((e) => anncAreasOf(e).includes(ar));
+      if (hit && notify[ar] !== false) { conf[ar] = { st: 'wait' }; k++; } else conf[ar] = { st: 'na' };
+    }
+    const steps = adjSteps(a).length;
+    up['annc/cur'] = { ver, at: now, by: me().uid, name: nm, note, conf, diff };
+    up['annc/hist/' + ver] = { at: now, by: me().uid, name: nm, note, diff, steps };
+    up.adj = null;
+    Object.assign(up, logOp('總召', `公告排區 v${ver}：變更 ${diff.length} 格，通知 ${k} 區確認`));
+    adjBypass = true; try { store.update(up); } finally { adjBypass = false; }
+    toast(`已公告排區 v${ver}，通知 ${k} 區`);
+    return true;
+  }
+  /** 區長回覆：st 'ok'｜'q'（附說明） */
+  function anncAnswer(area, st, msg) {
+    const cur = anncCur(); if (!cur) return;
+    if (!need(isLead(area), '只有本區區長可以回覆排區公告')) return;
+    const rec = { st: st === 'q' ? 'q' : 'ok', by: me().uid, name: String(me().name || '').slice(0, 40), at: Date.now(), v: +cur.ver };
+    if (rec.st === 'q') {
+      rec.msg = String(msg || '').trim().slice(0, 300);
+      if (!rec.msg) return toast('請寫下要向總召反映的內容');
+    }
+    UI.anncAsk = ''; UI.anncRedo = '';
+    store.update(Object.assign({ ['annc/cur/conf/' + area]: rec }, logOp(area, rec.st === 'ok' ? `確認排區 v${cur.ver} 無誤` : `對排區 v${cur.ver} 提出問題`)));
+    toast(rec.st === 'ok' ? `已確認排區 v${cur.ver}` : '已送出問題給總召');
+  }
+  const ANNC_ST = { ok: ['ok', '已確認'], q: ['wn', '有疑問'], wait: ['pl', '待確認'], na: ['no', '無變更'] };
+  /** B 端版本標籤 */
+  function anncVerLabel() {
+    const c = anncCur();
+    if (!c) return tag('wn', '排區草案（尚未公告）');
+    return +c.ver === 1 ? tag('pl', '排區 v1 初稿（草案）') : tag('ok', `排區 v${+c.ver} 公告版`);
+  }
+  /** B1：排區公告卡（區長可回覆；其他人唯讀） */
+  function anncCardHtml(area) {
+    const c = anncCur();
+    if (!c || !AREAS.includes(area)) return '';
+    const cf = (c.conf || {})[area] || {};
+    const st = ANNC_ST[cf.st] ? cf.st : 'na';
+    if (st === 'na') return '';
+    const ver = +c.ver;
+    const diff = Array.isArray(c.diff) ? c.diff : Object.values(c.diff || {});
+    const mine = diff.map((e) => ({ e, ln: anncLine(e, area) })).filter((x) => x.ln && x.e && x.e.d);
+    const before = mine.filter((x) => ((x.e.from || {}).units || []).some((u) => u.a === area)).length;
+    const after = mine.filter((x) => ((x.e.to || {}).units || []).some((u) => u.a === area)).length;
+    const cnt = anncCount(M, area);
+    const lead = isLead(area);
+    const kCls = { 承接: 'ok', 新增: 'ok', 恢復: 'ok', 移出: 'bad', 取消: 'bad', 人數: 'pl', 組別: 'pl', 合作: 'pre', 鎖定: 'no', 改派: 'pl' };
+    const asking = UI.anncAsk === area;
+    const answered = (st === 'ok' || st === 'q') && UI.anncRedo !== area;
+    let actions = '';
+    if (!lead) actions = `<div class="small muted">${st === 'wait' ? '等待區長確認' : ANNC_ST[st][1] + (cf.name ? `（${esc(cf.name)}）` : '')}。只有 ${esc(area)} 區長可以回覆。</div>`;
+    else if (asking) {
+      actions = `<div class="card" style="background:var(--sunk)">
+        <label>哪一格有問題？<select id="anncQSlot">${mine.map((x) => `<option value="${esc(anncTitle(x.e))}">${esc(anncTitle(x.e))}</option>`).join('')}<option value="">其他</option></select></label>
+        <label>說明<textarea id="anncQMsg" rows="3" maxlength="260" placeholder="例：當天本區另有活動，人力只有一半"></textarea></label>
+        <div class="acts"><button type="button" class="btn" data-act="annc-ask" data-area="${esc(area)}" data-v="">取消</button><button type="button" class="btn warn" data-act="annc-send-q" data-area="${esc(area)}">送出給總召</button></div>
+      </div>`;
+    } else if (answered) {
+      actions = `<div class="iss ${st === 'ok' ? '' : 'warn'}" style="${st === 'ok' ? 'background:var(--ok-soft);color:var(--ok)' : ''}">
+        <b>${st === 'ok' ? `已確認排區 v${ver}` : '已送出問題給總召'}</b>${cf.at ? ` · ${esc(ago(cf.at))}` : ''}
+        <div class="small">${st === 'ok' ? `總召會在 A2 看到 ${esc(area)}「已確認」。` : `「${esc(cf.msg || '')}」總召會在 A2 看到「有疑問」與你的說明，微調後再公告新版本。`}</div>
+      </div>
+      <div class="acts"><button type="button" class="btn sm" data-act="annc-redo" data-area="${esc(area)}">重新選擇</button></div>`;
+    } else {
+      actions = `<div class="acts"><button type="button" class="btn pri" data-act="annc-ok" data-area="${esc(area)}">本區確認無誤</button><button type="button" class="btn warn-out" data-act="annc-ask" data-area="${esc(area)}" data-v="1">有問題，向總召反映</button></div>`;
+    }
+    return `<section class="card annc-card" style="border-left:4px solid var(--info)" aria-label="排區公告 v${ver}">
+      <div class="row-h"><h2 style="margin:0">排區公告 v${ver}${ver === 1 ? ' 初稿' : ''}</h2><span class="small muted">${c.at ? esc(new Date(+c.at).toLocaleString('zh-TW', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })) : ''} ${esc(c.name || '總召')}</span>${tag(ANNC_ST[st][0], ANNC_ST[st][1])}</div>
+      ${c.note ? `<div>「${esc(c.note)}」</div>` : ''}
+      ${ver === 1 ? `<div class="small muted">這是排區初稿（草案），請確認本區負責的場次。全年場次 ${cnt} 場，可在 <a href="#/b1/${esc(area)}">B1</a> 任務表查看。</div>`
+        : `<div class="row-h"><b>本區變更 ${mine.length} 格</b><span class="small muted">全年場次 ${cnt - after + before} → ${cnt}</span></div>
+      <div style="display:flex;flex-direction:column;gap:6px">${mine.map((x) => `<div class="row-h" style="justify-content:flex-start;align-items:flex-start">${tag(kCls[x.ln.k] || 'pl', x.ln.k)}<span>${esc(anncTitle(x.e))}<br><span class="small muted">${esc(x.ln.t)}</span></span></div>`).join('') || '<div class="small muted">本區沒有變更</div>'}</div>`}
+      ${actions}
+      <div class="small muted">確認後總召在 A2「各區確認」會看到本區的狀態。之後總召再公告新版本時，本區有變更才會再請你確認。</div>
+    </section>`;
+  }
+  /** B3：唯讀一行 */
+  function anncLineHtml(area) {
+    const c = anncCur();
+    if (!c) return `<div class="small muted">${anncVerLabel()} 排區（負責區）仍在調整，總召公告 v1 後各區確認。</div>`;
+    const cf = (c.conf || {})[area] || {};
+    const st = ANNC_ST[cf.st] ? cf.st : 'na';
+    return `<div class="small muted">${anncVerLabel()} ${st !== 'na' ? `本區：${tag(ANNC_ST[st][0], ANNC_ST[st][1])}${st === 'wait' && isLead(area) ? ` <a href="#/b1/${esc(area)}">到 B1 回覆</a>` : ''}` : ''}</div>`;
+  }
+  const ADJ = {
+    cur: anncCur, raw: adjRaw, steps: adjSteps, ptr: adjPtr, hasDraft, on: adjOn, scope: draftScope,
+    liveM: () => LM, liveIss: () => LISS, draftM: () => DM, diff: anncDiffNow, line: anncLine, title: anncTitle, unitsText: anncUnitsText, areasOf: anncAreasOf,
+    count: anncCount, statOf: areaStatOf, modelWith, nodes: () => { const a = adjRaw(); return a ? draftNodes(a) : { edits: (store.data || {}).edits || {}, extra: (store.data || {}).extra || {} }; },
+    publish: anncPublish, go: adjGoto, hint: (k) => { adjKindHint = String(k || ''); }, ST: ANNC_ST, MAX: ADJ_MAX_STEPS
+  };
 
   /* ---------------- 讀入資料的清理（X-03、R-04、#14） ---------------- */
   const str = (v, n) => (v == null ? '' : String(v)).slice(0, n || 60);
@@ -1679,7 +2064,8 @@
     store.update({ [`proposals/${propId}/options`]: nextOpts });
     toast(`已新增做法「${prefix}」並納入試算`);
   }
-  function adoptProposalOption(propId, optId) {
+  function adoptProposalOption(propId, optId) { return draftScope(() => adoptProposalOptionIn(propId, optId)); } // v25：有草稿時以草稿為準、寫入草稿
+  function adoptProposalOptionIn(propId, optId) {
     if (!need(isAdmin(), '決議套用到總表需由總召或調度台執行（區長請先在右側表態）')) return;
     if (isPublished()) return toast('總表已定版，不能再採用提案；請先由總召取消定版');
     const pr = propById(propId); if (!pr) return;
@@ -1755,7 +2141,8 @@
     }
     return { up, lines, conflicts };
   }
-  function revertProposal(propId) {
+  function revertProposal(propId) { return draftScope(() => revertProposalIn(propId)); }
+  function revertProposalIn(propId) {
     if (!need(isAdmin(), '只有總召可還原決議')) return;
     if (isPublished()) return toast('總表已定版，不能還原決議；請先由總召取消定版');
     const pr = propById(propId); if (!pr || pr.status !== 'resolved') return;
@@ -2356,7 +2743,7 @@
     return `${wsHeader('home', 'b1', a)}<main class="wide-main">
       <div class="page-head">
         <div>
-          <div class="c-${a}" style="font-size:13px;font-weight:700">R2 ${esc(a)}區 · 區長工作台（${esc(draftVer())}）</div>
+          <div class="c-${a}" style="font-size:13px;font-weight:700">R2 ${esc(a)}區 · 區長工作台（${esc(draftVer())}） ${anncVerLabel()}</div>
           <div class="row-t"><h1>${esc(a)}區　年度任務與排班首頁</h1>${tag(stCls, stLab)}${S.after ? tag('pl', `送出後變更 ${S.after}`) : ''}</div>
         </div>
         <div class="acts">
@@ -2365,6 +2752,7 @@
         </div>
       </div>
 
+      ${anncCardHtml(a)}
       ${jtRemindHtml(a)}
       ${todoHtml || `<section class="card" style="border-left:4px solid var(--ok)"><b>目前沒有急迫待確認事項</b><div class="muted small">可直接檢視本區排人進度，確認無誤後送出給總召。</div></section>`}
 
@@ -3528,6 +3916,7 @@
         <div>
           <div class="muted small"><a href="#/">工作區首頁</a> ／ <span class="c-${area}">${esc(area)}</span> · 區內排人 (B3)</div>
           <div class="row-t"><h1>${esc(area)}　本區要排的人</h1>${tag(cls, lab)}${S.after ? tag('pl', `送出後變更 ${S.after}`) : ''}</div>
+          ${AREAS.includes(area) ? anncLineHtml(area) : ''}
         </div>
         <div class="acts" style="align-items:flex-end">
           <label style="font-size:12px">切換區<select data-act-change="a-area">${WORK_AREAS.map((a) => `<option ${a === area ? 'selected' : ''}>${a}</option>`).join('')}</select></label>
@@ -4306,7 +4695,7 @@
     return `${wsHeader('B', 'b1', area)}<main class="wide-main">
       <div class="page-head">
         <div>
-          <div class="c-${area}" style="font-size:13px;font-weight:700">${area}區 · 區長首頁</div>
+          <div class="c-${area}" style="font-size:13px;font-weight:700">${area}區 · 區長首頁 ${anncVerLabel()}</div>
           <h1>本區 116 年的任務與待回覆事項</h1>
           <p class="muted" style="margin:4px 0 0">這裡只列 ${area} 的資料。要調整請用「提出調整」，系統會先算出對其他區的影響。</p>
         </div>
@@ -4321,6 +4710,7 @@
 
       <div class="split-grid">
         <div class="split-main">
+          ${anncCardHtml(area)}
           <section class="card">
             <div class="row-h"><h2>提醒事項：需要區長處理</h2><span class="muted small">共 ${asks.length} 項</span></div>
             ${asks.map((a) => `<div class="coord-item"><div>${tag(a.cls, a.tag)}<div style="font-weight:700;margin-top:4px">${esc(a.t)}</div><div class="muted small">${esc(a.d)}</div></div>
@@ -4613,7 +5003,9 @@
       // 階段 1 共用工具
       isPreFor, canConfirmPre, isPublished, mkUndo, canPath, kindOfGroup, normAcks, autoApproveBind, afterCount,
       // v22 合作格
-      jtTag, jtUnit, jtOtherLabel, jtProg
+      jtTag, jtUnit, jtOtherLabel, jtProg,
+      // v25 排區公告與微調草稿
+      adj: ADJ
     };
   }
   // 給 console.js 與後續階段使用的共用介面（同一組函式，與 consoleCtx() 相同來源）
@@ -4666,6 +5058,7 @@
   const selectFocused = () => { const a = document.activeElement; return !!(a && a.tagName === 'SELECT' && a.closest && a.closest('#app')); };
   // 資料庫／連線狀態有變時才重繪；只有 presence 心跳（在線名單沒變）就什麼都不做
   function onStoreChange() {
+    if (draftDepth) { renderAfterDraft = true; return; } // v25：草稿作用域內的寫入，結束後再重繪
     if (!store.ready || !lastViewSig) return render();
     if (dataSigs().view + '|' + presSig(route()) === lastViewSig) return;
     if (isComposing || selectFocused()) { pendingRender = true; return; } // 正在輸入或操作下拉選單：等操作完再補繪
@@ -4673,6 +5066,7 @@
   }
   function flushDeferred() { if (pendingRender && !isComposing) render(); }
   function render() {
+    if (draftDepth) { renderAfterDraft = true; return; }
     if (isComposing) { pendingRender = true; return; }
     pendingRender = false;
     const appEl = $('#app');
@@ -4731,7 +5125,7 @@
     else if (r.v === 't' && WORK_AREAS.includes(r.pathArg)) html = vTeam(r.pathArg);
     else if (r.v === 'review') html = vReview();
     else html = vHome();
-    const sheetNow = UI.person ? 'p' + UI.person : (UI.lyPick ? 'ly' + UI.lyPick : (UI.acctOpen && !['login', 'bind'].includes(r.v) && me() ? 'acct' : ''));
+    const sheetNow = UI.person ? 'p' + UI.person : (UI.lyPick ? 'ly' + UI.lyPick : (UI.acctOpen && !['login', 'bind'].includes(r.v) && me() ? 'acct' : (C && C.sheetKey ? C.sheetKey(r.v) : '')));
     appEl.innerHTML = html + globalBottomNav(r) + (UI.person ? personSheet(UI.person) : '') + (UI.lyPick ? lastYearPickSheet(UI.lyPick) : '') + (UI.acctOpen && !['login', 'bind'].includes(r.v) ? accountSheet() : '') + `<div id="toast" role="status" hidden></div>` + (store.error || store.notice ? `<div class="errbar">${esc([store.error, store.notice].filter(Boolean).join('　'))}</div>` : '');
     for (const id in draftVals) {
       const el = document.getElementById(id);
@@ -4816,8 +5210,19 @@
   document.addEventListener('click', (ev) => {
     const t = ev.target.closest('[data-act]'); if (!t) return;
     const a = t.dataset.act, d = t.dataset;
+    if (a === 'a2-dlg' && !lastSheet) sheetTrigger = ctlKey(t); // v25 雙表互換的細項對話框
     if (window.TDConsole && typeof window.TDConsole.handleClick === 'function' && window.TDConsole.handleClick(a, d, ev, consoleCtx())) return;
     if (window.TDRuntime && typeof window.TDRuntime.handleClick === 'function' && window.TDRuntime.handleClick(a, d, ev, consoleCtx())) return;
+    if (a === 'annc-ok') { anncAnswer(d.area, 'ok'); return; }
+    if (a === 'annc-ask') { UI.anncAsk = d.v ? d.area : ''; render(); return; }
+    if (a === 'annc-redo') { UI.anncRedo = d.area; UI.anncAsk = ''; render(); return; }
+    if (a === 'annc-send-q') {
+      const sl = $('#anncQSlot'), tx = $('#anncQMsg');
+      const body = String(tx ? tx.value : '').trim();
+      if (!body) { toast('請寫下要向總召反映的內容'); return; }
+      anncAnswer(d.area, 'q', (sl && sl.value ? '〔' + sl.value + '〕' : '') + body);
+      return;
+    }
     if (a === 'toggle-large') { toggleLargeMode(); return; }
     if (a === 'switch-view') {
       UI.viewAs = d.v === 'my' ? 'my' : '';
@@ -5373,6 +5778,7 @@
       if (UI.person) { UI.person = null; render(); }
       else if (UI.lyPick) { UI.lyPick = null; render(); }
       else if (UI.acctOpen) { UI.acctOpen = false; render(); }
+      else if (window.TDConsole && window.TDConsole.closeSheet && window.TDConsole.closeSheet()) render();
     }
   });
 
