@@ -3886,6 +3886,100 @@
     ctx.toast('已匯出 Excel 相容 CSV 總表');
   }
 
+  /* ================================================================
+   * v28 服務總表 CSV（一人一場一列，格式同人資處服務總表）
+   * 欄位：編碼、姓名、服務日期、活動名稱、服務類型、服務項目、服務分組、負責角色、負責職掌
+   * - 跨日勤務（例 1/1–1/2）每天各一列；不需要（取消）的勤務不列
+   * - 編碼取自 peopleCodes.js（window.TD_PEOPLE_CODES，依 tdAssign 人員 id）；沒有對照時留空
+   * - 洗碗沒有排到個人時，以負責區一列代表（編碼空白、姓名＝區名）
+   * ================================================================ */
+  const ROSTER_TYPE_ORDER = ['廚務', '禮節', '輪值', '服務', '交通'];
+  const ROSTER_GENERIC = new Set(['服務', '洗碗', '禮節', '禮節辦道', '天達交通隊', '交通', '廚務']);
+  function rosterType(s) {
+    if (s.cat === '廚務' || s.cat === '會館輪廚') return '廚務';
+    if (s.cat.startsWith('忠恕')) return '輪值';
+    if (s.cat === '環境整理' || s.cat === '服務' || s.cat === '洗碗') return '服務';
+    return s.cat; // 禮節、交通、大典前晚、協辦…
+  }
+  function rosterAct(ctx, s) {
+    if (s.cat.startsWith('忠恕') || (s.cat === '廚務' && s.loc === '道院')) return '基礎忠恕道院輪值';
+    if (s.cat === '會館輪廚') return '忠恕會館輪值';
+    if (s.cat === '環境整理') return '環境整理';
+    const lb = String(s.label || '').trim();
+    if (lb && !ROSTER_GENERIC.has(lb)) return lb;
+    return ((ctx.BASE.days || {})[s.d] || {}).act || lb || s.cat;
+  }
+  function rosterGroup(s) {
+    const gk = String(s.groupKey || '');
+    if (/^k_/.test(gk)) return '廚務-' + gk.slice(2);
+    if (/^srv_/.test(gk)) return '服務-' + gk.slice(4);
+    return '';
+  }
+  function rosterDays(s) {
+    const out = [];
+    const t0 = Date.parse(s.d + 'T00:00:00Z'), t1 = Date.parse((s.e || s.d) + 'T00:00:00Z');
+    for (let t = t0; t <= Math.max(t0, t1) && out.length < 31; t += 86400000) {
+      const dt = new Date(t);
+      out.push(`${dt.getUTCFullYear()}/${dt.getUTCMonth() + 1}/${dt.getUTCDate()}`);
+    }
+    return out;
+  }
+  /** 一場勤務的人員列：[{ pid, name, role, duty }]，依組長→角色順序排 */
+  function rosterPeople(ctx, s) {
+    const { M } = ctx;
+    const TR = window.TDRoles;
+    const pids = (M.asg[s.id] ? M.asg[s.id].p : []).slice();
+    let roles = {}, leadId = null, leadWord = '組長';
+    if (s.groupKey) {
+      const mem = ((ctx.E.getState().groups || {})[s.groupKey] || []);
+      roles = TR ? TR.rolesFromMeta((ctx.D().groupMeta || {})[s.groupKey] || {}, mem) : {};
+      const gm = gmOf(ctx, s.groupKey);
+      if (gm && ['廚務', '服務', '禮節'].includes(gm.cat)) { const ld = ctx.groupLead ? ctx.groupLead(s.groupKey) : null; leadId = ld ? ld.id : null; }
+    } else if (TR && TR.isJzSlot ? TR.isJzSlot(s) : s.cat.startsWith('忠恕')) {
+      const sm = (ctx.D().slotMeta || {})[s.id] || {};
+      roles = TR ? TR.rolesFromMeta(sm, pids) : {};
+      leadId = sm.leadPid != null ? +sm.leadPid : null;
+      leadWord = '小組長';
+    }
+    const order = TR && TR.GROUP_ROLES ? [].concat(...Object.values(TR.GROUP_ROLES).map((c) => c.list.map((x) => x[0]))) : [];
+    const rank = (r) => { if (!r) return 999; const b = TR ? TR.roleBase(TR.splitRoles(r)[0] || '') : r; const i = order.indexOf(b); return i < 0 ? 500 : i; };
+    const rows = pids.map((pid, i) => {
+      const p = M.pById[pid] || {};
+      const role = s.cat === '洗碗' ? '洗碗' : (roles[+pid] || '');
+      const isLead = leadId != null && +pid === +leadId;
+      return { pid: +pid, name: p.n || String(pid), role, duty: isLead ? leadWord : '', k: [s.cat === '禮節' ? (isLead && !role ? 2 : 1) : (isLead ? 0 : 1), rank(role), i] };
+    });
+    rows.sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1] || a.k[2] - b.k[2]);
+    if (!rows.length && s.cat === '洗碗') rows.push({ pid: null, name: plusTxt(s.grp || s.area || ''), role: '洗碗', duty: '' });
+    return rows;
+  }
+  function buildRosterRows(ctx) {
+    const { M } = ctx;
+    const codes = (typeof window !== 'undefined' && window.TD_PEOPLE_CODES) || {};
+    const typeIdx = (t) => { const i = ROSTER_TYPE_ORDER.indexOf(t); return i < 0 ? 99 : i; };
+    const slots = M.slots.filter((s) => !s.cancel).slice().sort((a, b) => typeIdx(rosterType(a)) - typeIdx(rosterType(b)) || (a.d < b.d ? -1 : a.d > b.d ? 1 : 0) || String(a.groupKey || a.grp || a.area || '').localeCompare(String(b.groupKey || b.grp || b.area || ''), 'zh-Hant'));
+    const out = [['編碼', '姓名', '服務日期', '活動名稱', '服務類型', '服務項目', '服務分組', '負責角色', '負責職掌']];
+    for (const s of slots) {
+      const type = rosterType(s), act = rosterAct(ctx, s), item = `${type}-${act}`, grp = rosterGroup(s);
+      const people = rosterPeople(ctx, s);
+      for (const day of rosterDays(s)) {
+        for (const r of people) out.push([r.pid != null && codes[r.pid] != null ? String(codes[r.pid]) : '', r.name, day, act, type, item, grp, r.role, r.duty]);
+      }
+    }
+    return out;
+  }
+  function exportRosterCsv(ctx) {
+    const rows = buildRosterRows(ctx);
+    const content = '﻿' + rows.map((r) => r.map((v) => {
+      let str = String(v == null ? '' : v);
+      if (/^[=+\-@\t\r]/.test(str)) str = "'" + str; // C-15：防公式注入
+      return /[",\n\r]/.test(str) ? '"' + str.replace(/"/g, '""') + '"' : str;
+    }).join(',')).join('\r\n');
+    triggerDownload(`116天達堂服務總表_${new Date().toISOString().slice(0, 10)}.csv`, content, 'text/csv;charset=utf-8');
+    const noCode = rows.slice(1).filter((r) => !r[0] && r[7] !== '洗碗').length;
+    ctx.toast(`已匯出服務總表 CSV（${rows.length - 1} 列${noCode ? `，其中 ${noCode} 列沒有編碼` : ''}）`);
+  }
+
   function triggerDownload(filename, content, mime) {
     TDConsole._lastExport = { filename, content, mime };
     try {
@@ -4008,7 +4102,7 @@
         </section>
 
         <section class="card">
-          <h2>輸出（4 種匯出格式）</h2>
+          <h2>輸出（5 種匯出格式）</h2>
           <div class="out-row">
             <div><div style="font-weight:700">整本印刷列印</div><div class="small muted">含目錄、已勾選章節、每頁頁碼${CUI.a5.qr ? '與封底 QR 碼' : ''}</div></div>
             <button type="button" class="btn sm pri-out" data-act="a5-print-book">匯出／列印</button>
@@ -4021,6 +4115,10 @@
               </select>
             </div>
             <button type="button" class="btn sm pri-out" data-act="a5-print-single">匯出此章</button>
+          </div>
+          <div class="out-row">
+            <div><div style="font-weight:700">服務總表 CSV（一人一列）</div><div class="small muted">格式同人資處服務總表：編碼、姓名、服務日期、活動名稱、服務類型、服務項目、服務分組、負責角色、負責職掌</div></div>
+            <button type="button" class="btn sm pri-out" data-act="a5-export-roster">匯出總表</button>
           </div>
           <div class="out-row">
             <div><div style="font-weight:700">Excel 相容 CSV</div><div class="small muted">UTF-8 BOM 編碼，含日期、類別、負責區與人員名單</div></div>
@@ -4615,6 +4713,10 @@
     }
     if (act === 'a5-export-csv') {
       exportA5Csv(ctx);
+      return true;
+    }
+    if (act === 'a5-export-roster') {
+      exportRosterCsv(ctx);
       return true;
     }
     if (act === 'a5-publish') {
