@@ -352,6 +352,22 @@
 
 ---
 
+### 🧭 問地圖 Ask Maps (`askMaps/`)
+
+> 台灣可用的 AI 對話式地圖與路線規劃助手：連續多輪語音／文字對話找地點、整合評論摘要與並排比較卡片，支援免費台灣圖資與 Google Maps 雙引擎路線導航
+
+**功能：**
+- **連續多輪對話找地點與路線**：以 Gemini Interactions API 搭配 Google Maps Grounding 與 Google Search Grounding，支援依情境連續追問篩選（有插座、好停車、素食友善…）與多站順路串接
+- **語音連續對話**：繁體中文語音輸入＋AI 摘要語音播報，支援「播報後自動續聽下一句」連續對話與即時插話
+- **地點比較卡片與評論摘要**：整理評分、評論數、營業狀態、優缺點摘要與停車建議；支援標籤篩選、排序與並排比較表
+- **雙引擎地圖與路線**：預設零 Google Key 即使用台灣國土測繪中心 (NLSC)／Carto／OSM 圖資＋OSRM 路線；設定頁選填 Google Maps API Key 可升級 Google Places 照片／即時營業與 Routes **機車／大眾運輸**路線
+- **一鍵導航與收藏備份**：多站最佳化排序、匯出 Google Maps 多點導航連結與 LINE 分享文字、分類收藏＋個人備註、本機 JSON 備份（自動剔除 API Key）
+- 詳見 [`askMaps/README.md`](./askMaps/README.md)
+
+**安裝：** 開啟 `/askMaps/` 後，點選「加入主畫面」即可安裝為獨立 App。
+
+---
+
 ### 🧭 PWA 總覽 App Hub (`appHub/`)
 
 > 快速搜尋並開啟本專案所有已安裝／可安裝的 PWA 工具，新增工具時清單會自動更新

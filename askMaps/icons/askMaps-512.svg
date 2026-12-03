@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="askMapsBgGrad512" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0F766E" />
+      <stop offset="100%" stop-color="#115E59" />
+    </linearGradient>
+    <linearGradient id="askMapsPinGrad512" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#E6FFFA" />
+    </linearGradient>
+    <linearGradient id="askMapsSparkGrad512" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FDE68A" />
+      <stop offset="100%" stop-color="#F59E0B" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#askMapsBgGrad512)" />
+  <ellipse cx="256" cy="410" rx="86" ry="22" fill="#042F2E" opacity="0.22" />
+  <path d="M256 90c-76.8 0-139 60.8-139 135.8 0 91.8 106.2 178.4 128.6 195.4a17 17 0 0 0 20.8 0C288.8 404.2 395 317.6 395 225.8 395 150.8 332.8 90 256 90z" fill="url(#askMapsPinGrad512)" />
+  <path d="M198 188h116a26 26 0 0 1 26 26v54a26 26 0 0 1-26 26h-52l-30 24v-24h-34a26 26 0 0 1-26-26v-54a26 26 0 0 1 26-26z" fill="#0F766E" />
+  <path d="M256 204l8.5 23.5L288 236l-23.5 8.5L256 268l-8.5-23.5L224 236l23.5-8.5L256 204z" fill="url(#askMapsSparkGrad512)" />
+  <circle cx="370" cy="128" r="36" fill="#1A73E8" stroke="#FFFFFF" stroke-width="8" />
+  <path d="M370 106l5.8 16.2L392 128l-16.2 5.8L370 150l-5.8-16.2L348 128l16.2-5.8L370 106z" fill="#FFFFFF" />
+</svg>

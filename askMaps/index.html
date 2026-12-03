@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>問地圖 Ask Maps — 台灣 AI 對話式地圖與路線助手</title>
+  <meta name="description" content="台灣可用的 AI 對話式地圖與路線規劃助手：連續多輪語音／文字找地點、整合評論與條件比較卡片、收藏清單，支援免費台灣圖資與 Google Maps 雙引擎路線導航。">
+
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./icons/askMaps-192.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/askMaps-192.png">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="問地圖">
+  <meta name="theme-color" content="#0F766E">
+
+  <link rel="stylesheet" href="./vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="appRoot" class="app-root">
+    <!-- 頂部導覽列 -->
+    <header class="topbar">
+      <div class="brand">
+        <img src="./icons/askMaps-192.svg" alt="" class="brand-icon" width="32" height="32">
+        <div class="brand-text">
+          <h1 class="brand-title">問地圖 Ask Maps</h1>
+          <span id="engineBadge" class="engine-badge">台灣圖資 + Gemini</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" id="btnOpenThreads" class="icon-pill-btn" title="對話紀錄" aria-label="對話紀錄">
+          <span>🗂️</span>
+          <span class="hide-sm">紀錄</span>
+        </button>
+        <button type="button" id="btnThemeToggle" class="icon-pill-btn" title="切換深淺色主題" aria-label="切換深淺色主題">🌙</button>
+        <button type="button" id="btnOpenSettings" class="icon-pill-btn" title="API Key 與設定" aria-label="設定">
+          <span>⚙️</span>
+          <span class="hide-sm">設定</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 主分割畫面：地圖 + 對話／比較／路線／收藏面板 -->
+    <main class="workspace">
+      <!-- 地圖區域 -->
+      <section class="map-pane" aria-label="互動地圖">
+        <div id="mapCanvas" class="map-canvas"></div>
+
+        <!-- 左上浮動位置膠囊 -->
+        <div class="map-overlay-top-left">
+          <div class="location-pill">
+            <span>📍</span>
+            <span id="locationLabel" class="location-text">台北市大安區</span>
+            <button type="button" id="btnLocateMe" class="locate-btn" title="定位我的目前位置">定位</button>
+          </div>
+          <button type="button" id="btnSearchArea" class="search-area-btn" hidden>🔍 搜尋目前地圖範圍</button>
+        </div>
+
+        <!-- 右上圖層／路況控制 -->
+        <div class="map-overlay-top-right">
+          <select id="leafletLayerSelect" class="map-layer-select" aria-label="選擇地圖圖層"></select>
+          <button type="button" id="btnTrafficToggle" class="map-float-btn" hidden>🚦 即時路況</button>
+          <button type="button" id="btnFitPlaces" class="map-float-btn" hidden>⤢ 全部地點</button>
+        </div>
+      </section>
+
+      <!-- 對話與功能面板（桌面右側欄 / 手機底部滑動抽屜） -->
+      <aside id="panelSheet" class="panel-sheet" data-snap="half" aria-label="對話與地點管理面板">
+        <button type="button" id="sheetGrabberBtn" class="sheet-grabber" aria-label="切換面板高度">
+          <span class="grabber-bar"></span>
+          <span id="sheetSnapLabel" class="grabber-label">全螢幕面板 ↑</span>
+        </button>
+
+        <!-- 4 大功能分頁 -->
+        <nav id="tabsBar" class="tabs-bar" role="tablist">
+          <button type="button" class="tab-btn is-active" data-action="switch-tab" data-tab="chat" role="tab">
+            <span>💬 對話</span>
+          </button>
+          <button type="button" class="tab-btn" data-action="switch-tab" data-tab="compare" role="tab">
+            <span>📊 地點比較</span>
+            <span id="compareBadge" class="tab-badge" hidden></span>
+          </button>
+          <button type="button" class="tab-btn" data-action="switch-tab" data-tab="route" role="tab">
+            <span>🗺️ 路線</span>
+            <span id="routeBadge" class="tab-badge" hidden></span>
+          </button>
+          <button type="button" class="tab-btn" data-action="switch-tab" data-tab="favorites" role="tab">
+            <span>⭐ 收藏</span>
+            <span id="favBadge" class="tab-badge" hidden></span>
+          </button>
+        </nav>
+
+        <!-- 分頁內容 -->
+        <div class="panel-body">
+          <section id="tabChat" class="tab-pane is-chat">
+            <div id="chatMessages" class="chat-messages" aria-live="polite"></div>
+            <div class="composer-wrap">
+              <div id="voiceStatusPill" class="voice-status-pill" hidden></div>
+              <form id="chatComposer" class="chat-composer">
+                <button type="button" id="btnVoiceMic" class="mic-btn" title="語音輸入" aria-label="語音輸入">🎙️</button>
+                <button type="button" id="btnContinuousVoice" class="cont-voice-btn" title="連續語音對話模式（說完自動播報並續聽下一句）" aria-label="連續語音對話模式">🔄</button>
+                <textarea
+                  id="chatInput"
+                  class="chat-input"
+                  rows="1"
+                  placeholder="問問附近的餐廳、咖啡廳、好停車景點或順路路線…"
+                ></textarea>
+                <button type="submit" id="btnSend" class="send-btn">送出</button>
+              </form>
+            </div>
+          </section>
+
+          <section id="tabCompare" class="tab-pane scroll-pane" hidden></section>
+          <section id="tabRoute" class="tab-pane scroll-pane" hidden></section>
+          <section id="tabFavorites" class="tab-pane scroll-pane" hidden></section>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- 對話紀錄側邊抽屜 -->
+  <div id="threadsBackdrop" class="drawer-backdrop" hidden></div>
+  <aside id="threadsDrawer" class="threads-drawer" hidden aria-label="對話紀錄清單">
+    <div class="drawer-head">
+      <h2>🗂️ 對話紀錄</h2>
+      <button type="button" id="btnCloseThreads" class="icon-btn-sm" aria-label="關閉">✕</button>
+    </div>
+    <div class="drawer-actions">
+      <button type="button" id="btnNewThread" class="btn btn-primary full-width">＋ 開始新對話</button>
+    </div>
+    <div id="threadsList" class="threads-list"></div>
+  </aside>
+
+  <!-- 設定彈窗 -->
+  <div id="settingsModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="settingsTitle">⚙️ 問地圖 Ask Maps 設定</h2>
+        <button type="button" id="btnCloseSettings" class="icon-btn-sm" aria-label="關閉">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="settings-section">
+          <h3>1. Gemini AI 金鑰與模型（必填）</h3>
+          <p class="setting-hint">
+            免費申請：<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">前往 Google AI Studio 取得 API Key ↗</a>（金鑰只存於此裝置本機瀏覽器）。
+          </p>
+          <label class="field-label" for="inputGeminiKey">Gemini API Key</label>
+          <div class="key-input-row">
+            <input type="password" id="inputGeminiKey" class="field-input" placeholder="AIzaSy..." autocomplete="off">
+            <button type="button" id="btnTestGemini" class="btn btn-soft">測試連線</button>
+          </div>
+          <div id="geminiTestResult" class="test-result"></div>
+
+          <label class="field-label" for="selectGeminiModel">對話模型</label>
+          <select id="selectGeminiModel" class="field-select"></select>
+
+          <div class="toggle-grid">
+            <label class="toggle-item"><input type="checkbox" id="chkMapsGrounding"> 啟用 Google Maps Grounding（即時商家與評論）</label>
+            <label class="toggle-item"><input type="checkbox" id="chkSearchGrounding"> 啟用 Google Search Grounding（補充最新公休／活動）</label>
+            <label class="toggle-item"><input type="checkbox" id="chkStreaming"> 啟用串流即時打字輸出</label>
+            <label class="toggle-item"><input type="checkbox" id="chkAutoFallbackModel"> 模型尖峰高負載時自動切換備援模型（推薦）</label>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <h3>2. 地圖與路線引擎（選填 Google Maps 升級）</h3>
+          <p class="setting-hint">
+            預設免金鑰使用「台灣國土測繪中心圖資 + OSRM 路線」。若填入 Google Maps API Key，將自動升級為 Google 地圖、Places 實景照片與即時營業狀態、以及 Routes <strong>機車／捷運公車</strong>路線。
+            <br>請確認在 Google Cloud Console 啟用：<code>Maps JavaScript API</code>、<code>Places API (New)</code>、<code>Routes API</code>，並設定 HTTP Referrer 網域白名單限制。
+          </p>
+          <label class="field-label" for="inputGoogleMapsKey">Google Maps API Key（選填）</label>
+          <input type="password" id="inputGoogleMapsKey" class="field-input" placeholder="選填：填入後自動升級 Google Maps 引擎" autocomplete="off">
+
+          <label class="field-label" for="selectEngineMode">地圖引擎模式</label>
+          <select id="selectEngineMode" class="field-select">
+            <option value="auto">自動（有填 Google Key 用 Google Maps，否則用免費台灣圖資）</option>
+            <option value="leaflet">強制使用免費台灣圖資 (NLSC / OSM + OSRM)</option>
+            <option value="google">優先使用 Google Maps 引擎</option>
+          </select>
+        </div>
+
+        <div class="settings-section">
+          <h3>3. 語音連續對話與外觀</h3>
+          <div class="toggle-grid">
+            <label class="toggle-item"><input type="checkbox" id="chkAutoSpeak"> AI 回覆完成後自動語音播報摘要</label>
+            <label class="toggle-item"><input type="checkbox" id="chkContinuousVoice"> 連續語音對話（播報結束自動聆聽下一句）</label>
+            <label class="toggle-item"><input type="checkbox" id="chkVoiceAutoSend"> 語音辨識完成後自動送出提問</label>
+          </div>
+
+          <label class="field-label" for="selectVoiceUri">語音聲音</label>
+          <select id="selectVoiceUri" class="field-select"></select>
+
+          <label class="field-label" for="rangeSpeechRate">朗讀語速：<strong id="speechRateVal">1.05x</strong></label>
+          <input type="range" id="rangeSpeechRate" min="0.7" max="1.6" step="0.05" value="1.05" class="range-input">
+
+          <label class="field-label" for="selectTheme">外觀主題</label>
+          <select id="selectTheme" class="field-select">
+            <option value="system">跟隨系統</option>
+            <option value="light">日間淺色</option>
+            <option value="dark">夜間深色</option>
+          </select>
+        </div>
+
+        <div class="settings-section">
+          <h3>4. 資料備份與安全清除</h3>
+          <p class="setting-hint">匯出 JSON 備份僅包含對話紀錄與收藏地點，<strong>絕不會包含您的 API Key</strong>。</p>
+          <div class="backup-actions-row">
+            <button type="button" id="btnExportBackup" class="btn btn-soft">⬇️ 匯出對話與收藏 JSON</button>
+            <label class="btn btn-soft file-btn">
+              ⬆️ 匯入備份 JSON
+              <input type="file" id="inputImportBackup" accept="application/json,.json" hidden>
+            </label>
+          </div>
+          <div class="danger-actions-row">
+            <button type="button" id="btnClearKeys" class="btn btn-danger-soft">清除 API Key</button>
+            <button type="button" id="btnClearAll" class="btn btn-danger-soft">清除全部本機資料</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button type="button" id="btnSaveSettings" class="btn btn-primary full-width">儲存並套用設定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast 通知容器 -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script src="./vendor/leaflet/leaflet.js"></script>
+  <script type="module" src="./modules/app.js"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () =>
+        navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('[SW] Registration failed:', err))
+      );
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,54 @@
+{
+  "id": "askMaps",
+  "name": "問地圖 Ask Maps",
+  "short_name": "問地圖",
+  "description": "台灣可用的 AI 對話式地圖與路線規劃助手：連續多輪語音／文字找地點、整合評論與條件比較卡片、收藏清單，支援免費台灣圖資與 Google Maps 雙引擎路線導航。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "lang": "zh-TW",
+  "theme_color": "#0F766E",
+  "background_color": "#F7F8FA",
+  "categories": ["navigation", "travel", "utilities"],
+  "prefer_related_applications": false,
+  "icons": [
+    {
+      "src": "./icons/askMaps-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/askMaps-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/askMaps-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "./icons/askMaps-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/askMaps-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/askMaps-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}

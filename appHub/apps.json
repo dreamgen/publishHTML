@@ -1,7 +1,21 @@
 {
-  "generatedAt": "2026-11-30T16:49:11.768Z",
-  "count": 24,
+  "generatedAt": "2026-12-03T05:15:00.533Z",
+  "count": 25,
   "apps": [
+    {
+      "id": "askMaps",
+      "name": "問地圖 Ask Maps",
+      "shortName": "問地圖",
+      "description": "台灣可用的 AI 對話式地圖與路線規劃助手：連續多輪語音／文字找地點、整合評論與條件比較卡片、收藏清單，支援免費台灣圖資與 Google Maps 雙引擎路線導航。",
+      "path": "../askMaps/",
+      "icon": "../askMaps/icons/askMaps-192.png",
+      "themeColor": "#0F766E",
+      "categories": [
+        "navigation",
+        "travel",
+        "utilities"
+      ]
+    },
     {
       "id": "bridgeGame",
       "name": "橋牌單機遊戲",
