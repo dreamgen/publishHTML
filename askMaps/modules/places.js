@@ -111,6 +111,56 @@ export async function reverseGeocodeNominatim(lat, lng) {
   }
 }
 
+export async function geocodeManualLocation(query, { mapController, store, center } = {}) {
+  const clean = String(query || '').trim();
+  if (!clean) return null;
+
+  const isGoogleActive =
+    mapController?.getActiveEngine?.() === 'google' &&
+    typeof globalThis.google?.maps?.importLibrary === 'function';
+
+  if (isGoogleActive) {
+    try {
+      const { Place } = await globalThis.google.maps.importLibrary('places');
+      const req = {
+        textQuery: clean,
+        fields: ['displayName', 'formattedAddress', 'location'],
+        language: 'zh-TW',
+        maxResultCount: 1,
+      };
+      if (center && isValidCoord(center.lat, center.lng)) {
+        req.locationBias = {
+          center: { lat: Number(center.lat), lng: Number(center.lng) },
+          radius: 30000,
+        };
+      }
+      const { places } = await Place.searchByText(req);
+      const hit = Array.isArray(places) && places.length ? places[0] : null;
+      if (hit?.location) {
+        const lat = typeof hit.location.lat === 'function' ? hit.location.lat() : Number(hit.location.lat);
+        const lng = typeof hit.location.lng === 'function' ? hit.location.lng() : Number(hit.location.lng);
+        if (isValidCoord(lat, lng)) {
+          return {
+            lat,
+            lng,
+            label: String(hit.displayName || clean).trim(),
+          };
+        }
+      }
+    } catch {
+      // Fall back to Nominatim
+    }
+  }
+
+  const geo = await geocodeQueryNominatim(clean, { store, center });
+  if (!geo) return null;
+  return {
+    lat: geo.lat,
+    lng: geo.lng,
+    label: clean,
+  };
+}
+
 function mapGooglePriceLevel(priceLevel) {
   const map = {
     PRICE_LEVEL_FREE: '免費',

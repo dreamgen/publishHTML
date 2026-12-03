@@ -8,6 +8,7 @@ import { sendAskMapsTurn, testGeminiConnection } from './gemini.js';
 import { MapController } from './mapEngine.js';
 import {
   buildVoiceText,
+  escapeHtml,
   extractStreamingDisplay,
   isValidCoord,
   normalizePlaceName,
@@ -15,6 +16,7 @@ import {
 } from './parser.js';
 import {
   enrichPlaces,
+  geocodeManualLocation,
   haversineKm,
   reverseGeocodeNominatim,
 } from './places.js';
@@ -158,19 +160,38 @@ const el = {
   btnClearKeys: document.getElementById('btnClearKeys'),
   btnClearAll: document.getElementById('btnClearAll'),
 
+  btnManualLocation: document.getElementById('btnManualLocation'),
+  locationModal: document.getElementById('locationModal'),
+  btnCloseLocationModal: document.getElementById('btnCloseLocationModal'),
+  locationDiagBanner: document.getElementById('locationDiagBanner'),
+  manualLocationForm: document.getElementById('manualLocationForm'),
+  inputManualLocation: document.getElementById('inputManualLocation'),
+  btnSubmitManualLocation: document.getElementById('btnSubmitManualLocation'),
+  btnUseMapCenter: document.getElementById('btnUseMapCenter'),
+  btnRetryGps: document.getElementById('btnRetryGps'),
+
   toastContainer: document.getElementById('toastContainer'),
 };
 
-function showToast(message, type = 'info') {
+let pendingGpsRouteOrigin = false;
+
+function dismissToast(id) {
+  if (!id || !el.toastContainer) return;
+  el.toastContainer.querySelectorAll(`[data-toast-id="${CSS.escape(id)}"]`).forEach((n) => n.remove());
+}
+
+function showToast(message, type = 'info', { id = '', durationMs = 3400 } = {}) {
   if (!el.toastContainer) return;
+  if (id) dismissToast(id);
   const item = document.createElement('div');
   item.className = `toast-item is-${type}`;
+  if (id) item.dataset.toastId = id;
   item.textContent = message;
   el.toastContainer.appendChild(item);
   setTimeout(() => {
     item.classList.add('is-leaving');
     setTimeout(() => item.remove(), 250);
-  }, 3400);
+  }, durationMs);
 }
 
 function applyTheme(theme) {
@@ -723,40 +744,153 @@ function toggleRouteStop(place) {
   renderActiveTab();
 }
 
-function locateUserGps({ addAsRouteOrigin = false } = {}) {
-  if (!navigator.geolocation) {
-    showToast('此瀏覽器不支援 GPS 定位', 'warn');
+function applyLocationCenter({ lat, lng, label, isGps = false, addAsRouteOrigin = false }) {
+  state.userGps = { lat, lng, label };
+  const thread = getActiveThread();
+  thread.center = { lat, lng, label };
+  state.lastSearchCenter = { lat, lng };
+  state.mapMovedAway = false;
+  if (el.btnSearchArea) el.btnSearchArea.hidden = true;
+  persistThreads();
+  mapController.setUserLocation(lat, lng);
+  mapController.panTo(lat, lng, 15);
+  if (addAsRouteOrigin) {
+    const stops = (thread.routeStops || []).filter((id) => id !== '__gps__');
+    thread.routeStops = ['__gps__', ...stops];
+    persistThreads();
+    recalculateRoute();
+  }
+  renderActiveTab();
+  showToast(`${isGps ? '已定位至' : '已將位置設為'}：${label}`, 'info', { id: 'gps' });
+}
+
+function openLocationModal({ diagTitle = '', diagItems = [] } = {}) {
+  if (!el.locationModal) return;
+  if (el.locationDiagBanner) {
+    if (diagTitle) {
+      const itemsHtml = diagItems.map((t) => `<li>${escapeHtml(t)}</li>`).join('');
+      el.locationDiagBanner.innerHTML =
+        `<strong>${escapeHtml(diagTitle)}</strong>` + (itemsHtml ? `<ul>${itemsHtml}</ul>` : '');
+      el.locationDiagBanner.hidden = false;
+    } else {
+      el.locationDiagBanner.hidden = true;
+      el.locationDiagBanner.innerHTML = '';
+    }
+  }
+  el.locationModal.hidden = false;
+  setTimeout(() => el.inputManualLocation?.focus(), 60);
+}
+
+function closeLocationModal() {
+  if (el.locationModal) el.locationModal.hidden = true;
+  pendingGpsRouteOrigin = false;
+}
+
+function requestPositionOnce(options) {
+  return new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(resolve, reject, options);
+  });
+}
+
+async function locateUserGps({ addAsRouteOrigin = false } = {}) {
+  pendingGpsRouteOrigin = Boolean(addAsRouteOrigin);
+
+  if (!window.isSecureContext) {
+    openLocationModal({
+      diagTitle: '⚠️ 目前網址非安全連線（非 HTTPS），瀏覽器會自動封鎖 GPS 定位',
+      diagItems: [
+        '請改用正式 HTTPS 網址或 localhost 開啟，或直接於下方手動輸入位置／使用地圖中心。',
+      ],
+    });
     return;
   }
-  showToast('正在取得目前位置…');
-  navigator.geolocation.getCurrentPosition(
-    async (pos) => {
-      const lat = pos.coords.latitude;
-      const lng = pos.coords.longitude;
-      const label = (await reverseGeocodeNominatim(lat, lng)) || '目前位置';
-      state.userGps = { lat, lng, label };
-      const thread = getActiveThread();
-      thread.center = { lat, lng, label };
-      state.lastSearchCenter = { lat, lng };
-      state.mapMovedAway = false;
-      if (el.btnSearchArea) el.btnSearchArea.hidden = true;
-      persistThreads();
-      mapController.setUserLocation(lat, lng);
-      mapController.panTo(lat, lng, 15);
-      if (addAsRouteOrigin) {
-        const stops = (thread.routeStops || []).filter((id) => id !== '__gps__');
-        thread.routeStops = ['__gps__', ...stops];
-        persistThreads();
-        recalculateRoute();
-      }
-      renderActiveTab();
-      showToast(`已定位至：${label}`);
-    },
-    (err) => {
-      showToast(`無法取得定位：${err.message || '請檢查定位權限'}`, 'warn');
-    },
-    { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
-  );
+
+  if (!navigator.geolocation) {
+    openLocationModal({
+      diagTitle: '⚠️ 此瀏覽器不支援 GPS 定位',
+      diagItems: ['請於下方直接輸入所在地址、地標或捷運站。'],
+    });
+    return;
+  }
+
+  let permState = 'unknown';
+  try {
+    if (navigator.permissions?.query) {
+      const status = await navigator.permissions.query({ name: 'geolocation' });
+      permState = status?.state || 'unknown';
+    }
+  } catch {
+    permState = 'unknown';
+  }
+
+  showToast('正在取得目前位置…', 'info', { id: 'gps', durationMs: 12000 });
+
+  let pos = null;
+  let lastErr = null;
+  try {
+    pos = await requestPositionOnce({
+      enableHighAccuracy: true,
+      timeout: 8000,
+      maximumAge: 60000,
+    });
+  } catch (err1) {
+    lastErr = err1;
+    // Retry once with coarse/network location (works when high-accuracy / GPS hardware is denied or unavailable)
+    try {
+      pos = await requestPositionOnce({
+        enableHighAccuracy: false,
+        timeout: 10000,
+        maximumAge: 300000,
+      });
+    } catch (err2) {
+      lastErr = err2;
+    }
+  }
+
+  if (pos?.coords) {
+    const lat = pos.coords.latitude;
+    const lng = pos.coords.longitude;
+    const label = (await reverseGeocodeNominatim(lat, lng)) || '目前位置';
+    applyLocationCenter({
+      lat,
+      lng,
+      label,
+      isGps: true,
+      addAsRouteOrigin: pendingGpsRouteOrigin,
+    });
+    pendingGpsRouteOrigin = false;
+    closeLocationModal();
+    return;
+  }
+
+  dismissToast('gps');
+
+  const code = lastErr?.code;
+  if (code === 1 && permState === 'granted') {
+    openLocationModal({
+      diagTitle: '⚠️ 網站已允許定位，但被「作業系統」封鎖了此瀏覽器的定位服務',
+      diagItems: [
+        'Mac：系統設定 → 隱私權與安全性 → 定位服務 → 開啟「定位服務」並勾選您使用的瀏覽器（如 Chrome／Safari）。',
+        'iPhone：設定 → 隱私權與安全性 → 定位服務 → 開啟，並將「Safari 網站」設為「使用 App 期間」。',
+        '若是在內嵌預覽視窗開啟，也可能會拒絕定位；請改用獨立 Chrome／Safari 分頁開啟，或直接於下方手動設定位置。',
+      ],
+    });
+  } else if (code === 1) {
+    openLocationModal({
+      diagTitle: '⚠️ 無法取得 GPS 定位（權限被系統或瀏覽器拒絕）',
+      diagItems: [
+        '請同時確認「網站位置權限」與電腦／手機的「系統定位服務」皆已對此瀏覽器開啟。',
+        '也可以直接於下方輸入地標／捷運站，或套用目前地圖中心位置。',
+      ],
+    });
+  } else {
+    openLocationModal({
+      diagTitle: '⚠️ 目前 GPS 訊號不足或定位逾時',
+      diagItems: [
+        '室內或桌機偶爾無法取得定位，您可以先直接手動輸入位置或使用目前地圖中心。',
+      ],
+    });
+  }
 }
 
 function loadDemoThread() {
@@ -1180,6 +1314,61 @@ function bindStaticEvents() {
   });
 
   el.btnLocateMe?.addEventListener('click', () => locateUserGps());
+  el.btnManualLocation?.addEventListener('click', () => openLocationModal());
+  el.btnCloseLocationModal?.addEventListener('click', closeLocationModal);
+  el.locationModal?.addEventListener('click', (e) => {
+    if (e.target === el.locationModal) closeLocationModal();
+  });
+
+  el.manualLocationForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const query = el.inputManualLocation?.value?.trim();
+    if (!query) return;
+    const btn = el.btnSubmitManualLocation;
+    if (btn) btn.disabled = true;
+    try {
+      const center = mapController.getCenter() || getActiveThread().center || DEFAULT_CENTER;
+      const hit = await geocodeManualLocation(query, {
+        mapController,
+        store,
+        center,
+      });
+      if (!hit) {
+        showToast('找不到該地點，請嘗試加上縣市名稱（例如：台北市士林區…）', 'warn');
+        return;
+      }
+      applyLocationCenter({
+        lat: hit.lat,
+        lng: hit.lng,
+        label: hit.label,
+        isGps: false,
+        addAsRouteOrigin: pendingGpsRouteOrigin,
+      });
+      el.inputManualLocation.value = '';
+      closeLocationModal();
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  el.btnUseMapCenter?.addEventListener('click', async () => {
+    const center = mapController.getCenter() || DEFAULT_CENTER;
+    const label = (await reverseGeocodeNominatim(center.lat, center.lng)) || '目前地圖中心';
+    applyLocationCenter({
+      lat: center.lat,
+      lng: center.lng,
+      label,
+      isGps: false,
+      addAsRouteOrigin: pendingGpsRouteOrigin,
+    });
+    closeLocationModal();
+  });
+
+  el.btnRetryGps?.addEventListener('click', () => {
+    const keepOrigin = pendingGpsRouteOrigin;
+    closeLocationModal();
+    locateUserGps({ addAsRouteOrigin: keepOrigin });
+  });
 
   el.btnFitPlaces?.addEventListener('click', () => {
     mapController.fitAllPlaces(getActiveThread().places);

@@ -25,7 +25,7 @@ import {
   renderSafeMarkdown,
   sanitizeUrl,
 } from '../modules/parser.js';
-import { haversineKm } from '../modules/places.js';
+import { geocodeManualLocation, haversineKm } from '../modules/places.js';
 import {
   buildGoogleMapsNavUrl,
   buildRouteShareText,
@@ -344,6 +344,39 @@ test('gemini: sendAskMapsTurn retries once on 503 overload and falls back to nex
     assert.equal(res.text, '為您推薦台北車站旁咖啡廳！');
     assert.ok(statuses.some((s) => s.includes('自動重試')));
     assert.ok(statuses.some((s) => s.includes('自動切換為 gemini-3.5-flash-lite')));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('places: geocodeManualLocation resolves Taiwan landmark via Nominatim fallback and caches result', async () => {
+  const originalFetch = globalThis.fetch;
+  let fetchCount = 0;
+  globalThis.fetch = async () => {
+    fetchCount++;
+    return new Response(
+      JSON.stringify([{ lat: '25.0935', lon: '121.5262', display_name: '捷運士林站, 台北市' }]),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const mem = new Map();
+  const store = createStore({
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: (k) => mem.delete(k),
+  });
+
+  try {
+    const first = await geocodeManualLocation('捷運士林站', { store });
+    assert.equal(first.lat, 25.0935);
+    assert.equal(first.lng, 121.5262);
+    assert.equal(first.label, '捷運士林站');
+    assert.equal(fetchCount, 1);
+
+    const second = await geocodeManualLocation('捷運士林站', { store });
+    assert.equal(second.lat, 25.0935);
+    assert.equal(fetchCount, 1);
   } finally {
     globalThis.fetch = originalFetch;
   }

@@ -54,7 +54,9 @@
         <div class="map-overlay-top-left">
           <div class="location-pill">
             <span>📍</span>
-            <span id="locationLabel" class="location-text">台北市大安區</span>
+            <button type="button" id="btnManualLocation" class="location-label-btn" title="點擊手動輸入或重設目前位置">
+              <span id="locationLabel" class="location-text">台北市大安區</span>
+            </button>
             <button type="button" id="btnLocateMe" class="locate-btn" title="定位我的目前位置">定位</button>
           </div>
           <button type="button" id="btnSearchArea" class="search-area-btn" hidden>🔍 搜尋目前地圖範圍</button>
@@ -225,6 +227,38 @@
 
       <div class="modal-foot">
         <button type="button" id="btnSaveSettings" class="btn btn-primary full-width">儲存並套用設定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 手動定位／定位診斷彈窗 -->
+  <div id="locationModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="locationModalTitle">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-head">
+        <h2 id="locationModalTitle">📍 設定目前位置</h2>
+        <button type="button" id="btnCloseLocationModal" class="icon-btn-sm" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="locationDiagBanner" class="diag-banner" hidden></div>
+
+        <form id="manualLocationForm" class="manual-loc-form">
+          <label class="field-label" for="inputManualLocation">手動輸入地址、地標或捷運站</label>
+          <div class="key-input-row">
+            <input
+              type="text"
+              id="inputManualLocation"
+              class="field-input"
+              placeholder="例如：捷運士林站、台北101、台北市大安區…"
+              autocomplete="off"
+            >
+            <button type="submit" id="btnSubmitManualLocation" class="btn btn-primary">設定</button>
+          </div>
+        </form>
+
+        <div class="manual-loc-actions">
+          <button type="button" id="btnUseMapCenter" class="btn btn-soft full-width">🎯 以目前地圖中心設為位置</button>
+          <button type="button" id="btnRetryGps" class="btn btn-outline full-width">🔄 重新嘗試 GPS 定位</button>
+        </div>
       </div>
     </div>
   </div>
