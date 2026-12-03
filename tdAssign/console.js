@@ -58,8 +58,8 @@
       prevSev: {}
     },
     a5: {
-      chapters: { ch1: true, ch2: true, ch3: true, ch4: true, ch5: true, ch6: true, ch7: true, ch8: true, ch9: true, ch10: true },
-      paper: 'A4',
+      chapters: { toc: true, ch1: true, ch2: true, ch3: true, ch4: true, ch5: true, ch6: true, ch7: true, ch8: true }, // v28：依 115 年手冊章節
+      cover: true,      // v27：優化版加印封面
       startPage: '48',
       fontSize: 'std',
       printDate: '中華民國 116 年 1 月',
@@ -69,7 +69,7 @@
       qr: true,
       twoCharSpace: false,
       previewMode: '', // '' | 'preview' | 'draft' | 'final' | 'single' | 'areas'
-      singleCh: 'ch2',
+      singleCh: 'ch1',
       preNotes: {}
     }
   };
@@ -3010,19 +3010,9 @@
   const visLen = (str) => { let n = 0; for (const ch of String(str == null ? '' : str)) n += ch.charCodeAt(0) > 255 ? 1 : 0.6; return n; };
 
   function printGeo() {
-    const a5 = CUI.a5.paper === 'A5', large = CUI.a5.fontSize === 'large';
-    return {
-      a5, large,
-      W: a5 ? 128 : 186,        // 可印寬度（mm）：A4 210−24、A5 148−20
-      H: a5 ? 184 : 262,        // 可印高度（mm）：已扣 3–7mm 安全邊
-      fs: large ? 12 : 9,       // 表格字級（pt）
-      cw: large ? 4.3 : 3.2,    // 一個中文字寬（mm）
-      lh: large ? 6.4 : 4.9,    // 行高（mm）
-      pad: 2.6,                 // 每列上下內距＋框線（mm）
-      foot: 9,                  // 頁尾保留
-      titleFirst: 20, titleFirstNoNote: 15, titleNext: 10,
-      f: large ? 1.3 : 1
-    };
+    const large = CUI.a5.fontSize === 'large';
+    // A4 固定（v28 起不再提供 A5 與傳統表格）：頁內邊界 12/18/10mm，扣頁首 9.5mm、頁尾 7mm 後內容高約 258mm、寬 174mm
+    return { modern: true, large, W: 174, H: 258, fs: large ? 12 : 10, cw: large ? 4.3 : 3.6, lh: large ? 6.2 : 5.0, pad: 2.3, foot: 4, titleFirst: 23, titleFirstNoNote: 18, titleNext: 7, f: large ? 1.3 : 1 };
   }
   const estLines = (str, widthMm, g) => Math.max(1, Math.ceil(visLen(str) / Math.max(1, Math.floor((widthMm - 3) / g.cw))));
 
@@ -3033,8 +3023,11 @@
     const pages = [{ items: [], tail: false }];
     let used = def.note ? g.titleFirst : g.titleFirstNoNote, run = false;
     const items = def.items.length ? def.items : [{ kind: 'p', h: g.lh + g.pad, html: '<div class="small muted">本章無符合場次</div>' }];
-    for (const it of items) {
-      const needH = it.h + (it.kind === 'tr' && !run ? theadH : 0);
+    for (let ii = 0; ii < items.length; ii++) {
+      const it = items[ii];
+      let needH = it.h + (it.kind === 'tr' && !run ? theadH : 0);
+      // v27：分段標題（keepNext）不留在頁尾，至少和下一列同頁
+      if (it.keepNext && items[ii + 1]) needH += items[ii + 1].h + (items[ii + 1].kind === 'tr' ? theadH : 0);
       const cur = pages[pages.length - 1];
       if (used + needH > cap && cur.items.length) {
         pages.push({ items: [], tail: false });
@@ -3056,7 +3049,7 @@
     const { E, M, esc } = ctx;
     const twoSp = CUI.a5.twoCharSpace, lunar = CUI.a5.lunar;
     const f = g.f;
-    const wDate = 22 * f, wLun = lunar ? 19 * f : 0, wArea = 16 * f;
+    const wDate = (g.modern ? 20 : 22) * f, wLun = lunar ? (g.modern ? 21 : 19) * f : 0, wArea = (g.modern ? 28 : 16) * f; // v27b 優化版：名單只剩組別時加寬區／組欄
     const rest = Math.max(30, g.W - wDate - wLun - wArea);
     const wCat = Math.round(rest * 0.38), wNames = rest - wCat;
     const cols = [wDate].concat(lunar ? [wLun] : [], [wCat, wArea, wNames]);
@@ -3073,111 +3066,89 @@
       } else rowsSrc.push({ s, parts: [s] });
     }
     const unitTxt = (x) => E.isCookSlot(x) && x.grp ? `${x.grp}組（${x.area}）` : (x.area || '');
-    const namesOf = (x) => { const t = (M.asg[x.id] ? M.asg[x.id].p : []).map((pid) => fmtPrintName((M.pById[pid] || {}).n || pid, twoSp) + roleSuffix(ctx, x, pid)).join('、'), h = E.holdOf(x); return h ? `${t}（${E.holdLabel(h)}）` : (t || '（待補）'); }; // v23 排人狀態標記＋負責角色
+    // v27b：有組別的勤務只列「組長／主廚 · 全組 N 人」，組員名單印在第 8 章（不再每場重印）
+    const grpTxt = (x) => {
+      const n = ((E.getState().groups || {})[x.groupKey] || []).filter((id) => M.pById[id]).length;
+      const ld = ctx.groupLead ? ctx.groupLead(x.groupKey) : null;
+      return `${ld ? `${E.isCookSlot(x) ? '主廚' : '組長'} ${fmtPrintName(ld.n, twoSp)} · ` : ''}全組 ${n} 人`;
+    };
+    const namesOf = (x) => { if (x.groupKey) { const h = E.holdOf(x), t = grpTxt(x); return h ? `${t}（${E.holdLabel(h)}）` : t; } const t = (M.asg[x.id] ? M.asg[x.id].p : []).map((pid) => fmtPrintName((M.pById[pid] || {}).n || pid, twoSp) + roleSuffix(ctx, x, pid)).join('、'), h = E.holdOf(x); return h ? `${t}（${E.holdLabel(h)}）` : (t || '（待補）'); }; // v23 排人狀態標記＋負責角色
     const leadOf = (x) => {
       if (!E.needsLead(x)) return '';
       const ls = (M.asg[x.id] ? M.asg[x.id].p : []).map((pid) => M.pById[pid]).filter((p) => p && E.canLead(p, x));
       return ls.length ? `${E.isCookSlot(x) ? '主廚' : '小組長'} ${ls.map((p) => p.n).join('、')}` : '';
     };
+    let prevM = '';
     const items = rowsSrc.map(({ s, parts }) => {
       const multi = parts.length > 1;
+      const curM = String(s.d || '').slice(0, 7), mfirst = !!(g.modern && prevM && curM !== prevM); // v27 月份分隔
+      prevM = curM;
       const names = multi
-        ? parts.map((x) => { const l = leadOf(x); return `【${unitTxt(x)}${l ? '・' + l : ''}】${namesOf(x)}`; }).join(' ')
+        ? parts.map((x) => { const l = x.groupKey ? '' : leadOf(x); return `【${unitTxt(x)}${l ? '・' + l : ''}】${namesOf(x)}`; }).join(' ')
         : namesOf(s);
       const catTxt = `${s.cat} ${s.label || ''}`;
-      const areaTxt = multi ? `合作 ${parts.map(unitTxt).join('＋')}` : `${s.area || ''} ${s.grp || ''}`;
+      const grpOnly = !!(s.grp && s.area && String(s.grp).startsWith(s.area)); // v27b：「內湖 內湖2」只印「內湖2」
+      const areaTxt = multi ? `合作 ${parts.map(unitTxt).join('＋')}` : grpOnly ? s.grp : `${s.area || ''} ${s.grp || ''}`;
       const dateTxt = `${E.fmtD(s.d)}（${E.WD[s.wd]}）`;
       const lines = Math.max(estLines(names, wNames, g), estLines(catTxt, wCat, g), estLines(areaTxt, wArea, g), estLines(dateTxt, wDate, g), lunar ? estLines(fmtLunar(s.d), wLun, g) : 1);
-      const bg = CUI.a5.catColor ? `background:${catBg(s.cat)};` : '';
+        const dot = g.modern && CUI.a5.catColor ? `<span class="dot" style="background:${modDot(s.cat)}"></span>` : '';
       return {
         kind: 'tr', h: lines * g.lh + g.pad,
-        html: `<tr style="${bg}"><td class="num">${esc(dateTxt)}</td>${lunar ? `<td>${esc(fmtLunar(s.d))}</td>` : ''}<td><b>${esc(s.cat)}</b> ${esc(s.label || '')}</td><td class="col-area">${multi ? '合作 ' + parts.map((x) => E.AREAS.includes(x.area) ? `<span class="c-${esc(x.area)}">${esc(unitTxt(x))}</span>` : esc(unitTxt(x))).join('＋') : `${E.AREAS.includes(s.area) ? `<span class="c-${esc(s.area)}">${esc(s.area || '')}</span>` : esc(s.area || '')} ${esc(s.grp || '')}`}</td><td>${esc(names)}</td></tr>`
+        html: `<tr${mfirst ? ' class="mfirst"' : ''}><td class="num">${esc(dateTxt)}</td>${lunar ? `<td>${esc(fmtLunar(s.d))}</td>` : ''}<td>${dot}<b>${esc(s.cat)}</b> ${esc(s.label || '')}</td><td class="col-area">${multi ? '合作 ' + parts.map((x) => E.AREAS.includes(x.area) ? `<span class="c-${esc(x.area)}">${esc(unitTxt(x))}</span>` : esc(unitTxt(x))).join('＋') : (grpOnly ? (E.AREAS.includes(s.area) ? `<span class="c-${esc(s.area)}">${esc(s.grp)}</span>` : esc(s.grp)) : `${E.AREAS.includes(s.area) ? `<span class="c-${esc(s.area)}">${esc(s.area || '')}</span>` : esc(s.area || '')} ${esc(s.grp || '')}`)}</td><td>${esc(names)}</td></tr>`
       };
     });
     return { cols, head, items };
   }
 
-  function twoColItems(ctx, rows, g, w1) {
-    // rows: [[left, right]]；左欄固定寬、右欄自動換行
-    const { esc } = ctx;
-    const w2 = g.W - w1;
-    return {
-      cols: [w1, w2],
-      items: rows.map(([a, b]) => ({ kind: 'tr', h: Math.max(estLines(a, w1, g), estLines(b, w2, g)) * g.lh + g.pad, html: `<tr><td><b>${esc(a)}</b></td><td>${esc(b)}</td></tr>` }))
-    };
-  }
-
+  /* v28：章節依 115 年服務手冊重排（目錄＋8 章＋封底），原第 9 章個人統計、第 10 章異動夾頁改線上查詢 */
   function chapterDefs(ctx, g) {
-    const { E, M, BASE, esc } = ctx;
+    const { M } = ctx;
     const live = M.slots.filter((s) => !s.cancel);
-    const twoSp = CUI.a5.twoCharSpace;
-    const of = (pred) => live.filter(pred);
-    const jz = (s) => s.cat === '會館輪廚' || s.cat.startsWith('忠恕');
-    const slotCh = (id, u, t, slots) => Object.assign({ id, u, t, src: `${slots.length} 場` }, slotItems(ctx, slots, g));
-    const active = M.people.filter((p) => !p.off);
-    const nCol = Math.max(2, Math.floor(g.W / (g.large ? 64 : 44)));
-    const wCell = g.W / nCol;
-    const pItems = [];
-    for (let i = 0; i < active.length; i += nCol) {
-      const row = active.slice(i, i + nCol).map((p) => `${fmtPrintName(p.n, twoSp)}（${p.a}）${E.occasions(M.personSlots[p.id] || []).length}次`);
-      pItems.push({ kind: 'tr', h: Math.max(...row.map((x) => estLines(x, wCell, g))) * g.lh + g.pad, html: `<tr>${row.map((x) => `<td>${esc(x)}</td>`).join('')}${'<td></td>'.repeat(nCol - row.length)}</tr>` });
-    }
-    const grpRows = BASE.groupsMeta.map((gm) => {
-      const pids = (E.getState().groups[gm.id] || []).filter((id) => M.pById[id]);
-      return [`${gm.name}（${pids.length} 人）`, pids.map((id) => fmtPrintName(M.pById[id].n, twoSp) + roleSuffix(ctx, { groupKey: gm.id }, id)).join('、') || '—'];
-    });
-    const pub = (ctx.D().meta || {}).published;
-    const diffs = pub ? computePostPublishDiffs(ctx, pub) : [];
-    const diffRows = diffs.map((df) => [df.slot, df.desc]);
+    const of = (pred) => live.filter(pred).sort(byDate);
+    const jz = (s) => s.cat.startsWith('忠恕') || (s.cat === '廚務' && s.loc === '道院');
+    const inSum = (s) => s.loc === '天達堂' && SUM_CATS.includes(s.cat);
+    const misc = (s) => ['會館輪廚', '大典前晚', '協辦'].includes(s.cat)
+      || (!inSum(s) && !jz(s) && !['服務', '環境整理', '禮節', '交通'].includes(s.cat) && !s.cat.startsWith('忠恕')); // 其他沒歸到任何章的勤務也印在第 6 章，不會漏
+    const sum = summaryItems(ctx, live, g);
+    const srvGms = groupsOfCat(ctx, '服務'), kGms = groupsOfCat(ctx, '廚務');
+    const rit = of((s) => s.cat === '禮節');
     return [
-      { id: 'ch1', u: '道務處／總召', t: '總目錄與 116 年行事曆說明', src: `${live.length} 格總表`, isToc: true, cols: [], items: [] },
-      slotCh('ch2', '各區主廚／總召', '廚務輪值表（天達堂／道院）', of((s) => s.cat === '廚務')),
-      slotCh('ch3', '各區人事組', '環境整理與週日服務輪值表', of((s) => s.cat === '環境整理' || s.cat === '服務')),
-      slotCh('ch4', '禮節小組長', '禮節辦道與負責角色名單', of((s) => s.cat === '禮節')),
-      slotCh('ch5', '輪值組', '忠恕道院輪廚與輪值總表', of(jz)),
-      slotCh('ch6', '交通隊', '天達交通隊與道院交通接駁表', of((s) => s.cat === '交通')),
-      slotCh('ch7', '輪值組／區長', '洗碗、大典前晚與跨單位協辦', of((s) => ['洗碗', '大典前晚', '協辦'].includes(s.cat))),
-      Object.assign({ id: 'ch8', u: '各區人事組', t: `各區固定組別名單（${BASE.groupsMeta.length} 組）`, src: `${BASE.groupsMeta.length} 組`, head: ['組別', '成員'] }, twoColItems(ctx, grpRows, g, Math.round(32 * g.f))),
-      { id: 'ch9', u: '人資處', t: '個人全年出勤統計與注意事項', src: `${active.length} 人`, cols: new Array(nCol).fill(wCell), head: null, items: pItems },
-      Object.assign({ id: 'ch10', u: '調度台', t: '定版異動追蹤夾頁與線上查詢', src: ctx.draftVer(), head: ['勤務格', '異動內容'], emptyMsg: '目前尚無定版後異動。' }, twoColItems(ctx, diffRows, g, Math.round(60 * g.f)))
+      { id: 'toc', u: '人力資源處', t: '目錄', src: '', isToc: true, note: false, cols: [], items: [] },
+      Object.assign({ id: 'ch1', u: '人力資源處', t: '天達堂服務工作彙總表', src: `${sum.n} 個開班與活動日` }, sum),
+      Object.assign({ id: 'ch2', u: '服務組', t: '天達堂服務組工作安排', src: `${of((s) => s.cat === '服務').length} 場服務 · ${of((s) => s.cat === '環境整理').length} 場環境整理` }, serviceItems(ctx, of((s) => s.cat === '服務' || s.cat === '環境整理'), g)),
+      Object.assign({ id: 'ch3', u: '壇務處', t: '天達堂禮節辦道工作安排', src: `${new Set(rit.map((s) => s.d)).size} 場`, hint: '一場一卡，依各隊負責角色列名' }, ritualItems(ctx, rit, g)),
+      Object.assign({ id: 'ch4', u: '輪值組', t: '忠恕道院輪值表', src: `${of((s) => s.cat.startsWith('忠恕')).length} 場` }, zhongshuItems(ctx, of(jz), g)),
+      Object.assign({ id: 'ch5', u: '交通處', t: '天達交通隊與道院交通輪值', src: `${of((s) => s.cat === '交通').length} 場` }, trafficItems(ctx, of((s) => s.cat === '交通'), g)),
+      Object.assign({ id: 'ch6', u: '廚務組／各區', t: '會館輪廚、大典前晚與協辦', src: `${of(misc).length} 場` }, miscItems(ctx, of(misc), g)),
+      Object.assign({ id: 'ch7', u: '服務組', t: '天達堂服務組分組名單', src: `${srvGms.length} 組` }, groupChapterItems(ctx, g, srvGms, 'srv')),
+      Object.assign({ id: 'ch8', u: '廚務組', t: '天達堂廚務組分組名單', src: `${kGms.length} 組` }, groupChapterItems(ctx, g, kGms, 'cook'))
     ];
   }
 
   function qrUrl() {
     return typeof location !== 'undefined' && location.origin && location.origin !== 'null' ? location.origin + location.pathname : '';
   }
-  const QR_TAIL_H = 34;
 
   function buildA5Chapters(ctx) {
     const g = printGeo();
     const defs = chapterDefs(ctx, g);
     const basePage = Math.max(1, parseInt(CUI.a5.startPage, 10) || 48);
     const checked = defs.filter((d) => !!CUI.a5.chapters[d.id]);
-    const lastId = checked.length ? checked[checked.length - 1].id : '';
-    const tail = CUI.a5.qr && qrUrl() ? QR_TAIL_H : 0;
-    // 第一輪：先分頁（目錄的列數固定，頁碼文字不影響高度）
-    const tocTitle = (d) => `${d.t}（${d.u}）`;
-    const tocItemsFor = (ranges) => checked.map((d) => ({ kind: 'tr', h: Math.max(estLines(tocTitle(d), g.W - 30 * g.f, g), 1) * g.lh + g.pad, ranges, d }));
+    // 第一輪：先分頁（目錄的列數固定，頁碼文字不影響高度）；QR 碼改印在封底（modBackHtml），不再接在最後一章
     let cur = basePage;
     const out = defs.map((d) => {
       const isChecked = !!CUI.a5.chapters[d.id];
       if (!isChecked) return Object.assign(d, { checked: false, pgCount: 0, pRange: '不印', startP: 0, pages: [] });
       let def = d;
-      if (d.isToc) def = Object.assign({}, d, { cols: [g.W - 30 * g.f, 30 * g.f], head: ['章節（負責單位）', '頁碼'], items: tocItemsFor(null) });
-      const pages = paginate(g, Object.assign({ note: CUI.a5.chNote }, def), d.id === lastId ? tail : 0);
+      if (d.isToc) def = Object.assign({}, d, { cols: [], head: null, items: modTocItems(g, checked), note: false });
+      const pages = paginate(g, Object.assign({ note: CUI.a5.chNote }, def), 0);
       const startP = cur;
       cur += pages.length;
       return Object.assign(d, { checked: true, pgCount: pages.length, startP, pages, pRange: pages.length === 1 ? `${startP}` : `${startP}–${startP + pages.length - 1}` });
     });
     // 第二輪：目錄內容（實際頁碼）
     const toc = out.find((c) => c.isToc && c.checked);
-    if (toc) {
-      const { esc } = ctx;
-      toc.pages = toc.pages.map((pg) => ({
-        tail: pg.tail,
-        items: pg.items.map((it) => it.d ? { kind: 'tr', h: it.h, html: `<tr><td>${esc(tocTitle(it.d))}</td><td class="num">第 ${esc(out.find((c) => c.id === it.d.id).pRange)} 頁</td></tr>` } : it)
-      }));
-    }
+    if (toc) toc.pages = toc.pages.map((pg) => ({ tail: false, items: pg.items.map((it) => Object.assign({}, it, { html: modTocHtml(ctx, it, out) })) }));
     return out;
   }
 
@@ -3203,25 +3174,464 @@
     }
   </style>`;
 
-  function renderPagesHtml(ctx, g, def, pages, startNo, rangeText, totalLabel) {
+
+  /* ================================================================
+   * v27 優化版 A4 手冊版型（CUI.a5.layout === 'modern'，預設）
+   * 依 Claude Design 版型比較稿「版型 B」：頁首（手冊名＋章名）、頁緣章節色標（奇數頁在右、偶數頁在左）、
+   * 外側頁碼、封面、分群目錄＋「三步驟查到自己的班」、禮節一場一卡（依負責角色）、忠恕依輪次分段、
+   * 固定組別雙欄卡片、表格只留橫線並以月份分隔。紙張固定 A4，@page tdBook 邊界 0，頁內自留邊界。
+   * 分頁仍用同一套 paginate（高度估算偏保守），頁碼與目錄來自同一份分頁結果。
+   * ================================================================ */
+  const MOD_DOT = { '廚務': '#C9822B', '服務': '#1F5C4A', '環境整理': '#3E7D62', '禮節': '#7A4E2D', '忠恕': '#2D5577', '會館輪廚': '#2D5577', '交通': '#4B6A8A' };
+  const modDot = (cat) => MOD_DOT[String(cat || '').startsWith('忠恕') ? '忠恕' : cat] || '#8A8578';
+  const chNo = (id) => { const m = /^ch(\d+)$/.exec(String(id || '')); return m ? +m[1] : 0; };
+  const TOC_GROUPS = [
+    ['班程與服務', ['ch1', 'ch2']], ['辦道與禮節', ['ch3']],
+    ['道院與外部輪值', ['ch4', 'ch5', 'ch6']], ['分組名單', ['ch7', 'ch8']]
+  ];
+  const byDate = (a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
+  const uniq = (arr) => [...new Set(arr.filter((x) => x != null && x !== ''))];
+  const SUM_CATS = ['廚務', '服務', '洗碗', '禮節', '交通'];
+  const LOC_TXT = { '道院': '忠恕道院', '會館': '忠恕會館', '德光': '萬里德光' };
+  const groupsOfCat = (ctx, cat) => ctx.BASE.groupsMeta.filter((gm) => gm.cat === cat);
+  const plusTxt = (t) => String(t || '').replace(/\+/g, '＋');
+  const pName = (ctx, p) => (p ? fmtPrintName(p.n, CUI.a5.twoCharSpace) : '');
+
+  /** 該日的班程名稱：行事曆活動名 ＞ 天達堂廚務的活動名 ＞ 其他勤務的活動名 */
+  function actOfDate(ctx, d) {
+    const a = ((ctx.BASE.days || {})[d] || {}).act;
+    if (a) return a;
+    const xs = ctx.M.slots.filter((s) => !s.cancel && s.d === d);
+    const k = xs.find((s) => s.cat === '廚務' && s.label && s.label !== s.cat);
+    const o = xs.find((s) => s.label && !SUM_CATS.includes(s.label) && !/^(禮節辦道|天達交通隊)$/.test(s.label));
+    return (k && k.label) || (o && o.label) || '';
+  }
+  /** 彙總表色點：明理＋心靈成長／明理班／法會·活動 */
+  function actKind(act) { return /明理/.test(act) && /心靈/.test(act) ? 'h' : /明理/.test(act) ? 'm' : 'e'; }
+  const ACT_DOT = { m: ['#1F5C4A', '50%'], h: ['#C9822B', '50%'], e: ['#4B6A8A', '.4mm'] };
+  const dotHtml = (k) => (CUI.a5.catColor ? `<span class="dot" style="background:${ACT_DOT[k][0]};border-radius:${ACT_DOT[k][1]}"></span>` : '');
+
+  /** 依日期勤務的名單（含負責角色、小組長排最前、排人狀態） */
+  function slotNames(ctx, s) {
+    const { E, M } = ctx;
+    if (!s) return '';
+    const twoSp = CUI.a5.twoCharSpace;
+    const pids = (M.asg[s.id] ? M.asg[s.id].p : []).slice();
+    const parts = pids.map((pid) => ({ t: fmtPrintName((M.pById[pid] || {}).n || pid, twoSp) + roleSuffix(ctx, s, pid) }));
+    parts.sort((a, b) => (/小組長/.test(b.t) ? 1 : 0) - (/小組長/.test(a.t) ? 1 : 0));
+    const t = parts.map((x) => x.t).join('、'), h = E.holdOf(s);
+    return h ? `${t || ''}（${E.holdLabel(h)}）` : (t || '（待補）');
+  }
+  /** 固定組別的成員（組長排最前、含負責角色） */
+  function groupNames(ctx, gk, opt) {
+    const { E, M } = ctx;
+    const pids = ((E.getState().groups || {})[gk] || []).filter((id) => M.pById[id]);
+    const lead = ctx.groupLead ? ctx.groupLead(gk) : null;
+    const rest = pids.filter((id) => !(lead && lead.id === +id));
+    const names = rest.map((id) => pName(ctx, M.pById[id]) + (opt && opt.noRole ? '' : roleSuffix(ctx, { groupKey: gk }, id)));
+    return { pids, lead, names: names.join('、') };
+  }
+
+  /** 目錄：分群標題＋每章一列＋封底＋三步驟說明；頁碼在第二輪填入 */
+  function modTocItems(g, checked) {
+    const items = [];
+    const rowH = (t) => estLines(t, g.W - 62, g) * g.lh + 3.6;
+    for (const [name, chs] of TOC_GROUPS) {
+      const ds = checked.filter((d) => chs.includes(d.id));
+      if (!ds.length) continue;
+      items.push({ kind: 'p', h: 8.5, keepNext: true, html: `<div class="m-tocg">${name}</div>` });
+      for (const d of ds) items.push({ kind: 'p', h: rowH(d.t), d });
+    }
+    const rest = checked.filter((d) => !d.isToc && !TOC_GROUPS.some(([, c]) => c.includes(d.id)));
+    for (const d of rest) items.push({ kind: 'p', h: rowH(d.t), d });
+    if (CUI.a5.qr) {
+      items.push({ kind: 'p', h: 8.5, keepNext: true, html: '<div class="m-tocg">線上查詢</div>' });
+      items.push({ kind: 'p', h: rowH('天達輪值表 App（個人查詢、定版後異動）'), back: true });
+    }
+    items.push({ kind: 'p', h: g.large ? 44 : 34, steps: true });
+    return items;
+  }
+  function modTocHtml(ctx, it, chapters) {
     const { esc } = ctx;
-    const tailHtml = () => {
-      const url = qrUrl();
-      const pub = (ctx.D().meta || {}).published;
-      const qrChk = QRGen.check(url);
-      const qrHtml = qrChk.ok ? QRGen.toSvg(url, 96, '線上即時班表查詢 QR 碼')
-        : `<div class="qr-svg qr-over small" role="alert" style="display:flex;align-items:center;justify-content:center;text-align:center;padding:2mm;box-sizing:border-box">網址過長（${qrChk.bytes} 位元組，上限 ${qrChk.max}），無法產生 QR 碼，請縮短網址</div>`;
-      return `<div class="qr-box">${qrHtml}
-        <div>
-          <div style="font-weight:700">線上即時班表查詢</div>
-          <div class="small muted">掃描 QR 碼進入天達排班協作系統，可依姓名查詢最新調動與代班資訊。</div>
-          <div class="small num muted">${esc(CUI.a5.printDate)} · ${esc(pub ? pub.version : ctx.draftVer())}</div>
-        </div></div>`;
+    const pr = (id) => { const c = chapters.find((x) => x.id === id); return c && c.checked ? c.pRange : ''; };
+    const row = (n, t, u, p) => `<div class="m-tocr"><span class="m-tocn">${esc(n)}</span><span class="m-toct">${esc(t)}</span><span class="m-tocu">${esc(u)}</span><span class="m-tocp">${esc(p)}</span></div>`;
+    if (it.d) return row(String(chNo(it.d.id) || ''), it.d.t, it.d.u || '', pr(it.d.id) || '—');
+    if (it.back) return row('—', '天達輪值表 App（個人查詢、定版後異動）', '人力資源處', '封底');
+    if (it.steps) {
+      const p = (id) => (pr(id) ? `（p.${esc(pr(id))}）` : '');
+      return `<div class="m-box m-steps"><div class="m-steps-t">三步驟查到自己的班</div><div class="m-steps-g">
+        <div><b>1　找組別</b><br>在第 7、8 章分組名單${p('ch7')}找到自己的服務組或廚務組。</div>
+        <div><b>2　對日期</b><br>到第 1 章彙總表${p('ch1')}，看「廚務／服務」欄出現自己組別的日子。</div>
+        <div><b>3　看細節</b><br>禮節角色、道院輪值、交通與協辦另有名單，見第 3–6 章。</div>
+      </div></div>`;
+    }
+    return it.html || '';
+  }
+
+  /** 章末說明框（文字以 8.8pt 估行數） */
+  function boxItem(ctx, g, html, plain) {
+    const small = Object.assign({}, g, { cw: g.cw * 0.9 });
+    return { kind: 'p', h: estLines(plain, g.W - 8, small) * g.lh * 0.92 + 8, html: `<div class="m-box m-small">${html}</div>` };
+  }
+  function tipsItem(g) {
+    return {
+      kind: 'p', h: g.large ? 26 : 21, html: `<div class="m-tips">
+      <div class="m-box m-small"><b class="m-green">事前</b><br>向服務組長了解服務範圍及內容。</div>
+      <div class="m-box m-small"><b class="m-green">服務日 7 天前</b><br>確認組員出席，回覆人資處服務組長。</div>
+      <div class="m-box m-small"><b class="m-green">無法前往</b><br>於同區內自行調班，並回報受影響的小組長。</div></div>`
     };
+  }
+
+  /** 第 1 章 服務工作彙總表：天達堂一個開班／活動日一列 */
+  function summaryItems(ctx, live, g) {
+    const { E, esc } = ctx;
+    const lunar = CUI.a5.lunar, f = g.f;
+    const byD = new Map();
+    for (const s of live.filter((x) => x.loc === '天達堂' && SUM_CATS.includes(x.cat)).sort(byDate)) {
+      if (!byD.has(s.d)) byD.set(s.d, []);
+      byD.get(s.d).push(s);
+    }
+    const wD = 22 * f, wL = lunar ? 21 * f : 0, wK = 14 * f, wS = 10 * f, wX = 18 * f, wJ = 14 * f, wT = 9 * f;
+    const wC = Math.max(28, g.W - wD - wL - wK - wS - wX - wJ - wT);
+    const cols = [wD].concat(lunar ? [wL] : [], [wC, wK, wS, wX, wJ, wT]);
+    const head = ['國曆'].concat(lunar ? ['農曆'] : [], ['班程', '廚務', '服務', '洗碗', '禮節', '交通']);
+    const items = [];
+    if (CUI.a5.catColor) items.push({ kind: 'p', h: 6.5, html: `<div class="m-legend"><span>${dotHtml('m')}明理班</span><span>${dotHtml('h')}明理班＋心靈成長班</span><span>${dotHtml('e')}法會・活動</span></div>` });
+    let prevM = '';
+    for (const [d, xs] of byD) {
+      const grp = (cat) => uniq(xs.filter((s) => s.cat === cat).map((s) => s.grp || s.area));
+      const k = grp('廚務').join('、'), sv = grp('服務').join('、'), x = grp('洗碗').map(plusTxt).join('、'), j = grp('禮節').join('、');
+      const t = xs.some((s) => s.cat === '交通' && s.groupKey === 'tr_天達交通隊') ? '●' : '';
+      const act = actOfDate(ctx, d);
+      const curM = d.slice(0, 7), mfirst = !!(prevM && curM !== prevM);
+      prevM = curM;
+      const dateTxt = `${E.fmtD(d)} ${E.WD[xs[0].wd]}`;
+      const lines = Math.max(estLines(act, wC, g), estLines(k, wK, g), estLines(x, wX, g), estLines(j, wJ, g), estLines(dateTxt, wD, g));
+      items.push({
+        kind: 'tr', h: lines * g.lh + g.pad,
+        html: `<tr${mfirst ? ' class="mfirst"' : ''}><td class="num"><b>${esc(E.fmtD(d))}</b> <span class="m-mute">${esc(E.WD[xs[0].wd])}</span></td>${lunar ? `<td class="m-mute">${esc(fmtLunar(d))}</td>` : ''}<td>${dotHtml(actKind(act))}${esc(act)}</td><td><b>${esc(k)}</b></td><td><b class="m-green">${esc(sv)}</b></td><td>${esc(x)}</td><td>${esc(j)}</td><td>${t}</td></tr>`
+      });
+    }
+    const note1 = '廚務欄為廚務組號、服務欄為服務組字母（名單見第 7、8 章）；禮節欄為禮節隊（角色見第 3 章）；交通「●」表示天達交通隊出勤（第 5 章）。';
+    const note2 = '本表只列天達堂例行開班與堂內活動；週六環境整理見第 2 章，道院輪值與協辦見第 4、6 章。';
+    items.push(boxItem(ctx, g, `<b class="m-green">怎麼看</b>　${esc(note1)}<br>${esc(note2)}`, '怎麼看　' + note1 + note2));
+    return { cols, head, items, n: byD.size };
+  }
+
+  /** 第 2 章 服務組工作安排：開班前一日環境整理＋當日服務同列 */
+  function serviceItems(ctx, slots, g) {
+    const { E, esc } = ctx;
+    const f = g.f;
+    const dn = (d) => Date.parse(d + 'T00:00:00Z') / 86400000;
+    const srv = slots.filter((s) => s.cat === '服務'), env = slots.filter((s) => s.cat === '環境整理');
+    const used = new Set();
+    const rows = srv.map((s) => {
+      const e = env.find((x) => !used.has(x.id) && dn(s.d) - dn(x.d) >= 1 && dn(s.d) - dn(x.d) <= 2);
+      if (e) used.add(e.id);
+      return { d: s.d, s, e };
+    });
+    for (const e of env) if (!used.has(e.id)) rows.push({ d: e.d, s: null, e });
+    rows.sort(byDate);
+    let cols = [23 * f, 15 * f, 20 * f, 22 * f, 20 * f, 22 * f];
+    const fixedW = cols.reduce((a, b) => a + b, 0), minLast = 30;
+    if (fixedW > g.W - minLast) cols = cols.map((w) => w * (g.W - minLast) / fixedW); // 大字版：等比縮窄，班程欄至少 30mm、總寬不超過版心
+    cols.push(g.W - cols.reduce((a, b) => a + b, 0));
+    const head = ['開班日', '週六', '環境整理', '組長', '週日服務', '組長', '班程'];
+    const grpTxt = (x) => (x ? `${x.grp || ''} ${x.area || ''}`.trim() : '—');
+    const leadTxt = (x) => {
+      if (!x) return '';
+      const ld = x.groupKey && ctx.groupLead ? ctx.groupLead(x.groupKey) : null, h = E.holdOf(x);
+      return (ld ? pName(ctx, ld) : '—') + (h ? `（${E.holdLabel(h)}）` : '');
+    };
+    let prevM = '';
+    const items = rows.map((r) => {
+      const d = r.s ? r.s.d : r.e.d;
+      const curM = d.slice(0, 7), mfirst = !!(prevM && curM !== prevM);
+      prevM = curM;
+      const act = r.s ? actOfDate(ctx, r.s.d) : '';
+      const lines = Math.max(estLines(act, cols[6], g), estLines(leadTxt(r.e), cols[3], g), estLines(leadTxt(r.s), cols[5], g), 1);
+      const wd = (x) => (x ? E.WD[x.wd] : '');
+      return {
+        kind: 'tr', h: lines * g.lh + g.pad,
+        html: `<tr${mfirst ? ' class="mfirst"' : ''}><td class="num"><b>${esc(E.fmtD(d))}</b> <span class="m-mute">${esc(r.s ? wd(r.s) : wd(r.e))}</span></td><td class="m-sat m-mute">${r.e ? esc(E.fmtD(r.e.d)) : '—'}</td><td class="m-sat"><b class="m-green">${esc(r.e ? r.e.grp || '' : '')}</b> ${esc(r.e ? r.e.area || '' : '')}</td><td class="m-sat">${esc(leadTxt(r.e))}</td><td>${r.s ? `<b class="m-green">${esc(r.s.grp || '')}</b> ${esc(r.s.area || '')}` : '—'}</td><td>${esc(leadTxt(r.s))}</td><td class="m-mute">${esc(act)}</td></tr>`
+      };
+    });
+    void grpTxt;
+    items.push(tipsItem(g));
+    return { cols, head, items };
+  }
+
+  /** 第 3 章 禮節辦道：一場一卡（同日多隊合併），右欄依負責角色分格 */
+  function ritualItems(ctx, slots, g) {
+    const { E, M, esc } = ctx;
+    const TR = window.TDRoles;
+    const rlist = TR && TR.GROUP_ROLES && TR.GROUP_ROLES['禮節'] ? TR.GROUP_ROLES['禮節'].list : [];
+    const order0 = rlist.map((x) => x[0]);
+    const subIdx = (base, sub) => { const r = rlist.find((x) => x[0] === base); const i = r && r[1] ? r[1].indexOf(sub) : -1; return i < 0 ? 99 : i; };
+    const SPAN2 = new Set(['請壇禮', '辦道禮', '燒香禮']);
+    const lunar = CUI.a5.lunar;
+    const rightW = g.W - 26 - 5, colW = (rightW - 9) / 4, LBL = 3.6;
+    const small = Object.assign({}, g, { cw: 2.9 });
+    const byD = new Map();
+    for (const s of slots) { if (!byD.has(s.d)) byD.set(s.d, []); byD.get(s.d).push(s); }
+    const items = [];
+    for (const [d, ss] of byD) {
+      const gks = uniq(ss.map((s) => s.groupKey));
+      const gms = gks.map((gk) => gmOf(ctx, gk)).filter(Boolean);
+      const team = ss.every((s) => /^基新/.test(s.grp || '')) ? `基新隊（${uniq(ss.map((s) => s.area)).join('＋')}）`
+        : gms.length ? gms.map((x) => x.name).join('＋') : uniq(ss.map((s) => `${s.area || ''} ${s.grp || ''}`.trim())).join('＋');
+      const leads = uniq(gks.map((gk) => (ctx.groupLead ? ctx.groupLead(gk) : null)).filter(Boolean).map((p) => pName(ctx, p)));
+      const leadIds = new Set(gks.map((gk) => (ctx.groupLead ? ctx.groupLead(gk) : null)).filter(Boolean).map((p) => p.id));
+      const buckets = {}, others = [], seen = new Set();
+      for (const gk of gks) {
+        const pids = ((E.getState().groups || {})[gk] || []).filter((id) => M.pById[id]);
+        const roles = TR ? TR.rolesFromMeta((ctx.D().groupMeta || {})[gk] || {}, pids) : {};
+        for (const pid of pids) {
+          if (seen.has(+pid)) continue;
+          seen.add(+pid);
+          const nm = pName(ctx, M.pById[pid]);
+          const rs = TR ? TR.splitRoles(roles[+pid] || '') : [];
+          if (!rs.length) { if (!leadIds.has(+pid)) others.push(nm); continue; }
+          for (const r of rs) {
+            const base = TR.roleBase(r), sub = (/\((.*)\)$/.exec(r) || [])[1] || '';
+            (buckets[base] = buckets[base] || []).push({ n: nm, sub });
+          }
+        }
+      }
+      for (const s of ss.filter((x) => !x.groupKey)) for (const pid of (M.asg[s.id] ? M.asg[s.id].p : [])) if (!seen.has(+pid)) { seen.add(+pid); others.push(pName(ctx, M.pById[pid]) || String(pid)); }
+      const cells = [];
+      for (const b of order0.concat(Object.keys(buckets).filter((x) => !order0.includes(x)))) {
+        if (!buckets[b]) continue;
+        const wide = b === '獻供人員';
+        buckets[b].sort((x, y) => subIdx(b, x.sub) - subIdx(b, y.sub));
+        const txt = buckets[b].map((x) => (x.sub ? (wide ? `${x.sub} ${x.n}` : `${x.n}(${x.sub})`) : x.n)).join(wide ? ' · ' : '、');
+        cells.push({ b: b === '填表/掛號' ? '填表／掛號' : b === '獻供人員' ? '獻供' : b, txt, span: wide ? 4 : SPAN2.has(b) && buckets[b].length > 1 ? 2 : 1 });
+      }
+      if (others.length) cells.push({ b: Object.keys(buckets).length ? '組員' : '組員（尚未設定負責角色）', txt: others.join('、'), span: 4 });
+      const holds = uniq(ss.map((s) => E.holdOf(s)).filter(Boolean).map((h) => E.holdLabel(h)));
+      if (holds.length) cells.push({ b: '排人狀態', txt: holds.join('、'), span: 4 });
+      if (!cells.length) cells.push({ b: '名單', txt: '（尚未設定組員）', span: 4 });
+      let rowsH = 0, used = 0, rowMax = 0;
+      for (const c of cells) {
+        if (used + c.span > 4) { rowsH += rowMax + 1.5; used = 0; rowMax = 0; }
+        rowMax = Math.max(rowMax, LBL + estLines(c.txt, colW * c.span + 3 * (c.span - 1), g) * g.lh);
+        used += c.span;
+      }
+      rowsH += rowMax;
+      const act = actOfDate(ctx, d);
+      const sub = `${E.WD[ss[0].wd]}${lunar ? ' · ' + fmtLunar(d) : ''}`;
+      const leftH = 8 + 4 + estLines(team, 21, small) * 4.6 + (leads.length ? 8.5 : 0) + (act ? estLines(act, 21, small) * 3.5 + 1.5 : 0) + 4;
+      items.push({
+        kind: 'p', h: Math.max(leftH, rowsH * (g.large ? 1.12 : 1.06) + 5) + 3.5,
+        html: `<div class="m-card"><div class="m-card-l"><div class="m-card-d">${esc(E.fmtD(d))}</div><div class="m-card-w">${esc(sub)}</div><div class="m-card-a">${esc(team)}</div>${leads.length ? `<div class="m-card-k">組長</div><div class="m-card-n">${esc(leads.join('、'))}</div>` : ''}${act ? `<div class="m-card-e">${esc(act)}</div>` : ''}</div><div class="m-card-r">${cells.map((c) => `<div style="grid-column:span ${c.span}"><div class="m-lb">${esc(c.b)}</div><div>${esc(c.txt)}</div></div>`).join('')}</div></div>`
+      });
+    }
+    return { cols: [], head: null, items };
+  }
+
+  /** 第 4 章 忠恕道院：依日期分輪（相隔超過 3 天換一輪）；週末一張卡、平日一列；章末每日最少人數 */
+  function zhongshuItems(ctx, slots, g) {
+    const { E, esc } = ctx;
+    const lunar = CUI.a5.lunar, f = g.f;
+    const rounds = [];
+    let cur = null, last = 0;
+    for (const s of slots) {
+      const t = Date.parse(s.d + 'T00:00:00Z');
+      if (!cur || t - last > 3 * 86400000) { cur = []; rounds.push(cur); }
+      cur.push(s); last = t;
+    }
+    const wDate = 19 * f, wLun = lunar ? 19 * f : 0, wArea = 14 * f, wK = 16 * f;
+    const wNames = g.W - wDate - wLun - wArea - wK - 6;
+    const items = [];
+    rounds.forEach((rs, i) => {
+      const a = rs[0], b = rs[rs.length - 1];
+      const rng = a.d === b.d ? `${E.fmtD(a.d)}（${E.WD[a.wd]}）` : `${E.fmtD(a.d)}（${E.WD[a.wd]}）– ${E.fmtD(b.d)}（${E.WD[b.wd]}）`;
+      const lun = lunar ? (a.d === b.d ? `農曆 ${fmtLunar(a.d)}` : `農曆 ${fmtLunar(a.d)}–${fmtLunar(b.d)}`) : '';
+      items.push({ kind: 'p', h: 10, keepNext: true, html: `<div class="m-round m-round-u"><b>第 ${i + 1} 輪</b><span>${esc(rng)}</span><span class="m-mute">${esc(lun)}</span></div>` });
+      const byD = new Map();
+      for (const s of rs) { if (!byD.has(s.d)) byD.set(s.d, []); byD.get(s.d).push(s); }
+      for (const [d, ss] of byD) {
+        const zs = ss.filter((s) => s.cat.startsWith('忠恕'));
+        const k = uniq(ss.filter((s) => s.cat === '廚務').map((s) => s.grp || s.area)).join('、');
+        const list = zs.length ? zs : [null];
+        list.forEach((z, zi) => {
+          const kk = zi === 0 ? k : '';
+          const names = z ? slotNames(ctx, z) : '';
+          const area = z ? (z.area || '') : '';
+          const wd = E.WD[(z || ss[0]).wd];
+          const weekend = z && (z.cat !== '忠恕平日');
+          if (weekend) {
+            items.push({
+              kind: 'p', h: 7 + estLines(names, g.W - 6, g) * g.lh + 5,
+              html: `<div class="m-zcard"><div class="m-zh"><b>${esc(E.fmtD(d))} ${esc(wd)}</b><b>${esc(area)}</b><span class="m-mute">${esc(z.label || z.cat)}</span><span style="flex:1"></span>${kk ? `<span class="m-mute">廚 <b class="m-ink">${esc(kk)}</b></span>` : ''}</div><div class="m-zb">${esc(names)}</div></div>`
+            });
+          } else {
+            items.push({
+              kind: 'p', h: estLines(names || '—', wNames, g) * g.lh + 2.8,
+              html: `<div class="m-zrow"><span style="width:${wDate}mm"><b>${esc(E.fmtD(d))}</b> <span class="m-mute">${esc(wd)}</span></span>${lunar ? `<span class="m-mute" style="width:${wLun}mm">${esc(fmtLunar(d))}</span>` : ''}<span style="width:${wArea}mm"><b>${esc(area)}</b></span><span class="m-zn">${esc(names || (z ? '' : '（僅廚務）'))}</span><span class="m-mute" style="width:${wK}mm;text-align:right">${kk ? `廚 <b class="m-ink">${esc(kk)}</b>` : ''}</span></div>`
+            });
+          }
+        });
+      }
+    });
+    items.push({
+      kind: 'p', h: g.large ? 50 : 40, html: `<div class="m-mintbl"><div class="m-mint-t">每日最少人數（請小組長事先分配每人工作）</div>
+      <table><thead><tr><th></th><th>服務台*</th><th>導覽*</th><th>佛堂</th><th>寶塔</th><th>廁所</th><th>外圍</th><th>接駁</th><th>廚房</th><th>合計</th></tr></thead>
+      <tbody><tr><td>週一～五</td><td>1</td><td>–</td><td>1</td><td>–</td><td>3</td><td>–</td><td>–</td><td>3</td><td><b>8</b></td></tr>
+      <tr><td>週六</td><td>1</td><td>1</td><td>4</td><td>4</td><td>3</td><td>8</td><td>1</td><td>5</td><td><b>30</b></td></tr>
+      <tr><td>週日</td><td>2</td><td>1</td><td>4</td><td>4</td><td>–</td><td>–</td><td>1</td><td>5</td><td><b>16</b></td></tr></tbody></table>
+      <div class="m-small m-mute">* 穿制服；其餘為清潔工作，可穿方便工作的服裝。臨時無法服務請與同區道親調班，並回報小組長。輪值日 7 天前確認組員出席。</div></div>`
+    });
+    return { cols: [], head: null, items };
+  }
+
+  /** 第 5 章 交通：天達交通隊（班底一次＋出勤日）；道院交通與其他交通（每場名單） */
+  function trafficItems(ctx, slots, g) {
+    const { E, esc } = ctx;
+    const td = slots.filter((s) => s.groupKey === 'tr_天達交通隊'), other = slots.filter((s) => s.groupKey !== 'tr_天達交通隊');
+    const items = [];
+    if (td.length) {
+      items.push({ kind: 'p', h: 10, keepNext: true, html: `<div class="m-round m-round-u"><b>天達交通隊</b><span class="m-mute">天達堂開班日 · 全年 ${td.length} 次</span></div>` });
+      const gn = groupNames(ctx, 'tr_天達交通隊');
+      const roster = `${gn.lead ? `組長 ${pName(ctx, gn.lead)}、` : ''}${gn.names}`;
+      items.push({ kind: 'p', h: estLines('固定班底 ' + roster, g.W - 6, g) * g.lh + 6, keepNext: true, html: `<div class="m-zcard"><b class="m-green">固定班底 ${gn.pids.length} 人</b>　${esc(roster || '（尚未設定組員）')}</div>` });
+      for (let i = 0; i < td.length; i += 5) {
+        const row = td.slice(i, i + 5);
+        items.push({ kind: 'p', h: g.large ? 14 : 12, html: `<div class="m-chips">${row.map((s) => { const h = E.holdOf(s); return `<div class="m-chip"><b>${esc(E.fmtD(s.d))}</b> <span class="m-mute">${esc(E.WD[s.wd])}</span><div class="m-chip-a">${esc(h ? E.holdLabel(h) : actOfDate(ctx, s.d))}</div></div>`; }).join('')}</div>` });
+      }
+      items.push({ kind: 'p', h: 7, html: '<div class="m-small m-mute">當日缺額由同隊互相調班；定版後的請假與代班請走輪值表 App。</div>' });
+    }
+    if (other.length) {
+      const wNames = g.W - 22 - 50 - 4;
+      items.push({ kind: 'p', h: 12, keepNext: true, html: `<div class="m-round m-round-u" style="padding-top:5mm"><b>道院與其他交通</b><span class="m-mute">全年 ${other.length} 次</span></div>` });
+      for (const s of other) {
+        let names;
+        if (s.groupKey) { const gn = groupNames(ctx, s.groupKey); names = gn.pids.length ? `${gn.lead ? pName(ctx, gn.lead) + '(組長)、' : ''}${gn.names}` : '（名單待補）'; const h = E.holdOf(s); if (h) names += `（${E.holdLabel(h)}）`; }
+        else names = slotNames(ctx, s);
+        items.push({
+          kind: 'p', h: estLines(names, wNames, g) * g.lh + 2.8,
+          html: `<div class="m-zrow"><span style="width:22mm"><b>${esc(E.fmtD(s.d))}</b> <span class="m-mute">${esc(E.WD[s.wd])}</span></span><span style="width:50mm">${esc(s.label || s.grp || '')}</span><span class="m-zn">${esc(names)}</span></div>`
+        });
+      }
+    }
+    return { cols: [], head: null, items };
+  }
+
+  /** 第 6 章 會館輪廚、大典前晚、協辦（與其他未歸章的勤務）：同日同項目的多區合併一列 */
+  function miscItems(ctx, slots, g) {
+    const { E, esc } = ctx;
+    const f = g.f;
+    const cols = [24 * f, 0, 22 * f, 46 * f];
+    cols[1] = Math.max(30, g.W - cols[0] - cols[2] - cols[3]);
+    const head = ['日期', '項目', '地點', '負責'];
+    const SECS = [['會館輪廚', '忠恕會館輪廚'], ['大典前晚', '大典前晚'], ['協辦', '跨單位協辦']];
+    const items = [];
+    const secOf = (s) => (SECS.some(([c]) => c === s.cat) ? s.cat : '其他');
+    for (const [cat, name] of SECS.concat([['其他', '其他勤務']])) {
+      const ss = slots.filter((s) => secOf(s) === cat);
+      if (!ss.length) continue;
+      const rows = new Map();
+      for (const s of ss) { const key = `${s.d}|${s.label || s.cat}`; if (!rows.has(key)) rows.set(key, []); rows.get(key).push(s); }
+      items.push({ kind: 'p', h: items.length ? 12 : 9, keepNext: true, html: `<div class="m-round"${items.length ? ' style="padding-top:5mm"' : ''}><b>${esc(name)}</b><span class="m-mute">${rows.size} 場</span></div>` });
+      for (const xs of rows.values()) {
+        const s = xs[0];
+        const resp = xs.map((x) => {
+          if (x.groupKey) { const ld = ctx.groupLead ? ctx.groupLead(x.groupKey) : null; const gm = gmOf(ctx, x.groupKey); return `${gm ? gm.name : (x.grp || x.area)}${ld ? `（${E.isCookSlot(x) ? '主廚' : '組長'} ${pName(ctx, ld)}）` : ''}`; }
+          return x.area || '';
+        });
+        const respTxt = uniq(resp).map(plusTxt).join('＋') + (xs.some((x) => E.holdOf(x)) ? `（${uniq(xs.map((x) => E.holdOf(x)).filter(Boolean).map((h) => E.holdLabel(h))).join('、')}）` : '');
+        const item = s.label || s.cat, loc = LOC_TXT[s.loc] || s.loc || '';
+        const lines = Math.max(estLines(item, cols[1], g), estLines(respTxt, cols[3], g), 1);
+        items.push({ kind: 'tr', h: lines * g.lh + g.pad, html: `<tr><td class="num"><b>${esc(E.fmtD(s.d))}</b> <span class="m-mute">${esc(E.WD[s.wd])}</span></td><td>${esc(item)}</td><td>${esc(loc)}</td><td><b>${esc(respTxt)}</b></td></tr>` });
+      }
+    }
+    if (items.length) items.push({ kind: 'p', h: 8, html: '<div class="m-small m-mute" style="padding-top:2mm">負責區請於 7 天前確認人力；名單由各區自行安排。</div>' });
+    return { cols, head, items };
+  }
+
+  /** 第 7、8 章 分組名單：兩張卡一列（組別徽章、組長／主廚、人數、全年次數） */
+  function groupChapterItems(ctx, g, gms, kind) {
+    const { M, esc } = ctx;
+    const live = M.slots.filter((s) => !s.cancel);
+    const cardW = (g.W - 4) / 2, textW = cardW - 5 - 14;
+    const cook = kind === 'cook';
+    const cards = gms.map((gm) => {
+      const gn = groupNames(ctx, gm.id);
+      const mine = live.filter((s) => s.groupKey === gm.id);
+      const badge = String(gm.id).split('_').slice(1).join('_') || gm.short || gm.name;
+      const cnt = cook
+        ? `天達堂 ${mine.filter((s) => s.loc === '天達堂').length} · 道院 ${mine.filter((s) => s.loc === '道院').length} · 會館 ${mine.filter((s) => s.loc === '會館').length}`
+        : `全年 ${mine.length} 次`;
+      const names = gn.names || '—';
+      return {
+        h: 6 + estLines(names, textW, g) * g.lh + 4 + (cook ? 4 : 0),
+        html: `<div class="m-gcard m-gc2"><div class="m-badge${cook ? ' cook' : ''}${badge.length > 1 ? ' sm' : ''}">${esc(badge)}</div><div class="m-gcb"><div class="m-gh"><b>${esc(gm.name)}</b>${gn.lead ? `<span class="m-mute">${cook ? '主廚' : '組長'}</span><b class="${cook ? 'm-brown' : 'm-green'}">${esc(pName(ctx, gn.lead))}</b>` : ''}<span style="flex:1"></span><span class="m-mute">${gn.pids.length} 人${cook ? '' : ' · ' + esc(cnt)}</span></div><div class="m-gb">${esc(names)}</div>${cook ? `<div class="m-small m-mute">全年　${esc(cnt)}</div>` : ''}</div></div>`
+      };
+    });
+    const items = [];
+    for (let i = 0; i < cards.length; i += 2) {
+      const pair = cards.slice(i, i + 2);
+      items.push({ kind: 'p', h: Math.max(...pair.map((c) => c.h)) + 3, html: `<div class="m-gpair">${pair.map((c) => c.html).join('')}</div>` });
+    }
+    if (cook) {
+      const t = '主廚請於服務日 7 天前確認組員出席；無法前往請於同區內調班，並回報主廚。機動組支援法會與聯合活動，成員可與各組重疊。';
+      items.push(boxItem(ctx, g, `<b class="m-brown">備註</b>　${esc(t)}`, '備註　' + t));
+    } else items.push(tipsItem(g));
+    return { cols: [], head: null, items };
+  }
+
+  function modCoverHtml(ctx, chapters) {
+    const { esc } = ctx;
+    const pub = (ctx.D().meta || {}).published;
+    const c1 = chapters.find((c) => c.id === 'ch1');
+    const stats = [
+      [chapters.filter((c) => c.checked && chNo(c.id)).length, '章節'],
+      [c1 ? c1.n : 0, '開班與活動日'],
+      [groupsOfCat(ctx, '服務').length, '服務組'],
+      [groupsOfCat(ctx, '廚務').length, '廚務組']
+    ];
+    return `<div class="pg m m-cover" data-page="cover"><div class="m-cv-in">
+      <div class="m-cv-k">基礎忠恕 · 瑞周天達堂</div><div class="m-cv-bar"></div>
+      <div class="m-cv-y">中華民國一一六年度</div><div class="m-cv-t">服務手冊</div><div class="m-cv-s">歲次丁未</div>
+      <img class="m-cv-img" src="./icons/emblem.png" alt="道場徽記">
+      <div style="flex:1"></div>
+      <div class="m-cv-stats">${stats.map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join('')}</div>
+      <div class="m-cv-d">${esc(CUI.a5.printDate)} 印行 · ${esc(pub ? pub.version : ctx.draftVer())}</div>
+    </div></div>`;
+  }
+
+  /** v28 封底：線上查詢（個人班表、定版後異動、請假代班）＋ QR 碼；不編頁碼 */
+  function modBackHtml(ctx) {
+    const { esc } = ctx;
+    const url = qrUrl();
+    const pub = (ctx.D().meta || {}).published;
+    const chk = url ? QRGen.check(url) : { ok: false, bytes: 0, max: 0 };
+    const qr = !url ? '<div class="m-bk-qr m-bk-none">QR 碼<br>（線上版才會產生）</div>'
+      : chk.ok ? `<div class="m-bk-qr">${QRGen.toSvg(url, 132, '天達輪值表線上查詢 QR 碼')}</div>`
+        : `<div class="m-bk-qr m-bk-none" role="alert">網址過長（${chk.bytes} 位元組，上限 ${chk.max}），無法產生 QR 碼</div>`;
+    return `<div class="pg m m-cover m-back" data-page="back"><div class="m-cv-in m-bk-in">
+      <div class="m-cv-k" style="letter-spacing:1.4mm">人力資源處 · 線上查詢</div>
+      <div class="m-bk-t">手冊印的是定版，<br>最新異動請線上查</div>
+      <div class="m-bk-p">定版後的請假、代班與調班，只更新在天達輪值表 App，不再另印夾頁。掃描右下 QR 碼即可查詢。</div>
+      <div class="m-bk-g">
+        <div><b>我的班表</b><span>輸入姓名，列出自己全年每一場服務與全年次數。</span></div>
+        <div><b>定版後異動</b><span>哪一場換了人、改了日期，一覽異動紀錄。</span></div>
+        <div><b>請假與代班</b><span>14 天出勤確認、請假找代班，由小組長與調度台處理。</span></div>
+      </div>
+      <div style="flex:1"></div>
+      <div class="m-bk-f"><div><div class="m-bk-app">天達輪值表 App</div><div class="m-bk-url">${esc(url || '')}</div><div class="m-bk-d">基礎忠恕 · 瑞周天達堂 · ${esc(CUI.a5.printDate)} 印行 · ${esc(pub ? pub.version : ctx.draftVer())}</div></div>${qr}</div>
+    </div></div>`;
+  }
+
+  function renderModernPages(ctx, g, def, pages, startNo) {
+    const { esc } = ctx;
+    const n = chNo(def.id);
+    const pub = (ctx.D().meta || {}).published;
+    const ver = pub ? pub.version : ctx.draftVer();
+    const runR = n ? `第 ${n} 章 · ${def.t}` : def.t;
     return pages.map((pg, i) => {
       const no = startNo + i;
-      let body = '';
-      let run = [];
+      let body = '', run = [];
       const flush = () => {
         if (!run.length) return;
         const th = def.head ? `<thead><tr>${def.head.map((x) => `<th>${esc(x)}</th>`).join('')}</tr></thead>` : '';
@@ -3230,13 +3640,131 @@
       };
       for (const it of pg.items) { if (it.kind === 'tr') run.push(it.html); else { flush(); body += it.html; } }
       flush();
-      if (!pg.items.length && !pg.tail) body = '';
+      if (!def.items.length && i === 0 && def.emptyMsg) body = `<div class="m-mute">${esc(def.emptyMsg)}</div>`;
       const head = i === 0
-        ? `<div class="pg-title"><h2>${esc(def.t)}</h2><span class="num small muted">${rangeText ? `p.${esc(rangeText)} · ` : ''}${esc(def.u || '')}</span></div>${CUI.a5.chNote && def.note !== false ? `<div class="pg-note">印行日期：${esc(CUI.a5.printDate)} · 資料來源：${esc(def.src || '')}</div>` : ''}`
-        : `<div class="pg-cont">${esc(def.t)}（續）</div>`;
-      const emptyMsg = !def.items.length && i === 0 && def.emptyMsg ? `<div class="small muted">${esc(def.emptyMsg)}</div>` : '';
-      return `<div class="pg" data-page="${no}" data-ch="${esc(def.id)}" style="--h:${g.H}mm"><div class="pg-body">${head}${def.items.length ? body : (emptyMsg || body)}${pg.tail ? tailHtml() : ''}</div><div class="pg-ft">天達堂 116 年服務手冊 · ${esc(CUI.a5.printDate)} · 第 ${no} 頁${totalLabel || ''}</div></div>`;
+        ? `<div class="m-title"><div class="m-eyebrow">${n ? `第 ${n} 章 · ` : ''}${esc(def.u || '')}</div><h2>${esc(def.t)}</h2>${CUI.a5.chNote && def.note !== false ? `<div class="m-note">資料來源：${esc(def.src || '')}　·　印行：${esc(CUI.a5.printDate)}${def.hint ? `　·　${esc(def.hint)}` : ''}</div>` : ''}</div>`
+        : `<div class="m-cont">${esc(def.t)}（續）</div>`;
+      const odd = no % 2 === 1;
+      const tab = n ? `<div class="m-tab" style="top:${26 + (n - 1) * 24}mm;${odd ? 'right:0' : 'left:0'}">${n}</div>` : '';
+      return `<div class="pg m" data-page="${no}" data-ch="${esc(def.id)}"><div class="m-run"><span>瑞周天達堂 · 116 年服務手冊</span><span>${esc(runR)}</span></div><div class="pg-body">${head}${body}</div><div class="m-ft ${odd ? 'odd' : 'even'}"><span class="m-no">${no}</span><span>${esc(CUI.a5.printDate)} · ${esc(ver)}</span></div>${tab}</div>`;
     }).join('');
+  }
+
+  const MOD_CSS = `<style>
+    .print-modern .pg-wrap{overflow-x:auto;padding:4px 0}
+    .print-modern .pg.m{position:relative;box-sizing:border-box;width:210mm;height:296.7mm;padding:12mm 18mm 10mm;margin:0 auto 14px;border:1px solid #d6ddd9;border-radius:4px;background:#fff;color:#1c1c1c;font-family:"Noto Sans TC","PingFang TC","Heiti TC","Microsoft JhengHei",sans-serif;overflow:hidden;display:flex;flex-direction:column;font-size:10pt;line-height:1.45}
+    .pg.m .m-run{display:flex;justify-content:space-between;gap:6mm;font-size:8.5pt;line-height:4mm;color:#5A5A5A;border-bottom:.25mm solid #CFC8B8;padding-bottom:1.5mm;margin-bottom:3.5mm;flex:none;white-space:nowrap;overflow:hidden}
+    .pg.m .pg-body{flex:1 1 auto;min-height:0;overflow:hidden}
+    .pg.m .m-ft{display:flex;justify-content:space-between;align-items:center;font-size:8pt;color:#5A5A5A;height:5mm;margin-top:2mm;flex:none}
+    .pg.m .m-ft.odd{flex-direction:row-reverse}
+    .pg.m .m-no{font-weight:700;font-size:10pt;color:#1c1c1c}
+    .pg.m .m-tab{position:absolute;width:6mm;height:20mm;background:#1F5C4A;color:#fff;font-weight:700;font-size:9pt;display:flex;align-items:center;justify-content:center}
+    .pg.m,.pg.m *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    .pg.m .m-title{margin:0 0 3mm}
+    .pg.m .m-eyebrow{font-size:8.5pt;font-weight:700;color:#1F5C4A;letter-spacing:.3mm}
+    .pg.m .m-title h2{font-family:"Noto Serif TC","Songti TC","PMingLiU",serif;font-size:19pt;font-weight:900;margin:.5mm 0 0;line-height:1.25;border:0;padding:0}
+    .pg.m .m-note{font-size:8.5pt;color:#5A5A5A;margin-top:1mm}
+    .pg.m .m-cont{font-size:10pt;font-weight:700;color:#1F5C4A;margin:0 0 2mm}
+    .pg.m .m-mute{color:#5A5A5A}
+    .pg.m .m-green{color:#1F5C4A}
+    .pg.m table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:var(--fs);line-height:var(--lh)}
+    .pg.m th{font-size:.92em;color:#1F5C4A;text-align:left;font-weight:700;padding:.8mm 1.2mm;border:0;border-bottom:.4mm solid #1F5C4A;background:none}
+    .pg.m td{padding:.9mm 1.2mm;border:0;border-bottom:.2mm solid #DDD6C6;vertical-align:top;word-break:break-all;overflow-wrap:anywhere;background:none}
+    .pg.m tr{break-inside:avoid}
+    .pg.m td.col-area{white-space:normal !important}
+    .pg.m tr.mfirst td{border-top:.45mm solid #9DB8AC}
+    .pg.m .dot{display:inline-block;width:2.2mm;height:2.2mm;border-radius:50%;margin-right:1.2mm;vertical-align:.1mm}
+    .pg.m .m-box{background:#EAF2EE;padding:3mm 4mm}
+    .pg.m .m-tocg{font-size:8.5pt;font-weight:700;color:#1F5C4A;letter-spacing:.6mm;border-bottom:.4mm solid #1F5C4A;padding:2.6mm 0 .8mm}
+    .pg.m .m-tocr{display:flex;align-items:baseline;gap:3mm;padding:1.4mm 0;border-bottom:.2mm solid #E4DED1;font-size:var(--fs);line-height:var(--lh)}
+    .pg.m .m-tocn{width:7mm;flex:none;font-family:"Noto Serif TC","Songti TC",serif;font-size:13pt;font-weight:700;color:#1F5C4A}
+    .pg.m .m-toct{flex:1;min-width:0;font-weight:700}
+    .pg.m .m-tocu{font-size:8.5pt;color:#5A5A5A;white-space:nowrap}
+    .pg.m .m-tocp{width:16mm;flex:none;text-align:right;font-weight:700}
+    .pg.m .m-steps{margin-top:4mm}
+    .pg.m .m-steps-t{font-size:10pt;font-weight:700;color:#1F5C4A;margin-bottom:1.5mm}
+    .pg.m .m-steps-g{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4mm;font-size:8.8pt;line-height:1.5}
+    .pg.m .m-card{display:flex;border:.25mm solid #E0D9CA;margin-bottom:3mm}
+    .pg.m .m-card-l{width:26mm;flex:none;background:#EAF2EE;padding:2mm 2.5mm;box-sizing:border-box;line-height:1.35}
+    .pg.m .m-card-d{font-family:"Noto Serif TC","Songti TC",serif;font-size:17pt;font-weight:900;color:#1F5C4A;line-height:1.1}
+    .pg.m .m-card-w{font-size:7.8pt;color:#3A3A3A;line-height:1.35}
+    .pg.m .m-card-a{font-size:10.5pt;font-weight:700;margin-top:1.5mm}
+    .pg.m .m-card-k{font-size:7.5pt;color:#5A5A5A;margin-top:1.2mm}
+    .pg.m .m-card-n{font-size:9.5pt;font-weight:700}
+    .pg.m .m-card-r{flex:1;min-width:0;padding:2mm 2.5mm;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1.5mm 3mm;font-size:var(--fs);line-height:var(--lh);align-content:start;word-break:break-all}
+    .pg.m .m-lb{font-size:7.5pt;font-weight:700;color:#1F5C4A;line-height:3.6mm}
+    .pg.m .m-round{display:flex;gap:3mm;align-items:baseline;font-size:10.5pt;color:#1F5C4A;padding:3mm 0 1mm}
+    .pg.m .m-gpair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 4mm;margin-bottom:3mm}
+    .pg.m .m-gcard{border:.25mm solid #E0D9CA;padding:2mm 2.5mm}
+    .pg.m .m-gh{display:flex;gap:2mm;align-items:baseline;font-size:9.5pt;line-height:5.5mm}
+    .pg.m .m-gb{font-size:var(--fs);line-height:var(--lh);word-break:break-all}
+    .pg.m .qr-box{margin-top:4mm;display:flex;gap:4mm;align-items:center}
+    .pg.m .qr-svg{width:24mm;height:24mm;flex:none;background:#fff}
+    .pg.m-cover{padding:14mm !important}
+    .pg.m-cover .m-cv-in{height:100%;box-sizing:border-box;border:.4mm solid #1F5C4A;display:flex;flex-direction:column;align-items:center;padding:24mm 14mm 12mm;text-align:center}
+    .pg.m-cover .m-cv-k{font-size:11pt;letter-spacing:2mm;color:#1F5C4A;font-weight:700}
+    .pg.m-cover .m-cv-bar{width:13mm;height:.6mm;background:#1F5C4A;margin:6mm 0 10mm}
+    .pg.m-cover .m-cv-y{font-family:"Noto Serif TC","Songti TC",serif;font-size:20pt;font-weight:700;letter-spacing:1.5mm;color:#3A3A3A}
+    .pg.m-cover .m-cv-t{font-family:"Noto Serif TC","Songti TC",serif;font-size:58pt;font-weight:900;letter-spacing:4mm;line-height:1.25;margin-top:2mm}
+    .pg.m-cover .m-cv-s{font-family:"Noto Serif TC","Songti TC",serif;font-size:16pt;letter-spacing:3mm;color:#555;margin-top:2mm}
+    .pg.m-cover .m-cv-img{width:50mm;height:auto;margin-top:16mm}
+    .pg.m-cover .m-cv-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%;border-top:.25mm solid #CFC8B8;border-bottom:.25mm solid #CFC8B8;padding:4mm 0}
+    .pg.m-cover .m-cv-stats div{display:flex;flex-direction:column;gap:.5mm}
+    .pg.m-cover .m-cv-stats div+div{border-left:.25mm solid #CFC8B8}
+    .pg.m-cover .m-cv-stats b{font-size:18pt;color:#1F5C4A}
+    .pg.m-cover .m-cv-stats span{font-size:9pt;color:#555}
+    .pg.m-cover .m-cv-d{font-size:10pt;letter-spacing:.6mm;color:#555;margin-top:6mm}
+    .pg.m .m-small{font-size:8.8pt;line-height:1.55}
+    .pg.m .m-ink{color:#1c1c1c}
+    .pg.m .m-brown{color:#8A4B12}
+    .pg.m .m-legend{display:flex;justify-content:flex-end;gap:4mm;font-size:8.5pt;color:#3A3A3A;margin:0 0 1.5mm}
+    .pg.m td.m-sat{background:#F1F5F2}
+    .pg.m .m-tips{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3mm;margin-top:4mm}
+    .pg.m .m-card-e{font-size:7.8pt;color:#3A3A3A;margin-top:1.5mm;line-height:1.35}
+    .pg.m .m-round-u{border-bottom:.4mm solid #1F5C4A;padding-bottom:.8mm;margin-bottom:1mm}
+    .pg.m .m-zcard{border:.25mm solid #E0D9CA;padding:2mm 2.5mm;margin:1.5mm 0;font-size:var(--fs);line-height:var(--lh)}
+    .pg.m .m-zh{display:flex;gap:3mm;align-items:baseline}
+    .pg.m .m-zb{margin-top:1mm;word-break:break-all}
+    .pg.m .m-zrow{display:flex;gap:1.5mm;align-items:baseline;padding:.9mm 0;border-bottom:.2mm solid #E4DED1;font-size:var(--fs);line-height:var(--lh)}
+    .pg.m .m-zrow > span{flex:none}
+    .pg.m .m-zrow > .m-zn{flex:1 1 auto;min-width:0;word-break:break-all}
+    .pg.m .m-mintbl{margin-top:4mm}
+    .pg.m .m-mint-t{font-size:9pt;font-weight:700;color:#1F5C4A;margin-bottom:1mm}
+    .pg.m .m-mintbl table{font-size:8.8pt;line-height:4.4mm}
+    .pg.m .m-mintbl th,.pg.m .m-mintbl td{border:.2mm solid #D6CFBF;text-align:center;padding:.6mm .8mm}
+    .pg.m .m-mintbl th{background:#EAF2EE}
+    .pg.m .m-chips{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1.5mm;margin-top:1.5mm}
+    .pg.m .m-chip{border:.25mm solid #E0D9CA;padding:1mm 1.6mm;font-size:var(--fs);line-height:1.3;overflow:hidden}
+    .pg.m .m-chip-a{font-size:7.8pt;color:#5A5A5A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .pg.m .m-gc2{display:flex;gap:2.5mm}
+    .pg.m .m-gcb{flex:1;min-width:0}
+    .pg.m .m-badge{width:11mm;height:11mm;flex:none;background:#1F5C4A;color:#fff;display:flex;align-items:center;justify-content:center;font-family:"Noto Serif TC","Songti TC",serif;font-weight:900;font-size:15pt}
+    .pg.m .m-badge.cook{background:#C9822B}
+    .pg.m .m-badge.sm{font-size:9pt}
+    .pg.m-back .m-bk-in{align-items:stretch;text-align:left;padding:20mm 16mm 14mm}
+    .pg.m-back .m-bk-t{font-family:"Noto Serif TC","Songti TC",serif;font-size:28pt;font-weight:900;line-height:1.3;margin-top:4mm}
+    .pg.m-back .m-bk-p{font-size:11pt;color:#3A3A3A;line-height:1.8;margin-top:5mm}
+    .pg.m-back .m-bk-g{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3mm;margin-top:10mm}
+    .pg.m-back .m-bk-g div{border:.25mm solid #E0D9CA;padding:4mm;display:flex;flex-direction:column;gap:1.5mm}
+    .pg.m-back .m-bk-g b{font-size:11pt;color:#1F5C4A}
+    .pg.m-back .m-bk-g span{font-size:9.5pt;line-height:1.6;color:#2A2A2A}
+    .pg.m-back .m-bk-f{display:flex;align-items:flex-end;justify-content:space-between;gap:6mm;border-top:.25mm solid #CFC8B8;padding-top:6mm}
+    .pg.m-back .m-bk-app{font-family:"Noto Serif TC","Songti TC",serif;font-size:15pt;font-weight:900}
+    .pg.m-back .m-bk-url{font-size:9pt;color:#3A3A3A;margin-top:1.5mm;word-break:break-all}
+    .pg.m-back .m-bk-d{font-size:9pt;color:#5A5A5A;margin-top:3mm}
+    .pg.m-back .m-bk-qr{width:35mm;height:35mm;flex:none}
+    .pg.m-back .m-bk-qr .qr-svg{width:35mm;height:35mm}
+    .pg.m-back .m-bk-none{border:.4mm dashed #1F5C4A;display:flex;align-items:center;justify-content:center;text-align:center;font-size:9pt;color:#1F5C4A;line-height:1.5;box-sizing:border-box;padding:2mm}
+    @media print{
+      .print-modern .pg-wrap{overflow:visible;padding:0}
+      .print-modern .pg.m{page:tdBook;width:210mm;height:296.7mm !important;padding:12mm 18mm 10mm !important;margin:0 !important;border:0 !important;border-radius:0 !important;break-after:page;page-break-after:always}
+      .print-modern .pg.m-cover{padding:14mm !important}
+      .print-modern .pg-wrap > .pg.m:last-child{break-after:auto;page-break-after:auto}
+    }
+  </style>`;
+
+  function renderPagesHtml(ctx, g, def, pages, startNo) {
+    return renderModernPages(ctx, g, def, pages, startNo);
   }
 
   function renderPrintBook(ctx, chapters) {
@@ -3247,9 +3775,10 @@
     const pub = (ctx.D().meta || {}).published;
     const isDraft = mode === 'draft' || (!pub && mode !== 'final');
     const clsList = ['print-book'];
-    if (CUI.a5.paper === 'A5') clsList.push('print-page-a5');
-    if (CUI.a5.fontSize === 'large') clsList.push('print-large');
     const g = printGeo();
+    clsList.push('print-modern'); // v27 起 A4 手冊版型（v28 固定）
+    if (CUI.a5.fontSize === 'large') clsList.push('print-large');
+    const css = PRINT_CSS + MOD_CSS;
     const wrapStyle = `--fs:${g.fs}pt;--lh:${g.lh}mm`;
     const watermark = isDraft ? `<div class="print-watermark">草案 ${esc(ctx.draftVer())} · 僅供校對</div>` : '';
 
@@ -3276,13 +3805,13 @@
         parts.push({ def, pages, no });
         no += pages.length;
       }
-      return `<section class="${clsList.join(' ')} card" aria-label="各區摘要列印預覽">${PRINT_CSS}
+      return `<section class="${clsList.join(' ')} card" aria-label="各區摘要列印預覽">${css}
         ${watermark}
         <div class="row-h no-print">
           <h2>各區摘要預覽（${no - 1} 頁）</h2>
           <div class="acts"><button type="button" class="btn sm pri" data-act="a5-exec-print">列印此摘要</button><button type="button" class="btn sm" data-act="a5-close-preview">關閉預覽</button></div>
         </div>
-        <div class="pg-wrap" style="${wrapStyle}">${parts.map((x) => renderPagesHtml(ctx, g, x.def, x.pages, x.no, '', '')).join('')}</div>
+        <div class="pg-wrap" style="${wrapStyle}">${parts.map((x) => renderPagesHtml(ctx, g, x.def, x.pages, x.no)).join('')}</div>
       </section>`;
     }
 
@@ -3296,20 +3825,20 @@
       let pages = ch.pages;
       if (!ch.checked) {
         // 單章列印一個「整本未勾選」的章節：獨立分頁，頁碼從起始頁碼起算
-        pages = paginate(g, Object.assign({ note: CUI.a5.chNote }, ch.isToc ? Object.assign({}, ch, { cols: [g.W - 30 * g.f, 30 * g.f], head: ['章節（負責單位）', '頁碼'], items: chapters.filter((x) => x.checked).map((x) => ({ kind: 'tr', h: g.lh + g.pad, html: `<tr><td>${esc(x.t)}（${esc(x.u)}）</td><td class="num">第 ${esc(x.pRange)} 頁</td></tr>` })) }) : ch), 0);
+        pages = paginate(g, Object.assign({ note: CUI.a5.chNote }, ch.isToc ? Object.assign({}, ch, { cols: [], head: null, items: modTocItems(g, chapters.filter((x) => x.checked)).map((it) => Object.assign({}, it, { html: modTocHtml(ctx, it, chapters) })) }) : ch), 0);
       }
-      if (single && pages.length && pages[pages.length - 1].tail) pages = pages.map((p) => Object.assign({}, p, { tail: false }));
       const startNo = ch.checked ? ch.startP : Math.max(1, parseInt(CUI.a5.startPage, 10) || 48);
-      const range = pages.length === 1 ? `${startNo}` : `${startNo}–${startNo + pages.length - 1}`;
-      const defForRender = ch.isToc ? Object.assign({}, ch, { cols: [g.W - 30 * g.f, 30 * g.f], head: ['章節（負責單位）', '頁碼'], items: pages.reduce((a, p) => a.concat(p.items), []) }) : ch;
-      html += renderPagesHtml(ctx, g, defForRender, pages, startNo, range, '');
+      const defForRender = ch.isToc ? Object.assign({}, ch, { cols: [], head: null, items: pages.reduce((a, p) => a.concat(p.items), []) }) : ch;
+      html += renderPagesHtml(ctx, g, defForRender, pages, startNo);
     }
+    if (CUI.a5.cover && !single) html = modCoverHtml(ctx, chapters) + html; // v27 封面（不編頁碼）
+    if (CUI.a5.qr && !single) html += modBackHtml(ctx); // v28 封底：線上查詢＋QR 碼（不編頁碼）
     const total = target.reduce((a, c) => a + (c.checked ? c.pgCount : 0), 0);
-    return `<section class="${clsList.join(' ')} card" aria-label="116 服務手冊預覽">${PRINT_CSS}
+    return `<section class="${clsList.join(' ')} card" aria-label="116 服務手冊預覽">${css}
       ${watermark}
       <div class="row-h no-print">
         <div>
-          <h2>116 年服務手冊預覽（${esc(CUI.a5.paper)} · ${CUI.a5.fontSize === 'large' ? '大字版' : '標準字級'}${CUI.a5.twoCharSpace ? ' · 兩字姓名加空格對齊' : ''}）</h2>
+           <h2>116 年服務手冊預覽（A4 · ${CUI.a5.fontSize === 'large' ? '大字版' : '標準字級'}${CUI.a5.twoCharSpace ? ' · 兩字姓名加空格對齊' : ''}）</h2>
           <div class="small muted">${esc(CUI.a5.printDate)} · 共 ${target.length} 章${single ? '' : `、${total} 頁`}（頁碼與目錄由同一份分頁結果產生）</div>
         </div>
         <div class="acts">
@@ -3394,7 +3923,7 @@
             <h1>定版，並匯出 116 年服務手冊</h1>
             ${pub ? tag('ok', pub.version) : tag('wn', ctx.draftVer())}
           </div>
-          <p class="muted" style="margin:4px 0 0">章節與版面依 115 年服務手冊。名單、日期、頁碼都由總表自動產生，不需要另外排版對稿。</p>
+          <p class="muted" style="margin:4px 0 0">章節依 115 年服務手冊（彙總表、服務組、禮節、道院、交通、協辦、分組名單），A4 版面。名單、日期、頁碼都由總表自動產生，不需要另外排版對稿；個人次數與定版後異動改由封底 QR 碼線上查詢。</p>
         </div>
         <div class="acts">
           <button type="button" class="btn" data-act="a5-preview">預覽整本</button>
@@ -3408,7 +3937,7 @@
       ${pub ? `<section class="card no-print" style="border:2px solid var(--ok)">
         <div class="row-h">
           <div><b>已鎖定為「${esc(pub.version)}」</b> <span class="small muted">由 ${esc(pub.by)} 於 ${new Date(pub.at).toLocaleString('zh-TW')} 定版 · 印行日期：${esc(pub.printDate || CUI.a5.printDate)}</span></div>
-          <button type="button" class="btn sm pri" data-act="a5-print-ch" data-ch="ch10">列印異動追蹤夾頁</button>
+          <span class="small muted">異動不再另印夾頁，道親掃手冊封底 QR 碼即可線上查詢</span>
         </div>
         <div style="font-weight:700;margin-top:6px">定版後異動追蹤夾頁表（${diffs.length} 格變更 · ${postLogs.length} 筆紀錄）</div>
         ${diffs.length ? `<div class="table-wrap" tabindex="0" role="region" aria-label="定版後異動追蹤表"><table style="width:100%;border-collapse:collapse;font-size:13px">
@@ -3436,7 +3965,7 @@
 
         <div class="split-main">
           <div class="scroll-hint">← 左右滑動可看全部欄位 →</div><div class="table-wrap" tabindex="0" role="region" aria-label="服務手冊章節表"><div class="a5-table">
-            <div class="table-head-pad"><h2>服務手冊章節（10 章）</h2><span class="small muted">勾選要印的章節；目錄與頁碼依字級／紙張自動計算</span></div>
+            <div class="table-head-pad"><h2>服務手冊章節（目錄＋${chapters.filter((c) => chNo(c.id)).length} 章）</h2><span class="small muted">勾選要印的章節；目錄與頁碼依字級自動計算（A4）</span></div>
             <div class="a5-grid hd"><div>印</div><div>負責單位</div><div>內容</div><div>頁碼</div><div>資料來源</div><div>狀態</div></div>
             ${chapters.map((ch) => `<div class="a5-grid">
               <div><label class="ck"><input type="checkbox" ${ch.checked ? 'checked' : ''} data-act-change="a5-ch" data-ch="${ch.id}" aria-label="列印 ${esc(ch.t)}"> 印</label></div>
@@ -3455,12 +3984,6 @@
         <section class="card">
           <h2>版面設定</h2>
           <div class="grid2" style="gap:10px">
-            <label>紙張
-              <select id="a5Paper" data-act-change="a5-opt" data-k="paper">
-                <option value="A4" ${CUI.a5.paper === 'A4' ? 'selected' : ''}>A4 直式</option>
-                <option value="A5" ${CUI.a5.paper === 'A5' ? 'selected' : ''}>A5 直式（小冊）</option>
-              </select>
-            </label>
             <label>起始頁碼
               <input id="a5StartPage" type="number" min="1" value="${esc(CUI.a5.startPage)}" data-act-change="a5-opt" data-k="startPage">
             </label>
@@ -3476,7 +3999,8 @@
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:4px 18px">
             <label class="ck"><input type="checkbox" data-act-change="a5-chk" data-k="lunar" ${CUI.a5.lunar ? 'checked' : ''}> 顯示農曆</label>
-            <label class="ck"><input type="checkbox" data-act-change="a5-chk" data-k="catColor" ${CUI.a5.catColor ? 'checked' : ''}> 活動類別底色</label>
+            <label class="ck"><input type="checkbox" data-act-change="a5-chk" data-k="catColor" ${CUI.a5.catColor ? 'checked' : ''}> 彙總表班程色點</label>
+            <label class="ck"><input type="checkbox" data-act-change="a5-chk" data-k="cover" ${CUI.a5.cover ? 'checked' : ''}> 加印封面</label>
             <label class="ck"><input type="checkbox" data-act-change="a5-chk" data-k="chNote" ${CUI.a5.chNote ? 'checked' : ''}> 每章的備註文字</label>
             <label class="ck"><input type="checkbox" data-act-change="a5-chk" data-k="qr" ${CUI.a5.qr ? 'checked' : ''}> 封底印查詢 QR 碼</label>
             <label class="ck"><input type="checkbox" data-act-change="a5-chk" data-k="twoCharSpace" ${CUI.a5.twoCharSpace ? 'checked' : ''}> 兩個字的姓名中間加空格對齊</label>
@@ -4078,13 +4602,6 @@
       return true;
     }
     if (act === 'a5-print-single') {
-      CUI.a5.previewMode = 'single';
-      ctx.render();
-      if (typeof window !== 'undefined' && typeof window.print === 'function') window.print();
-      return true;
-    }
-    if (act === 'a5-print-ch') {
-      CUI.a5.singleCh = d.ch || 'ch10';
       CUI.a5.previewMode = 'single';
       ctx.render();
       if (typeof window !== 'undefined' && typeof window.print === 'function') window.print();
