@@ -5,6 +5,7 @@
   'use strict';
 
   const ROUTES = ['overview', 'a1', 'a2', 'a3', 'a4', 'a5'];
+  const LOC_OPTS = ['天達堂', '玉和講堂', '道院', '會館', '德光', '各區'];
   // 模組層級的跳脫（C-18：資料庫來的值插入 HTML 前一律跳脫）
   const h = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -1906,6 +1907,11 @@
         ${!s.joint && !s.cancel ? `<label>需要人數
           <input id="a2Need_${esc(s.id)}" type="number" min="0" max="200" value="${+s.need || 0}" ${dAdm} data-act-change="a2-jt-need" data-sid="${esc(s.id)}" style="max-width:120px">
         </label>` : ''}
+        ${!s.cancel ? `<label>地點
+          <select id="a2Loc_${esc(s.id)}" ${dAdm} data-act-change="a2-set-loc" data-sid="${esc(s.id)}">
+            ${(s.loc && !LOC_OPTS.includes(s.loc) ? [s.loc].concat(LOC_OPTS) : LOC_OPTS).map((x) => `<option value="${esc(x)}" ${x === s.loc ? 'selected' : ''}>${esc(x)}</option>`).join('')}
+          </select>
+        </label>` : ''}
         <div class="small muted">每個選項顯示改派後增減的區層級違規與注意。${M.R.p.weekdayOnlyAreas ? `${esc(M.R.p.weekdayOnlyAreas)}只排平日。` : ''}</div>
         ${renderAreaShiftTable(ctx, s, areaDelta)}
       </div>
@@ -2308,7 +2314,7 @@
         <label>負責區<select id="a2NsArea" data-act-change="a2-ns-opt" data-k="area">${E.ALL_WORK_AREAS.map((a) => `<option ${ns.area === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label>
         <label>組別（可留空）<input id="a2NsGrp" type="text" placeholder="如 1、A、機動"></label>
         <label>需要人數<input id="a2NsNeed" type="number" min="1" max="80" value="10"></label>
-        <label>地點<select id="a2NsLoc" data-act-change="a2-ns-opt" data-k="loc">${['天達堂', '道院', '會館', '德光', '各區'].map((x) => `<option ${ns.loc === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
+        <label>地點<select id="a2NsLoc" data-act-change="a2-ns-opt" data-k="loc">${LOC_OPTS.map((x) => `<option ${ns.loc === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
         <label>活動說明<input id="a2NsLabel" type="text" placeholder="例：臨時活動支援"></label>
       </div>
       <div class="acts"><button type="button" class="btn pri" data-act="a2-create-slot">建立勤務格</button></div>
@@ -3197,7 +3203,7 @@
   const byDate = (a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
   const uniq = (arr) => [...new Set(arr.filter((x) => x != null && x !== ''))];
   const SUM_CATS = ['廚務', '服務', '洗碗', '禮節', '交通'];
-  const LOC_TXT = { '道院': '忠恕道院', '會館': '忠恕會館', '德光': '萬里德光' };
+  const LOC_TXT = { '道院': '忠恕道院', '會館': '忠恕會館', '德光': '萬里德光', '玉和': '玉和講堂' };
   const groupsOfCat = (ctx, cat) => ctx.BASE.groupsMeta.filter((gm) => gm.cat === cat);
   const plusTxt = (t) => String(t || '').replace(/\+/g, '＋');
   const pName = (ctx, p) => (p ? fmtPrintName(p.n, CUI.a5.twoCharSpace) : '');
@@ -3578,8 +3584,9 @@
       const gn = groupNames(ctx, gm.id);
       const mine = live.filter((s) => s.groupKey === gm.id);
       const badge = String(gm.id).split('_').slice(1).join('_') || gm.short || gm.name;
+      const yhCnt = mine.filter((s) => s.loc === '玉和講堂').length;
       const cnt = cook
-        ? `天達堂 ${mine.filter((s) => s.loc === '天達堂').length} · 道院 ${mine.filter((s) => s.loc === '道院').length} · 會館 ${mine.filter((s) => s.loc === '會館').length}`
+        ? `天達堂 ${mine.filter((s) => s.loc === '天達堂').length}${yhCnt ? ` · 玉和講堂 ${yhCnt}` : ''} · 道院 ${mine.filter((s) => s.loc === '道院').length} · 會館 ${mine.filter((s) => s.loc === '會館').length}`
         : `全年 ${mine.length} 次`;
       const names = gn.names || '—';
       return {
@@ -4869,6 +4876,17 @@
       const nextEd = Object.assign({}, prevEd, { grp: target.value });
       store.update(Object.assign({ ['edits/' + s.id]: nextEd }, ctx.logOp(s.area, `${ctx.slotName(s)} 調整組別為 ${target.value || '無'}`)));
       ctx.toast('已更新組別');
+      return true;
+    }
+    if (actChange === 'a2-set-loc') {
+      if (!ctx.need(ctx.isAdmin(), '只有總召可調整地點')) { ctx.render(); return true; }
+      if (writeBlocked(ctx, '調整地點')) { ctx.render(); return true; }
+      const s = M.byId[d.sid];
+      if (!s) return true;
+      const prevEd = (ctx.D().edits || {})[s.id] || {};
+      const nextEd = Object.assign({}, prevEd, { loc: target.value });
+      store.update(Object.assign({ ['edits/' + s.id]: nextEd }, ctx.logOp(s.area, `${ctx.slotName(s)} 調整地點為 ${target.value}`)));
+      ctx.toast(`已更新地點為 ${target.value}`);
       return true;
     }
 
