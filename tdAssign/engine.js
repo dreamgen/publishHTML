@@ -149,7 +149,7 @@ window.TDEngine = function (BASE) {
         if (s.area === '新莊') return 'lj_基新_新莊';
         return '';
       }
-      if (/^(松山|三重|瑞芳|內湖)[12]$/.test(String(s.grp))) return 'lj_' + s.grp;
+      if (/^(松山|三重|內湖)[12]$/.test(String(s.grp)) || /^瑞芳[123]$/.test(String(s.grp))) return 'lj_' + s.grp;
       return '';
     }
     if (s.cat === '交通') {
@@ -184,7 +184,8 @@ window.TDEngine = function (BASE) {
     }
     if (s.cat === '禮節') {
       if (s.area === '基隆' || s.area === '新莊') return ['基新'];
-      if (['松山', '三重', '瑞芳', '內湖'].includes(s.area)) return [s.area + '1', s.area + '2'];
+      if (s.area === '瑞芳') return ['瑞芳1', '瑞芳2', '瑞芳3'];
+      if (['松山', '三重', '內湖'].includes(s.area)) return [s.area + '1', s.area + '2'];
       return [];
     }
     if (s.cat === '交通') return ['天達交通隊', '道院交通'];
