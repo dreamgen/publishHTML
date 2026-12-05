@@ -29,7 +29,7 @@ window.TDEngine = function (BASE) {
       v: 1,
       sev: {
         A1: '違規', A2: '違規', A3: '違規', A4: '違規', A5: '違規', A5b: '注意', A6: '違規', A7: '注意', A8: '注意', A9: '注意', A10: '違規', A11: '注意',
-        P2: '違規', P3: '違規', P3b: '注意', P4: '違規', P4b: '關閉', P5: '違規', P5b: '注意', P6: '注意', P7: '違規', P8: '注意', P9: '注意', P10: '注意', P11: '注意', P12: '注意'
+        P2: '違規', P3: '違規', P3b: '注意', P4: '違規', P4b: '關閉', P5: '違規', P5b: '注意', P6: '注意', P7: '違規', P8: '注意', P9: '注意', P10: '注意', P11: '注意', P12: '注意', P13: '注意', P14: '注意'
       },
       p: {
         mdDates: (BASE.mingde || []).join(' '),
@@ -37,7 +37,7 @@ window.TDEngine = function (BASE) {
         holidays: Object.keys(BASE.hol || {}).join(' '),
         weekdayOnlyAreas: '基隆', noCookAreas: '松山 新莊',
         jzMax: 2, cookGap: 7, densDays: 7, densMax: 3, jzDiff: 1,
-        hard: 7, soft: 30, satSunExempt: true, trafficSoft: true,
+        hard: 7, soft: 30, satSunExempt: true, trafficSoft: true, leadTeamGap: 3,
         cookIdeal: 6, cookMax: 10, otherIdeal: 4, otherMax: 6,
         wdMax: 3, wdScope: '上班或未填', hotelDays: 3,
         oldAge: 80, minorAge: 18,
@@ -75,7 +75,9 @@ window.TDEngine = function (BASE) {
     { id: 'P9', lv: '人', name: '跨區支援', desc: '人員所屬區與該格負責區不同（機動組、交通隊、廚務跨區支援除外）。' },
     { id: 'P10', lv: '人', name: '專長不符', desc: '禮節無經驗且未編入禮節隊、非本組人員支援廚務、無交通經驗排交通。' },
     { id: 'P11', lv: '格', name: '人數不足', desc: '已排人數低於需求人數 × 比例。', params: [['shortRatio', '比例（1＝滿額）', 'num'], ['skipEmpty', '尚未排人的格不列入', 'bool']] },
-    { id: 'P12', lv: '格', name: '缺帶隊', desc: '廚務缺主廚、其他隊伍缺對應的小組長或組長。' }
+    { id: 'P12', lv: '格', name: '缺帶隊', desc: '廚務缺主廚、其他隊伍缺對應的小組長或組長。忠恕輪值「分隊負責」時，每一隊（有人的隊）都要有自己的小組長。' },
+    { id: 'P13', lv: '格', name: '未分隊', desc: '忠恕輪值「分隊負責」的格，有已排人員還沒分到任何一隊。' },
+    { id: 'P14', lv: '格', name: '兩隊人數差距', desc: '忠恕輪值「分隊負責」的格，人數最多與最少的隊相差達此人數。', params: [['leadTeamGap', '相差幾人以上', 'num']] }
   ];
 
   const AUTO_PARAMS = [
@@ -107,7 +109,7 @@ window.TDEngine = function (BASE) {
       assign: {},
       addedPeople: [],
       hold: { s: {}, g: {} }, // v23 排人狀態（不預排／後補 N 人）
-      slotMeta: {}, // v23 忠恕輪值職務（依日期格指定小組長 leadPid、負責角色 roles）
+      slotMeta: {}, // v23 忠恕輪值職務（依日期格指定小組長 leadPid、負責角色 roles）；v31 leadMode、teams、leads、team
       peopleEdits: {},
       pov: {},
       acks: {},
@@ -394,11 +396,32 @@ window.TDEngine = function (BASE) {
     if (s.cat === '交通') return '交通';
     return '其他';
   }
+  /* v31 多位小組長：slotMeta/{sid} 的 leadMode（single／co／split）、teams、leads/{pid}、team/{pid}；
+     沒有 leadMode 時依類別預設（忠恕週六＝分隊 2 隊，其他忠恕＝單一）。與 app.js TDRoles.leadInfo 同一套規則 */
+  function smOf(s) { return s && !s.groupKey && st && st.slotMeta && st.slotMeta[s.id] ? st.slotMeta[s.id] : null; }
+  function smLeadMode(s) {
+    const sm = smOf(s);
+    if (sm && (sm.leadMode === 'single' || sm.leadMode === 'co' || sm.leadMode === 'split')) return sm.leadMode;
+    return s && s.cat === '忠恕週六' ? 'split' : 'single';
+  }
+  function smTeamCnt(s) { const sm = smOf(s), n = sm && sm.teams; return Number.isInteger(n) && n >= 2 && n <= 6 ? n : 2; }
+  // 指定的小組長（新 leads 優先；沒有時讀舊版 leadPid）
+  function smLeads(s) {
+    const sm = smOf(s); if (!sm) return [];
+    const L = sm.leads && typeof sm.leads === 'object' ? Object.keys(sm.leads).filter(k => sm.leads[k] === true).map(Number) : [];
+    if (!L.length && sm.leadPid != null) L.push(+sm.leadPid);
+    return L;
+  }
+  // P14 門檻：有效數字（≥1）照用，未設定或不合法才用預設 3
+  function teamGapOf(R) { const v = R && R.p ? Number(R.p.leadTeamGap) : NaN; return Number.isFinite(v) && v >= 1 ? v : 3; }
+  function smTeamOf(s, pid) {
+    const sm = smOf(s), n = smTeamCnt(s), t = sm && sm.team ? sm.team[pid] : null;
+    return Number.isInteger(t) && t >= 1 && t <= n ? t : 0;
+  }
   function canLead(p, s) {
     if (!p) return false;
-    // v23：依日期格指定的小組長（slotMeta/{sid}/leadPid）視為該格帶隊；沒有 slotMeta 時行為不變
-    const smL = s && !s.groupKey && st && st.slotMeta && st.slotMeta[s.id] ? st.slotMeta[s.id].leadPid : null;
-    if (smL != null && +smL === +p.id) return true;
+    // v23／v31：依日期格指定的小組長（slotMeta/{sid}/leads 或舊版 leadPid）視為該格帶隊；沒有 slotMeta 時行為不變
+    if (smLeads(s).includes(+p.id)) return true;
     if (isCookSlot(s)) return /主廚/.test(p.cr || '');
     if (s.cat === '禮節') return /禮節小組長/.test(p.lead || '');
     if (s.cat.startsWith('忠恕')) return /忠恕小組長/.test(p.lead || '') || /小組長/.test(p.zr || '');
@@ -720,8 +743,29 @@ window.TDEngine = function (BASE) {
     if (!(hd && hd.m === 'np') && !(R.p.skipEmpty && effA === 0) && effA < need * (+R.p.shortRatio) && R.sev.P11 !== '關閉') {
       out.push({ rule: 'P11', lvl: R.sev.P11, slots: [s.id], date: s.d, area: s.area, msg: `${s.area} ${s.cat}：已排 ${A.length} / 需要 ${need} 人${hd ? '（' + holdLabel(hd) + '）' : ''}` });
     }
-    if (needsLead(s) && A.length && !A.some(id => canLead(M.pById[id], s)) && R.sev.P12 !== '關閉') {
-      out.push({ rule: 'P12', lvl: R.sev.P12, slots: [s.id], date: s.d, area: s.area, msg: `${s.area} ${s.cat}${s.grp ? ' ' + s.grp : ''}：沒有可帶隊的人${s.joint ? '（合作：' + jointLabel(M, s) + '）' : ''}` });
+    // v31：忠恕輪值分隊負責，逐隊檢查小組長、未分隊、隊間人數差距
+    const split = A.length && s.cat.startsWith('忠恕') && smLeadMode(s) === 'split';
+    const nT = split ? smTeamCnt(s) : 0, tm = [];
+    for (let i = 1; i <= nT; i++) tm.push([]);
+    const noTeam = [];
+    if (split) for (const id of A) { const t = smTeamOf(s, id); if (t) tm[t - 1].push(id); else noTeam.push(id); }
+    const usedT = tm.map((x, i) => [i + 1, x]).filter(([, x]) => x.length);
+    const jl = s.joint ? '（合作：' + jointLabel(M, s) + '）' : '';
+    if (split && usedT.length && R.sev.P12 !== '關閉') {
+      // 有指定小組長時只認指定者；整格都沒指定時沿用名冊資格（canLead）
+      const desig = smLeads(s).filter(id => A.includes(id));
+      const ok = (id) => desig.length ? desig.includes(id) : canLead(M.pById[id], s);
+      const miss = usedT.filter(([, x]) => !x.some(ok)).map(([t]) => t);
+      if (miss.length) out.push({ rule: 'P12', lvl: R.sev.P12, slots: [s.id], date: s.d, area: s.area, msg: `${s.area} ${s.cat}：${miss.map(t => '第 ' + t + ' 隊').join('、')}沒有小組長${jl}` });
+    } else if (needsLead(s) && A.length && !A.some(id => canLead(M.pById[id], s)) && R.sev.P12 !== '關閉') {
+      out.push({ rule: 'P12', lvl: R.sev.P12, slots: [s.id], date: s.d, area: s.area, msg: `${s.area} ${s.cat}${s.grp ? ' ' + s.grp : ''}：沒有可帶隊的人${jl}` });
+    }
+    if (split && noTeam.length && R.sev.P13 && R.sev.P13 !== '關閉') {
+      out.push({ rule: 'P13', lvl: R.sev.P13, slots: [s.id], date: s.d, area: s.area, msg: `${s.area} ${s.cat}：尚未分隊 ${noTeam.length} 人（共 ${nT} 隊）${jl}` });
+    }
+    if (split && usedT.length && R.sev.P14 && R.sev.P14 !== '關閉') {
+      const sz = tm.map(x => x.length), mx = Math.max(...sz), mn = Math.min(...sz), gap = teamGapOf(R);
+      if (mx - mn >= gap) out.push({ rule: 'P14', lvl: R.sev.P14, slots: [s.id], date: s.d, area: s.area, msg: `${s.area} ${s.cat}：各隊人數 ${sz.map((n, i) => '第 ' + (i + 1) + ' 隊 ' + n).join('、')}，相差 ${mx - mn} 人${jl}` });
     }
     return out;
   }
@@ -917,6 +961,7 @@ window.TDEngine = function (BASE) {
     areaLoad, areaLoadShift,
     jointParts, jointAreas, jointLabel, newJointId, splitNeed
     , holdOf, holdGap, holdLabel
+    , smLeadMode, smTeamCnt, smLeads, smTeamOf, teamGapOf
   };
 };
 if (typeof module !== 'undefined') module.exports = window.TDEngine;

@@ -145,7 +145,8 @@
       // v23 忠恕輪值：slotMeta/{sid}（負責角色、指定小組長），例「林小明(導覽)」「王大華(小組長)」
       const sm = ((ctx.D().slotMeta || {})[s.id]) || {}, pids = (ctx.M.asg[s.id] || { p: [] }).p;
       const rm = TR.rolesFromMeta(sm, pids);
-      return TR.roleNote(rm[+pid], sm.leadPid != null && +sm.leadPid === +pid && pids.includes(+pid), '小組長');
+      const leads = TR.leadInfo ? TR.leadInfo(s, sm, pids).leads : (sm.leadPid != null ? [+sm.leadPid] : []); // v31 多位小組長
+      return TR.roleNote(rm[+pid], leads.includes(+pid) && pids.includes(+pid), '小組長');
     }
     if (!TR || !s || !s.groupKey) return '';
     const memIds = (ctx.E.getState().groups || {})[s.groupKey] || [];
@@ -401,6 +402,7 @@
     const d = ctx.D();
     const simSt = {
       rules: E.mergeRules(d.rules),
+      slotMeta: baseSt.slotMeta || {}, // v31 指定小組長／分隊影響 P12–P14
       // 以 app.js recompute() 清理過的 edits／extra 為準（X-03）
       edits: Object.assign({}, baseSt.edits || {}),
       extra: Object.assign({}, baseSt.extra || {}),
@@ -541,7 +543,7 @@
       ['勤務格主檔', 'BASE.slots（221 格）＋ edits（改區/改日/鎖定/取消）＋ extra（臨時新增勤務）。'],
       ['人員與狀態', 'BASE.people（377 人）＋ addedPeople（M8 新增）＋ pov（暫停月份/上限/體力/交通）。'],
       ['固定組別與職務', 'groups（30 組固定名單）＋ groupMeta（負責職掌「組長」leadPid 與每人負責角色 roles，如主廚／大廚／二廚、參駕、燒香禮(乾)、司機）。'],
-      ['規則參數庫', 'rules（A1–A11 區規則、P1–P12 人格規則、8×8 同日兼職矩陣與自動排人權重）。'],
+      ['規則參數庫', 'rules（A1–A11 區規則、P1–P14 人格規則、8×8 同日兼職矩陣與自動排人權重）。'],
       ['協作與例外', 'proposals（多方案試算與表態）＋ coord（區請總召協調）＋ acks（接受例外）。'],
       ['帳號與權限主檔', 'sysadmins（系統管理員）＋ admins（總召／調度台）＋ members／leads／sched（各區排班與分工授權）。'],
       ['運行與現場回饋', 'rsvp / rsvpNote（會到與請假原因）＋ checkin（點名）＋ feedback（回饋）＋ carpool（共乘）＋ changes / review / bulletins。'],
@@ -2694,7 +2696,8 @@
   const PARAM_LIMITS = {
     hard: [1, 60], soft: [1, 120], cookGap: [1, 60], densDays: [1, 60], densMax: [1, 30], jzMax: [1, 7], jzDiff: [0, 7], jzDiffMax: [0, 7],
     cookIdeal: [1, 30], cookMax: [1, 30], otherIdeal: [1, 30], otherMax: [1, 30], jzMaxN: [1, 30], wdMax: [1, 10], hotelDays: [1, 30],
-    oldAge: [40, 120], minorAge: [10, 30], shortRatio: [0.1, 1], wLoad: [0, 100], wSoft: [0, 100], wAff: [0, 100], wCross: [0, 100], wNew: [-50, 100], wMismatch: [0, 100]
+    oldAge: [40, 120], minorAge: [10, 30], shortRatio: [0.1, 1], wLoad: [0, 100], wSoft: [0, 100], wAff: [0, 100], wCross: [0, 100], wNew: [-50, 100], wMismatch: [0, 100],
+    leadTeamGap: [1, 20] // v31 P14
   };
   const paramLimit = (k) => PARAM_LIMITS[k] || [0, 100];
 
@@ -3075,6 +3078,8 @@
     const namesOf = (x) => { if (x.groupKey) { const h = E.holdOf(x), t = grpTxt(x); return h ? `${t}（${E.holdLabel(h)}）` : t; } const t = (M.asg[x.id] ? M.asg[x.id].p : []).map((pid) => fmtPrintName((M.pById[pid] || {}).n || pid, twoSp) + roleSuffix(ctx, x, pid)).join('、'), h = E.holdOf(x); return h ? `${t}（${E.holdLabel(h)}）` : (t || '（待補）'); }; // v23 排人狀態標記＋負責角色
     const leadOf = (x) => {
       if (!E.needsLead(x)) return '';
+      const TRl = window.TDRoles; // v31 忠恕輪值指定的小組長（分隊顯示 ①②）
+      if (TRl && TRl.leadInfo && TRl.isJzSlot(x)) { const li = TRl.leadInfo(x, (ctx.D().slotMeta || {})[x.id], (M.asg[x.id] || { p: [] }).p); if (li.leads.length) return `小組長 ${TRl.leadText(li, (id) => (M.pById[id] || {}).n || String(id))}`; }
       const ls = (M.asg[x.id] ? M.asg[x.id].p : []).map((pid) => M.pById[pid]).filter((p) => p && E.canLead(p, x));
       return ls.length ? `${E.isCookSlot(x) ? '主廚' : '小組長'} ${ls.map((p) => p.n).join('、')}` : '';
     };
@@ -3217,9 +3222,20 @@
     if (!s) return '';
     const twoSp = CUI.a5.twoCharSpace;
     const pids = (M.asg[s.id] ? M.asg[s.id].p : []).slice();
-    const parts = pids.map((pid) => ({ t: fmtPrintName((M.pById[pid] || {}).n || pid, twoSp) + roleSuffix(ctx, s, pid) }));
-    parts.sort((a, b) => (/小組長/.test(b.t) ? 1 : 0) - (/小組長/.test(a.t) ? 1 : 0));
-    const t = parts.map((x) => x.t).join('、'), h = E.holdOf(s);
+    const one = (pid) => fmtPrintName((M.pById[pid] || {}).n || pid, twoSp) + roleSuffix(ctx, s, pid);
+    const TR = window.TDRoles, info = TR && TR.leadInfo && TR.isJzSlot && TR.isJzSlot(s) ? TR.leadInfo(s, (ctx.D().slotMeta || {})[s.id], pids) : null;
+    let t;
+    if (info && info.mode === 'split' && info.teamed) {
+      // v31 分隊負責：依隊分段「①林國棟(小組長)、王小明　②陳秀蘭(小組長)、…」，小組長排在各隊最前
+      const seg = info.teams.filter((x) => x.leads.length + x.members.length).map((x) => TR.TEAM_NO[x.no - 1] + x.leads.concat(x.members).map(one).join('、'));
+      if (info.unassigned.length) seg.push('未分隊：' + info.unassigned.slice().sort((a, b) => info.leads.includes(b) - info.leads.includes(a)).map(one).join('、'));
+      t = seg.join('　');
+    } else {
+      const parts = pids.map((pid) => ({ t: one(pid), l: info ? info.leads.includes(+pid) : false }));
+      parts.sort((a, b) => ((b.l || /小組長/.test(b.t)) ? 1 : 0) - ((a.l || /小組長/.test(a.t)) ? 1 : 0));
+      t = parts.map((x) => x.t).join('、');
+    }
+    const h = E.holdOf(s);
     return h ? `${t || ''}（${E.holdLabel(h)}）` : (t || '（待補）');
   }
   /** 固定組別的成員（組長排最前、含負責角色） */
@@ -3460,10 +3476,13 @@
           const area = z ? (z.area || '') : '';
           const wd = E.WD[(z || ss[0]).wd];
           const weekend = z && (z.cat !== '忠恕平日');
+          // v31 小組長：分隊「①林國棟 ②陳秀蘭」、共同「林國棟、陳秀蘭」
+          const TRz = window.TDRoles, zInfo = z && TRz && TRz.leadInfo ? TRz.leadInfo(z, (ctx.D().slotMeta || {})[z.id], (ctx.M.asg[z.id] || { p: [] }).p) : null;
+          const zLead = zInfo ? TRz.leadText(zInfo, (id) => pName(ctx, ctx.M.pById[id]) || String(id)) : '';
           if (weekend) {
             items.push({
               kind: 'p', h: 7 + estLines(names, g.W - 6, g) * g.lh + 5,
-              html: `<div class="m-zcard"><div class="m-zh"><b>${esc(E.fmtD(d))} ${esc(wd)}</b><b>${esc(area)}</b><span class="m-mute">${esc(z.label || z.cat)}</span><span style="flex:1"></span>${kk ? `<span class="m-mute">廚 <b class="m-ink">${esc(kk)}</b></span>` : ''}</div><div class="m-zb">${esc(names)}</div></div>`
+              html: `<div class="m-zcard"><div class="m-zh"><b>${esc(E.fmtD(d))} ${esc(wd)}</b><b>${esc(area)}</b><span class="m-mute">${esc(z.label || z.cat)}</span>${zLead ? `<span class="m-mute">小組長 <b class="m-ink">${esc(zLead)}</b></span>` : ''}<span style="flex:1"></span>${kk ? `<span class="m-mute">廚 <b class="m-ink">${esc(kk)}</b></span>` : ''}</div><div class="m-zb">${esc(names)}</div></div>`
             });
           } else {
             items.push({
@@ -3929,7 +3948,7 @@
     const { M } = ctx;
     const TR = window.TDRoles;
     const pids = (M.asg[s.id] ? M.asg[s.id].p : []).slice();
-    let roles = {}, leadId = null, leadWord = '組長';
+    let roles = {}, leadId = null, leadIds = null, leadWord = '組長';
     if (s.groupKey) {
       const mem = ((ctx.E.getState().groups || {})[s.groupKey] || []);
       roles = TR ? TR.rolesFromMeta((ctx.D().groupMeta || {})[s.groupKey] || {}, mem) : {};
@@ -3938,7 +3957,7 @@
     } else if (TR && TR.isJzSlot ? TR.isJzSlot(s) : s.cat.startsWith('忠恕')) {
       const sm = (ctx.D().slotMeta || {})[s.id] || {};
       roles = TR ? TR.rolesFromMeta(sm, pids) : {};
-      leadId = sm.leadPid != null ? +sm.leadPid : null;
+      leadIds = TR && TR.leadInfo ? TR.leadInfo(s, sm, pids).leads : (sm.leadPid != null ? [+sm.leadPid] : []); // v31 每位小組長都標「小組長」
       leadWord = '小組長';
     }
     const order = TR && TR.GROUP_ROLES ? [].concat(...Object.values(TR.GROUP_ROLES).map((c) => c.list.map((x) => x[0]))) : [];
@@ -3946,7 +3965,7 @@
     const rows = pids.map((pid, i) => {
       const p = M.pById[pid] || {};
       const role = s.cat === '洗碗' ? '洗碗' : (roles[+pid] || '');
-      const isLead = leadId != null && +pid === +leadId;
+      const isLead = leadIds ? leadIds.includes(+pid) : (leadId != null && +pid === +leadId);
       return { pid: +pid, name: p.n || String(pid), role, duty: isLead ? leadWord : '', k: [s.cat === '禮節' ? (isLead && !role ? 2 : 1) : (isLead ? 0 : 1), rank(role), i] };
     });
     rows.sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1] || a.k[2] - b.k[2]);

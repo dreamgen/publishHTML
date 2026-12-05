@@ -12,6 +12,11 @@
   const getPath = window.TDStore.getPath;
   // 資料庫鍵的白名單格式（讀進來的鍵一律過濾，避免被拿來做屬性注入）
   const RE_PID = /^[0-9]{1,9}$/, RE_SID = /^[A-Za-z0-9_]{1,24}$/, RE_EXID = /^EX_[A-Za-z0-9_]{1,20}$/, RE_PROPID = /^[A-Za-z0-9_]{1,24}$/, RE_ACK = /^[A-Za-z0-9_~\-]{1,200}$/, RE_DATE = /^\d{4}-\d{2}-\d{2}$/, RE_UID = /^[A-Za-z0-9:_-]{1,128}$/;
+  // v31 多位小組長：帶隊方式與隊號
+  const LEAD_MODES = ['split', 'co', 'single'];
+  const LEAD_MODE_TXT = { split: '分隊負責', co: '共同負責', single: '單一小組長' };
+  const LEAD_MODE_DESC = { split: '每位小組長只帶領、聯絡自己這一隊', co: '多位小組長共用一份名單，自行分工', single: '一位小組長負責整格' };
+  const TEAM_NO = ['①', '②', '③', '④', '⑤', '⑥'];
   // 取出某節點底下「鍵為純數字人員編號、值為物件」的紀錄（髒資料的鍵或值一律略過）
   const pidRecs = (node) => Object.keys(node && typeof node === 'object' ? node : {}).filter((k) => /^\d+$/.test(k) && RE_PID.test(k) && node[k] && typeof node[k] === 'object').map((k) => [k, node[k]]);
   const BASE_MAX_ID = BASE.people.reduce((mx, p) => Math.max(mx, +p.id || 0), 0);
@@ -629,6 +634,13 @@
     if (k[0] === 'groupMeta' && gmOf(k[1]) && ((k.length === 3 && k[2] === 'leadPid') || (k.length === 4 && k[2] === 'posts' && RITUAL_POST_SET.has(k[3])))) return { type: 'meta', area: gmOf(k[1]).area, kind: kindOfGroup(k[1]) };
     if (k[0] === 'groupMeta' && gmOf(k[1]) && k.length === 4 && k[2] === 'roles' && RE_PID.test(k[3])) return { type: 'role', area: gmOf(k[1]).area, kind: kindOfGroup(k[1]) }; // v23 負責角色
     if (k[0] === 'slotMeta' && RE_SID.test(k[1] || '') && M && M.byId[k[1]] && !M.byId[k[1]].groupKey && ((k.length === 3 && k[2] === 'leadPid') || (k.length === 4 && k[2] === 'roles' && RE_PID.test(k[3])))) return { type: k[2] === 'leadPid' ? 'meta' : 'role', area: M.byId[k[1]].area, kind: 'jz' }; // v23 忠恕輪值職務
+    if (k[0] === 'slotMeta' && RE_SID.test(k[1] || '') && M && M.byId[k[1]] && !M.byId[k[1]].groupKey) { // v31 多位小組長
+      const area = M.byId[k[1]].area;
+      if (k.length === 3 && k[2] === 'leadMode') return { type: 'smode', area, kind: 'jz' };
+      if (k.length === 3 && k[2] === 'teams') return { type: 'steams', area, kind: 'jz' };
+      if (k.length === 4 && k[2] === 'leads' && RE_PID.test(k[3])) return { type: 'slead', area, kind: 'jz' };
+      if (k.length === 4 && k[2] === 'team' && RE_PID.test(k[3])) return { type: 'steam', area, kind: 'jz' };
+    }
     return null;
   }
   const canPath = (p) => { const i = pathInfo(p); return !!(i && can(i.area, i.kind)); };
@@ -637,6 +649,10 @@
   function undoValueOk(info, v) {
     if (info.type === 'hold') return v == null || holdValOk(v); // v23
     if (v == null) return true;
+    if (info.type === 'smode') return LEAD_MODES.includes(v); // v31
+    if (info.type === 'steams') return Number.isInteger(v) && v >= 2 && v <= 6;
+    if (info.type === 'slead') return v === true;
+    if (info.type === 'steam') return Number.isInteger(v) && v >= 1 && v <= 6;
     if (info.type === 'role') return typeof v === 'string' && v.length <= 80; // v23 負責角色
     if (info.type === 'meta') return typeof v === 'number' && Number.isFinite(v);
     if (typeof v !== 'object' || Array.isArray(v)) return false;
@@ -821,8 +837,9 @@
     const rosterOf = (x) => {
       const ids = (M.asg[x.id] ? M.asg[x.id].p : []).map((id) => M.pById[id]).filter(Boolean);
       const lead = ids.filter((p) => E.canLead(p, x));
+      const jzL = isJzSlot(x) ? slotLeadLabel(x.id) : ''; // v31：分隊顯示 ①②
       return `<div class="jt-part"><div class="row-h"><b class="c-${esc(x.area)}">${esc(jtUnit(x))}</b><span class="num small ${ids.length < E.slotNeed(M, x) ? 't-bad' : ''}">${ids.length}／${E.slotNeed(M, x)}</span></div>
-        ${E.needsLead(x) ? `<div class="small"><span class="muted">${E.isCookSlot(x) ? '主廚' : '小組長'}：</span>${lead.length ? esc(lead.map((p) => p.n).join('、')) : '<span class="t-warn">尚未排</span>'}</div>` : ''}
+        ${E.needsLead(x) ? `<div class="small"><span class="muted">${E.isCookSlot(x) ? '主廚' : '小組長'}：</span>${jzL ? esc(jzL) : lead.length ? esc(lead.map((p) => p.n).join('、')) : '<span class="t-warn">尚未排</span>'}</div>` : ''}
         <div class="small jt-names">${ids.length ? ids.map((p) => { const r = rec('assign', x.id, p.id); return `<span class="jt-name">${esc(p.n)}${r && r.help ? `<i>由${esc(r.help)}補</i>` : ''}</span>`; }).join('') : '<span class="muted">還沒有排人</span>'}</div></div>`;
     };
     let h = `<section class="card jt-box"><div class="row-h"><h2>合作區名單（唯讀）</h2>${tag('jt', '合作：與 ' + jtOtherLabel(s))}</div>
@@ -1747,6 +1764,11 @@
       const r = S[sid]; if (!RE_SID.test(sid) || !r || typeof r !== 'object') continue;
       const o = {};
       if (typeof r.leadPid === 'number' && RE_PID.test(String(r.leadPid))) o.leadPid = r.leadPid;
+      // v31 多位小組長：leadMode、teams（2–6）、leads/{pid}=true、team/{pid}=1–6
+      if (LEAD_MODES.includes(r.leadMode)) o.leadMode = r.leadMode;
+      if (Number.isInteger(r.teams) && r.teams >= 2 && r.teams <= 6) o.teams = r.teams;
+      if (r.leads && typeof r.leads === 'object') { const ll = {}; for (const k of Object.keys(r.leads)) if (RE_PID.test(k) && r.leads[k] === true) ll[k] = true; if (Object.keys(ll).length) o.leads = ll; }
+      if (r.team && typeof r.team === 'object') { const tt = {}; for (const k of Object.keys(r.team)) if (RE_PID.test(k) && Number.isInteger(r.team[k]) && r.team[k] >= 1 && r.team[k] <= 6) tt[k] = r.team[k]; if (Object.keys(tt).length) o.team = tt; }
       if (r.roles && typeof r.roles === 'object') { const rr = {}; for (const k of Object.keys(r.roles)) if (RE_PID.test(k) && typeof r.roles[k] === 'string') rr[k] = r.roles[k].slice(0, ROLE_MAX); if (Object.keys(rr).length) o.roles = rr; }
       if (Object.keys(o).length) out[sid] = o;
     }
@@ -1758,13 +1780,52 @@
     if (!sm || typeof sm !== 'object') return up;
     if (sm.leadPid != null && +sm.leadPid === +pid) up[`slotMeta/${sid}/leadPid`] = null;
     if (sm.roles && typeof sm.roles === 'object' && sm.roles[pid] != null) up[`slotMeta/${sid}/roles/${+pid}`] = null;
+    if (sm.leads && typeof sm.leads === 'object' && sm.leads[pid] != null) up[`slotMeta/${sid}/leads/${+pid}`] = null; // v31
+    if (sm.team && typeof sm.team === 'object' && sm.team[pid] != null) up[`slotMeta/${sid}/team/${+pid}`] = null; // v31
     return up;
   }
-  Object.assign(window.TDRoles, { isJzSlot, slotMetaNulls });
+  /* v31 多位小組長（純函式，console.js／runtime.js 共用；engine.js 有同規則的 smLeadMode 等）
+     leadInfo(s, sm, pids) → { mode, def, adjusted, n, leads（目前排在格內的小組長）, teams:[{no, leads, members}], unassigned, teamOf } */
+  function defaultLeadMode(s) { return s && s.cat === '忠恕週六' ? 'split' : 'single'; }
+  function leadInfo(s, sm, pids) {
+    sm = sm && typeof sm === 'object' ? sm : {};
+    const P = (pids || []).map(Number);
+    const def = defaultLeadMode(s), mode = LEAD_MODES.includes(sm.leadMode) ? sm.leadMode : def;
+    const n = Number.isInteger(sm.teams) && sm.teams >= 2 && sm.teams <= 6 ? sm.teams : 2;
+    let L = sm.leads && typeof sm.leads === 'object' ? Object.keys(sm.leads).filter((k) => sm.leads[k] === true && RE_PID.test(k)).map(Number) : [];
+    if (!L.length && sm.leadPid != null && RE_PID.test(String(sm.leadPid))) L = [+sm.leadPid];
+    const leads = P.filter((id) => L.includes(id));
+    const teamOf = (id) => { const t = sm.team && typeof sm.team === 'object' ? sm.team[id] : null; return mode === 'split' && Number.isInteger(t) && t >= 1 && t <= n ? t : 0; };
+    const teams = [], unassigned = [];
+    if (mode === 'split') {
+      for (let i = 1; i <= n; i++) teams.push({ no: i, leads: [], members: [] });
+      for (const id of P) { const t = teamOf(id); if (!t) unassigned.push(id); else (leads.includes(id) ? teams[t - 1].leads : teams[t - 1].members).push(id); }
+    }
+    const teamed = teams.some((t) => t.leads.length + t.members.length > 0); // 至少一隊有人
+    return { mode, def, adjusted: mode !== def || (mode === 'split' && n !== 2), n, leads, teams, unassigned, teamOf, teamed };
+  }
+  // 小組長文字：分隊「①林國棟 ②陳秀蘭 林小明（未分隊）」；共同／單一或分隊但還沒有人分隊「林國棟、陳秀蘭」
+  function leadText(info, nameOf) {
+    if (!info || !info.leads.length) return '';
+    if (info.mode !== 'split' || !info.teamed) return info.leads.map(nameOf).join('、');
+    const out = [];
+    for (const t of info.teams) for (const id of t.leads) out.push(TEAM_NO[t.no - 1] + nameOf(id));
+    for (const id of info.leads) if (!info.teamOf(id)) out.push(nameOf(id) + '（未分隊）');
+    return out.join(' ');
+  }
+  Object.assign(window.TDRoles, { isJzSlot, slotMetaNulls, LEAD_MODES, LEAD_MODE_TXT, TEAM_NO, defaultLeadMode, leadInfo, leadText });
   const slotMetaOf = (sid) => (((E.getState() || {}).slotMeta) || {})[sid] || {};
   const slotPids = (sid) => (M.asg[sid] ? M.asg[sid].p : []);
   function slotRolesMap(sid) { return rolesFromMeta(slotMetaOf(sid), slotPids(sid)); }
-  function slotLeadPid(sid) { const l = slotMetaOf(sid).leadPid; return l != null && slotPids(sid).includes(+l) ? +l : 0; }
+  // v31：目前的帶隊資訊（只算仍排在格內的人）
+  const slotLeadInfo = (sid) => leadInfo(M.byId[sid], slotMetaOf(sid), slotPids(sid));
+  const leadModeOf = (s) => (s ? slotLeadInfo(s.id).mode : 'single');
+  const slotLeadPids = (sid) => slotLeadInfo(sid).leads;
+  const slotTeamOf = (sid, pid) => slotLeadInfo(sid).teamOf(+pid);
+  function slotTeams(sid) { const i = slotLeadInfo(sid); return Object.assign(i.teams.map((t) => ({ no: t.no, leads: t.leads.slice(), members: t.members.slice() })), { unassigned: i.unassigned.slice() }); }
+  const slotLeadLabel = (sid) => leadText(slotLeadInfo(sid), (id) => (M.pById[id] || {}).n || String(id));
+  Object.assign(window.TDRoles, { leadModeOf, slotLeadPids, slotTeamOf, slotTeams, slotLeadLabel });
+  function slotLeadPid(sid) { return slotLeadPids(sid)[0] || 0; }
   function slotMetaCan(sid, pid) {
     const s = M.byId[sid], p = M.pById[+pid];
     if (!s || !isJzSlot(s) || !p || !need(can(s.area, 'jz'))) return null;
@@ -1783,44 +1844,210 @@
   function setSlotLead(sid, pid) {
     const s = M.byId[sid]; if (!s || !isJzSlot(s)) return;
     if (pid) { if (!slotMetaCan(sid, pid)) return render(); } else if (!need(can(s.area, 'jz'))) return render();
-    const up = { [`slotMeta/${sid}/leadPid`]: pid ? +pid : null };
+    // v31：改寫為 leads（同次清掉舊版 leadPid）
+    const up = leadsUpdate(sid, pid ? [+pid] : []);
+    if (!Object.keys(up).length) return;
     const p = pid ? M.pById[+pid] : null;
     store.update(Object.assign(up, logOp(s.area, p ? `${slotName(s)} 指定 ${p.n} 為小組長` : `${slotName(s)} 取消指定小組長`, mkUndo(up)), touchArea(s.area)));
     toast(p ? `已指定 ${p.n} 為小組長` : '已取消指定小組長');
   }
-  // B4 忠恕輪值「職務設定」卡：姓名｜負責角色（導覽／接駁／其他）｜負責職掌（小組長）
+  /* ---------------- v31 多位小組長：帶隊方式、分隊 ---------------- */
+  const rawSlotMeta = (sid) => { const r = (D().slotMeta || {})[sid]; return r && typeof r === 'object' ? r : {}; };
+  // 把小組長設成 want（陣列），回傳要寫入的 map：leads/{pid} 增減，舊版 leadPid 一律清掉
+  function leadsUpdate(sid, want) {
+    const raw = rawSlotMeta(sid), up = {}, W = new Set(want.map(Number));
+    const cur = raw.leads && typeof raw.leads === 'object' ? raw.leads : {};
+    for (const k of Object.keys(cur)) if (RE_PID.test(k) && !W.has(+k)) up[`slotMeta/${sid}/leads/${k}`] = null;
+    for (const id of W) if (cur[id] !== true) up[`slotMeta/${sid}/leads/${id}`] = true;
+    if (raw.leadPid != null) up[`slotMeta/${sid}/leadPid`] = null;
+    return up;
+  }
+  function slotMetaEditable(sid) {
+    const s = M.byId[sid];
+    if (!s || !isJzSlot(s)) return null;
+    if (s.cancel) { toast('這一格已取消'); return null; }
+    if (!need(can(s.area, 'jz'))) return null;
+    return s;
+  }
+  function writeSlotMeta(s, up, msg, tmsg) {
+    if (!Object.keys(up).length) { toast('沒有變更'); return false; }
+    store.update(Object.assign(up, logOp(s.area, `${slotName(s)} ${msg}`, mkUndo(up)), touchArea(s.area)));
+    if (tmsg) toast(tmsg);
+    return true;
+  }
+  const pn = (id) => (M.pById[id] || {}).n || String(id);
+  // 負責職掌「小組長」切換：單一小組長時換人；共同／分隊可多位
+  function toggleSlotLead(sid, pid) {
+    const s = slotMetaEditable(sid); if (!s) return render();
+    if (!slotPids(sid).includes(+pid)) { toast('這個人已不在這一格'); return render(); }
+    const info = slotLeadInfo(sid), on = info.leads.includes(+pid);
+    let want;
+    if (info.mode === 'single') want = on ? [] : [+pid];
+    else want = on ? info.leads.filter((x) => x !== +pid) : info.leads.concat([+pid]);
+    const up = leadsUpdate(sid, want);
+    // 分隊負責：新的小組長還沒分隊時，放進還沒有小組長的隊（沒有就放人數最少的隊）
+    if (!on && info.mode === 'split' && !info.teamOf(+pid)) {
+      const t = info.teams.slice().sort((a, b) => (a.leads.length - b.leads.length) || ((a.leads.length + a.members.length) - (b.leads.length + b.members.length)) || (a.no - b.no))[0];
+      if (t) up[`slotMeta/${sid}/team/${+pid}`] = t.no;
+    }
+    const swapped = info.mode === 'single' && !on && info.leads.length;
+    writeSlotMeta(s, up, on ? `取消 ${pn(pid)} 的小組長` : swapped ? `小組長改為 ${pn(pid)}（原 ${info.leads.map(pn).join('、')}）` : `指定 ${pn(pid)} 為小組長`, on ? `已取消 ${pn(pid)} 的小組長` : `已指定 ${pn(pid)} 為小組長${up[`slotMeta/${sid}/team/${+pid}`] ? `（第 ${up[`slotMeta/${sid}/team/${+pid}`]} 隊）` : ''}`);
+  }
+  // 帶隊方式：與預設相同時存 null（＝依預設）；改成單一小組長時只保留第一位
+  function setSlotLeadMode(sid, mode, reset) {
+    const s = slotMetaEditable(sid); if (!s) return render();
+    const info = slotLeadInfo(sid), raw = rawSlotMeta(sid);
+    const m = reset ? info.def : mode;
+    if (!LEAD_MODES.includes(m)) return render();
+    const up = {};
+    let movedR = 0;
+    const val = m === info.def ? null : m;
+    if ((raw.leadMode || null) !== val) up[`slotMeta/${sid}/leadMode`] = val;
+    if (reset && raw.teams != null) {
+      // 還原為 2 隊：第 3 隊以後的人同次改為未分隊（列入復原）
+      up[`slotMeta/${sid}/teams`] = null;
+      const tm = raw.team && typeof raw.team === 'object' ? raw.team : {};
+      for (const k of Object.keys(tm)) if (RE_PID.test(k) && +tm[k] > 2) { up[`slotMeta/${sid}/team/${k}`] = null; if (slotPids(sid).includes(+k)) movedR++; }
+    }
+    let drop = [];
+    if (m === 'single' && info.leads.length > 1) { drop = info.leads.slice(1); Object.assign(up, leadsUpdate(sid, info.leads.slice(0, 1))); }
+    if (!Object.keys(up).length) return render();
+    if (movedR && !confirm(`還原為 2 隊後，第 3 隊以後的 ${movedR} 人會變成「尚未分隊」。確定？`)) return render();
+    if (drop.length && !confirm(`改為「單一小組長」只保留 ${pn(info.leads[0])}，${drop.map(pn).join('、')} 會取消小組長。確定？`)) return render();
+    writeSlotMeta(s, up, reset ? `帶隊方式還原為預設（${LEAD_MODE_TXT[m]}）` : `帶隊方式改為「${LEAD_MODE_TXT[m]}」`, reset ? `已還原為預設：${LEAD_MODE_TXT[m]}` : `帶隊方式：${LEAD_MODE_TXT[m]}`);
+  }
+  // 隊數 2–6；減少時被拿掉的隊的人改為未分隊
+  function setSlotTeams(sid, n) {
+    const s = slotMetaEditable(sid); if (!s) return render();
+    const info = slotLeadInfo(sid), raw = rawSlotMeta(sid);
+    if (info.mode !== 'split' || !Number.isInteger(n) || n < 2 || n > 6 || n === info.n) return render();
+    const up = { [`slotMeta/${sid}/teams`]: n === 2 ? null : n };
+    let moved = 0;
+    const tm = raw.team && typeof raw.team === 'object' ? raw.team : {};
+    for (const k of Object.keys(tm)) if (RE_PID.test(k) && +tm[k] > n) { up[`slotMeta/${sid}/team/${k}`] = null; if (slotPids(sid).includes(+k)) moved++; }
+    if (moved && !confirm(`減為 ${n} 隊後，第 ${n + 1} 隊以後的 ${moved} 人會變成「尚未分隊」。確定？`)) return render();
+    writeSlotMeta(s, up, `分為 ${n} 隊`, `已分為 ${n} 隊${moved ? `，${moved} 人尚未分隊` : ''}`);
+  }
+  function setSlotTeam(sid, pid, t) {
+    const s = slotMetaEditable(sid); if (!s) return render();
+    if (!slotPids(sid).includes(+pid)) { toast('這個人已不在這一格'); return render(); }
+    const info = slotLeadInfo(sid); if (info.mode !== 'split') return render();
+    if (!Number.isInteger(t) || t < 0 || t > info.n) return render();
+    const cur = info.teamOf(+pid), nt = cur === t ? 0 : t; // 再點一次同一隊＝改回未分隊
+    const raw = rawSlotMeta(sid), rawT = raw.team && typeof raw.team === 'object' ? raw.team[pid] : null;
+    if ((rawT == null ? 0 : rawT) === nt) return render();
+    const up = { [`slotMeta/${sid}/team/${+pid}`]: nt || null };
+    writeSlotMeta(s, up, nt ? `${pn(pid)} 分到第 ${nt} 隊` : `${pn(pid)} 改為未分隊`, nt ? `${pn(pid)} → 第 ${nt} 隊` : `${pn(pid)} 改為未分隊`);
+  }
+  // 自動平分：保留已分隊的人；未分隊的小組長先各放到不同隊，其他人補到人數最少的隊
+  function autoSplitSlot(sid) {
+    const s = slotMetaEditable(sid); if (!s) return render();
+    const info = slotLeadInfo(sid); if (info.mode !== 'split') return render();
+    if (!info.unassigned.length) return toast('所有人都已分隊');
+    const T = info.teams.map((t) => ({ no: t.no, L: t.leads.length, N: t.leads.length + t.members.length }));
+    const up = {};
+    const put = (id, t) => { up[`slotMeta/${sid}/team/${id}`] = t.no; t.N++; };
+    for (const id of info.unassigned.filter((x) => info.leads.includes(x))) { const t = T.slice().sort((a, b) => a.L - b.L || a.N - b.N || a.no - b.no)[0]; t.L++; put(id, t); }
+    for (const id of info.unassigned.filter((x) => !info.leads.includes(x))) { const t = T.slice().sort((a, b) => a.N - b.N || a.no - b.no)[0]; put(id, t); }
+    writeSlotMeta(s, up, `自動平分 ${info.unassigned.length} 人到 ${info.n} 隊`, `已自動平分：${T.map((t) => `第 ${t.no} 隊 ${t.N} 人`).join('・')}`);
+  }
+  // 沿用上次分隊：同區、較早的最近一場忠恕週六（有這次也在的人的分隊資料），兩場都在的人照抄隊別
+  function prevSplitSlot(s) {
+    const cur = slotPids(s.id);
+    const st = (E.getState() || {}).slotMeta || {};
+    const list = M.slots.filter((x) => x.id !== s.id && isJzSlot(x) && x.cat === '忠恕週六' && x.area === s.area && !x.cancel && x.d < s.d).sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : 0));
+    for (const x of list) {
+      const xi = leadInfo(x, st[x.id], slotPids(x.id));
+      if (xi.mode === 'split' && cur.some((id) => xi.teamOf(id))) return { x, xi };
+    }
+    return null;
+  }
+  function copyPrevSplit(sid) {
+    const s = slotMetaEditable(sid); if (!s) return render();
+    const info = slotLeadInfo(sid); if (info.mode !== 'split') return render();
+    const pv = prevSplitSlot(s);
+    if (!pv) return toast('找不到同區較早的忠恕週六分隊資料（需有這次也在的人）');
+    const up = {};
+    let n = info.n;
+    if (pv.xi.n > n) { n = pv.xi.n; up[`slotMeta/${sid}/teams`] = n; }
+    let k = 0;
+    for (const id of slotPids(sid)) { const t = pv.xi.teamOf(id); if (t && t <= n && info.teamOf(id) !== t) { up[`slotMeta/${sid}/team/${id}`] = t; k++; } }
+    if (!k) return toast(`與 ${slotName(pv.x)} 的分隊相同，沒有變更`);
+    if (!confirm(`沿用 ${slotName(pv.x)} 的分隊，為 ${k} 人設定隊別？（只改兩場都在的人）`)) return;
+    writeSlotMeta(s, up, `沿用 ${slotName(pv.x)} 的分隊（${k} 人）`, `已沿用上次分隊：${k} 人`);
+  }
+  // B4 忠恕輪值「職務設定」卡：帶隊方式（v31）＋ 姓名｜負責角色（導覽／接駁／其他）｜負責職掌（小組長）｜隊別（分隊時）
   function slotRoleCardHtml(s, A, canEdit) {
     if (!isJzSlot(s)) return '';
-    const sid = s.id, cat = roleCatOf('忠恕'), rm = slotRolesMap(sid), leadPid = slotLeadPid(sid);
+    const sid = s.id, cat = roleCatOf('忠恕'), rm = slotRolesMap(sid), info = slotLeadInfo(sid), leads = info.leads;
     const ed = UI.sroleEd && UI.sroleEd.sid === sid && A.some((p) => p.id === UI.sroleEd.pid) ? UI.sroleEd : null;
     const rosterLead = (p) => /忠恕小組長/.test(p.lead || '') || /小組長/.test(p.zr || '');
-    const inferred = !leadPid ? A.filter(rosterLead) : [];
+    const inferred = !leads.length ? A.filter(rosterLead) : [];
     const counts = {};
     for (const p of A) for (const r of splitRoles(rm[p.id])) counts[r] = (counts[r] || 0) + 1;
     const none = A.filter((p) => !rm[p.id]).length;
     const sum = cat.list.map(([b]) => b).filter((b) => counts[b]).concat(Object.keys(counts).filter((r) => !cat.list.some(([b]) => b === r))).map((r) => `${r} ${counts[r]}`).join('・');
-    const cands = A.slice().sort((a, b) => rosterLead(b) - rosterLead(a));
-    const leadSel = canEdit && !s.cancel ? `<label class="small">負責職掌「小組長」<select aria-label="指定小組長" data-act-change="slead-set" data-sid="${esc(sid)}"><option value="">未指定</option>${cands.map((p) => `<option value="${p.id}" ${p.id === leadPid ? 'selected' : ''}>${esc(p.n)}${rosterLead(p) ? '（名冊小組長）' : ''}</option>`).join('')}</select></label>` : '';
+    const edit = canEdit && !s.cancel, split = info.mode === 'split';
+    const sidA = esc(sid);
+    // 帶隊方式
+    const modeSel = edit
+      ? `<label class="small">帶隊方式 <select aria-label="帶隊方式" data-act-change="smode-set" data-sid="${sidA}">${LEAD_MODES.map((m) => `<option value="${m}" ${m === info.mode ? 'selected' : ''}>${LEAD_MODE_TXT[m]}</option>`).join('')}</select></label>`
+      : `<span class="small">帶隊方式 <b>${LEAD_MODE_TXT[info.mode]}</b></span>`;
+    const defNote = info.adjusted
+      ? `${tag('wn', '已調整')}<span class="muted small">${esc(s.cat)}預設為「${LEAD_MODE_TXT[info.def]}」${info.def === 'split' ? '2 隊' : ''}</span>${edit ? `<button type="button" class="btn sm" data-act="smode-reset" data-sid="${sidA}">還原為預設</button>` : ''}`
+      : `<span class="muted small">（${esc(s.cat)}預設）</span>`;
+    // 分隊：隊數、各隊人數、尚未分隊、自動平分／沿用上次分隊
+    let splitBox = '';
+    if (split) {
+      const sz = info.teams.map((t) => t.leads.length + t.members.length), gap = A.length ? Math.max(...sz) - Math.min(...sz) : 0;
+      const gapLim = E.teamGapOf(M.R);
+      const stepBtn = (n, txt, lbl) => `<button type="button" class="btn sm" data-act="steams-set" data-sid="${sidA}" data-n="${n}" aria-label="${lbl}" ${n < 2 || n > 6 ? 'disabled' : ''}>${txt}</button>`;
+      const pv = edit && info.unassigned.length + A.length ? prevSplitSlot(s) : null;
+      splitBox = `<div class="team-box">
+        <div class="row-t">${edit ? `<span class="small">隊數</span>${stepBtn(info.n - 1, '−', '減少一隊')}<b class="num">${info.n}</b>${stepBtn(info.n + 1, '＋', '增加一隊')}` : `<span class="small">共 <b>${info.n}</b> 隊</span>`}
+          <span class="small">${info.teams.map((t, i) => `${TEAM_NO[t.no - 1]} ${sz[i]} 人`).join('・')}${A.length ? `<span class="${gap >= gapLim ? 't-warn' : 'muted'}">（相差 ${gap} 人）</span>` : ''}</span></div>
+        ${info.unassigned.length ? `<div class="small">${tag('wn', `尚未分隊 ${info.unassigned.length} 人`)} <span class="muted">${esc(info.unassigned.map(pn).join('、'))}</span></div>` : ''}
+        ${edit && A.length ? `<div class="acts"><button type="button" class="btn sm pri-out" data-act="steam-auto" data-sid="${sidA}" ${info.unassigned.length ? '' : 'disabled'}>自動平分</button><button type="button" class="btn sm" data-act="steam-copy" data-sid="${sidA}" ${pv ? '' : 'disabled'} title="${pv ? '沿用 ' + esc(slotName(pv.x)) : '同區較早的忠恕週六沒有可沿用的分隊'}">沿用上次分隊</button>${pv ? `<span class="muted small">上次：${esc(slotName(pv.x))}</span>` : ''}</div>` : ''}
+        <div class="muted small">每位小組長只帶領、聯絡自己這一隊；小組長請各在不同隊。自動平分會保留已分好的人。</div>
+      </div>`;
+    }
+    const leadSum = leads.length
+      ? `小組長 ${esc(slotLeadLabel(sid))}${split ? '' : info.mode === 'co' && leads.length > 1 ? '（共同負責）' : ''}`
+      : inferred.length ? `<span class="muted">尚未指定小組長；依名冊推定：${esc(inferred.map((p) => p.n).join('、'))}</span>` : '<span class="t-warn">尚未指定小組長</span>';
     const editor = (p) => {
       const draft = ed.draft || [];
-      const chips = cat.list.map(([b]) => { const on = draft.includes(b); return `<button type="button" class="chip sm ${on ? 'on' : ''}" aria-pressed="${on}" data-act="srole-tog" data-sid="${esc(sid)}" data-role="${esc(b)}">${esc(b)}</button>`; }).join('');
+      const chips = cat.list.map(([b]) => { const on = draft.includes(b); return `<button type="button" class="chip sm ${on ? 'on' : ''}" aria-pressed="${on}" data-act="srole-tog" data-sid="${sidA}" data-role="${esc(b)}">${esc(b)}</button>`; }).join('');
       const other = splitRoles(rm[p.id]).filter((r) => !cat.list.some(([b]) => b === r)).join('、');
       return `<div class="role-ed"><div class="muted small">可複選</div><div class="chips">${chips}</div>
-        <label>其他角色（多個用「、」分開）<input id="srlOther-${esc(sid)}-${p.id}" type="text" maxlength="40" value="${esc(other)}"></label>
-        <div class="acts"><button type="button" class="btn sm pri" data-act="srole-save" data-sid="${esc(sid)}" data-pid="${p.id}">儲存</button><button type="button" class="btn sm" data-act="srole-cancel">取消</button></div></div>`;
+        <label>其他角色（多個用「、」分開）<input id="srlOther-${sidA}-${p.id}" type="text" maxlength="40" value="${esc(other)}"></label>
+        <div class="acts"><button type="button" class="btn sm pri" data-act="srole-save" data-sid="${sidA}" data-pid="${p.id}">儲存</button><button type="button" class="btn sm" data-act="srole-cancel">取消</button></div></div>`;
     };
-    const rows = A.map((p) => {
-      const isEd = ed && ed.pid === p.id;
+    const teamPick = (p) => {
+      if (!split) return '';
+      const t = info.teamOf(p.id);
+      if (!edit) return t ? `<span class="team-no" title="第 ${t} 隊">${TEAM_NO[t - 1]}</span>` : '<span class="muted small">未分隊</span>';
+      return `<span class="team-pick" role="group" aria-label="${esc(p.n)} 的隊別">${info.teams.map((x) => `<button type="button" class="chip sm team-chip ${x.no === t ? 'on' : ''}" aria-pressed="${x.no === t}" aria-label="第 ${x.no} 隊" title="第 ${x.no} 隊" data-act="steam-set" data-sid="${sidA}" data-pid="${p.id}" data-t="${x.no}">${TEAM_NO[x.no - 1]}</button>`).join('')}</span>`;
+    };
+    // 分隊時依隊別排序（①②…、未分隊最後），隊內小組長在前
+    const order = A.slice();
+    if (split) order.sort((a, b) => ((info.teamOf(a.id) || 99) - (info.teamOf(b.id) || 99)) || (leads.includes(b.id) - leads.includes(a.id)));
+    else order.sort((a, b) => leads.includes(b.id) - leads.includes(a.id));
+    const rows = order.map((p) => {
+      const isEd = ed && ed.pid === p.id, isL = leads.includes(p.id);
+      const leadCtl = edit
+        ? `<button type="button" class="chip sm ${isL ? 'on' : ''}" aria-pressed="${isL}" data-act="slead-tog" data-sid="${sidA}" data-pid="${p.id}" title="${info.mode === 'single' ? '單一小組長：選另一位會取代目前的小組長' : '可指定多位小組長'}">小組長</button>${!isL && rosterLead(p) ? '<span class="muted small">名冊小組長</span>' : ''}`
+        : isL ? tag('ok', '小組長') : inferred.some((x) => x.id === p.id) ? '<span class="muted small">（推定小組長）</span>' : '';
       return `<div class="role-row${isEd ? ' on' : ''}"><div class="role-n"><b>${esc(p.n)}</b></div>
         <div class="role-r">${rm[p.id] ? esc(rm[p.id]) : '<span class="muted">未設</span>'}</div>
-        <div class="role-d">${p.id === leadPid ? tag('ok', '小組長') : inferred.some((x) => x.id === p.id) ? '<span class="muted small">（推定小組長）</span>' : ''}</div>
-        ${canEdit && !s.cancel ? `<div class="role-b"><button type="button" class="btn sm" data-act="srole-edit" data-sid="${esc(sid)}" data-pid="${p.id}" aria-expanded="${!!isEd}">${isEd ? '收起' : '設定'}</button></div>` : ''}
+        <div class="role-d"><span class="lead-cell">${leadCtl}${teamPick(p)}</span></div>
+        ${edit ? `<div class="role-b"><button type="button" class="btn sm" data-act="srole-edit" data-sid="${sidA}" data-pid="${p.id}" aria-expanded="${!!isEd}">${isEd ? '收起' : '設定'}</button></div>` : ''}
         ${isEd ? editor(p) : ''}</div>`;
     }).join('');
     return `<section class="card role-card"><div class="row-h"><h2>職務設定</h2></div>
       <div class="muted small">忠恕輪值的負責角色（導覽、接駁等）與負責職掌「小組長」會印在服務手冊；這一格的設定只屬於這一天${s.joint ? '、本單位' : ''}。</div>
-      ${A.length ? `${leadSel}<div class="small">${leadPid ? `小組長 ${esc((M.pById[leadPid] || {}).n || '')}` : inferred.length ? `<span class="muted">尚未指定小組長；依名冊推定：${esc(inferred.map((p) => p.n).join('、'))}</span>` : '<span class="t-warn">尚未指定小組長</span>'}${sum ? '・' + esc(sum) : ''}${none ? `・<span class="muted">未設角色 ${none} 人</span>` : ''}</div>
-      <div class="role-list"><div class="role-row role-head muted small"><div class="role-n">姓名</div><div class="role-r">負責角色</div><div class="role-d">負責職掌</div>${canEdit && !s.cancel ? '<div class="role-b"></div>' : ''}</div>${rows}</div>` : '<div class="muted small">請先排入人員</div>'}
+      <div class="lead-mode"><div class="row-t">${modeSel}${defNote}</div><div class="muted small">${LEAD_MODE_DESC[info.mode]}${info.mode === 'single' ? '' : '，可指定多位小組長'}。</div></div>
+      ${A.length ? `${splitBox}<div class="small">${leadSum}${sum ? '・' + esc(sum) : ''}${none ? `・<span class="muted">未設角色 ${none} 人</span>` : ''}</div>
+      <div class="role-list"><div class="role-row role-head muted small"><div class="role-n">姓名</div><div class="role-r">負責角色</div><div class="role-d">負責職掌${split ? '／隊別' : ''}</div>${edit ? '<div class="role-b"></div>' : ''}</div>${rows}</div>` : '<div class="muted small">請先排入人員</div>'}
     </section>`;
   }
   function moveGroupMember(fromGk, toGk, pid) {
@@ -3820,7 +4047,7 @@
       const id = 'b3-slot-' + x.s.id;
       const sc = rowStCls(x, x.gap > 0);
       return `<a id="${esc(id)}" class="row ${sc} ${UI.b3FocusId === id ? 'b3-focus-pulse' : ''}" href="#/s/${esc(x.s.id)}"><div class="row-h"><b>${esc(slotName(x.s))}</b><span class="num ${x.gap > 0 ? 't-bad' : ''}">${x.n}／${x.need}</span></div>
-        <div class="row-t">${tag('no', x.s.cat)}${jtTag(x.s)}${st(x, x.gap > 0 ? (x.n ? `缺 ${x.gap}` : '還沒排') : '')}${pTag}${tag('no', own)}${pNote}${isJzSlot(x.s) && slotLeadPid(x.s.id) ? `<span class="muted small">小組長 ${esc((M.pById[slotLeadPid(x.s.id)] || {}).n || '')}</span>` : ''}
+        <div class="row-t">${tag('no', x.s.cat)}${jtTag(x.s)}${st(x, x.gap > 0 ? (x.n ? `缺 ${x.gap}` : '還沒排') : '')}${pTag}${tag('no', own)}${pNote}${isJzSlot(x.s) && slotLeadPid(x.s.id) ? `<span class="muted small">小組長 ${esc(slotLeadLabel(x.s.id))}</span>` : ''}
         ${x.s.joint && !x.s.cancel ? `<span class="muted small">本區 ${x.n}/${x.need}・合計 ${jtProg(x.s).tn}/${jtProg(x.s).tneed}</span>` : ''}${ed.length ? `<span class="muted small">${esc(ed.map((u) => u.name).join('、'))} 正在編輯</span>` : ''}</div></a>`;
     };
 
@@ -5521,6 +5748,12 @@
       render();
     }
     else if (a === 'srole-cancel') { UI.sroleEd = null; render(); }
+    else if (a === 'slead-tog') { if (RE_SID.test(d.sid || '') && RE_PID.test(d.pid || '')) toggleSlotLead(d.sid, +d.pid); } // v31 多位小組長
+    else if (a === 'smode-reset') { if (RE_SID.test(d.sid || '')) setSlotLeadMode(d.sid, '', true); }
+    else if (a === 'steams-set') { if (RE_SID.test(d.sid || '') && /^[2-6]$/.test(d.n || '')) setSlotTeams(d.sid, +d.n); }
+    else if (a === 'steam-set') { if (RE_SID.test(d.sid || '') && RE_PID.test(d.pid || '') && /^[0-6]$/.test(d.t || '')) setSlotTeam(d.sid, +d.pid, +d.t); }
+    else if (a === 'steam-auto') { if (RE_SID.test(d.sid || '')) autoSplitSlot(d.sid); }
+    else if (a === 'steam-copy') { if (RE_SID.test(d.sid || '')) copyPrevSplit(d.sid); }
     else if (a === 'srole-tog') {
       const ed = UI.sroleEd; if (!ed || ed.sid !== d.sid || !roleCatOf('忠恕').list.some(([b]) => b === d.role)) return;
       ed.draft = ed.draft.includes(d.role) ? ed.draft.filter((r) => r !== d.role) : ed.draft.concat([d.role]);
@@ -5669,7 +5902,7 @@
       if (conflict.length) return toast(`有 ${conflict.length} 處在這之後已被改過，無法自動復原，請手動調整`);
       const desc = list.map((u) => { const k = u.p.split('/'); const who = RE_PID.test(k[2] || '') && M.pById[+k[2]] ? M.pById[+k[2]].n : ''; const where = k[0] === 'assign' && M.byId[k[1]] ? slotName(M.byId[k[1]]) : gmOf(k[1]) ? gmOf(k[1]).name : k[1]; return `・${where} ${who}：${u.v == null ? '移除' : '恢復'}`; });
       list.forEach((u, i) => { const k = u.p.split('/'); if (k[0] === 'hold') desc[i] = `・${k[1] === 's' && M.byId[k[2]] ? slotName(M.byId[k[2]]) : gmOf(k[2]) ? gmOf(k[2]).name : k[2]} 排人狀態：${u.v == null ? '恢復正常排人' : '恢復「' + E.holdLabel(u.v) + '」'}`; }); // v23
-      list.forEach((u, i) => { const k = u.p.split('/'); if (k[0] === 'slotMeta' && M.byId[k[1]]) desc[i] = `・${slotName(M.byId[k[1]])} ${k[2] === 'leadPid' ? '小組長' : ((M.pById[+k[3]] || {}).n || '') + ' 負責角色'}：${u.v == null ? '移除' : '恢復'}`; }); // v23 忠恕輪值職務
+      list.forEach((u, i) => { const k = u.p.split('/'); if (k[0] === 'slotMeta' && M.byId[k[1]]) { const nm = (M.pById[+k[3]] || {}).n || ''; const what = k[2] === 'leadPid' ? '小組長' : k[2] === 'roles' ? nm + ' 負責角色' : k[2] === 'leads' ? nm + ' 小組長' : k[2] === 'team' ? nm + ' 隊別' : k[2] === 'teams' ? '隊數' : '帶隊方式'; const val = k[2] === 'leadMode' ? (u.v == null ? '恢復預設' : '恢復「' + (LEAD_MODE_TXT[u.v] || u.v) + '」') : k[2] === 'teams' ? (u.v == null ? '恢復 2 隊' : '恢復 ' + u.v + ' 隊') : k[2] === 'team' ? (u.v == null ? '恢復未分隊' : '恢復第 ' + u.v + ' 隊') : (u.v == null ? '移除' : '恢復'); desc[i] = `・${slotName(M.byId[k[1]])} ${what}：${val}`; } }); // v23 忠恕輪值職務／v31 多位小組長
       if (!confirm(`復原「${l.msg}」？會改動：\n${desc.slice(0, 20).join('\n')}${desc.length > 20 ? '\n…共 ' + desc.length + ' 處' : ''}`)) return;
       const up = {};
       for (const u of list) up[u.p] = u.v;
@@ -5731,6 +5964,7 @@
     else if (a === 'b1-area') { location.hash = '#/b1/' + t.value; }
     else if (a === 'b1-cook') { UI.b1ShowCook = t.checked; render(); }
     else if (a === 'slead-set') setSlotLead(d.sid, t.value && RE_PID.test(t.value) ? +t.value : 0); // v23 忠恕小組長
+    else if (a === 'smode-set') { if (RE_SID.test(d.sid || '') && LEAD_MODES.includes(t.value)) setSlotLeadMode(d.sid, t.value); else render(); } // v31 帶隊方式
     else if (a === 'role-one') {
       // v23 廚務單選角色（主廚／大廚／二廚）
       if (!RE_PID.test(d.pid || '') || !saveRoles(d.gk, +d.pid, t.value)) render();

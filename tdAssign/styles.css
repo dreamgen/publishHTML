@@ -293,6 +293,15 @@ a[class^="c-"], a.small, .row-t > a { display: inline-flex; align-items: center;
 .role-ed { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; padding-top: 6px; }
 .role-pick { display: inline-flex; align-items: center; gap: 4px; }
 .role-pick select { min-height: 36px; font-size: 13px; padding: 0 6px; }
+/* v31 多位小組長：帶隊方式、分隊 */
+.lead-mode { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
+.lead-mode select { min-height: 40px; font-size: 14px; padding: 0 8px; margin-left: 4px; }
+.team-box { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; margin: 6px 0; border: 1px dashed var(--line); border-radius: 10px; }
+.team-box .row-t { align-items: center; gap: 6px; }
+.lead-cell { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.team-pick { display: inline-flex; flex-wrap: wrap; gap: 2px; }
+.chip.sm.team-chip { min-width: 36px; padding: 0 6px; font-size: 15px; }
+.team-no { font-size: 16px; font-weight: 700; }
 @media (max-width: 520px) { .role-row { grid-template-columns: 1fr auto auto; } .role-r { grid-column: 1 / -1; grid-row: 2; } .role-head .role-r { display: none; } }
 
 .load-row { display: grid; grid-template-columns: 48px 1fr 44px; gap: 10px; align-items: center; }

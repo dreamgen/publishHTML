@@ -168,9 +168,18 @@
   const jtTagOf = (s, ctx) => (s && s.joint && !s.cancel && typeof ctx.jtTag === 'function' ? ctx.jtTag(s) : '');
   function jtUnitOf(x, ctx) { return typeof ctx.jtUnit === 'function' ? ctx.jtUnit(x) : (x.area || ''); }
   // 該單位的帶隊者（小組長／主廚）：有組別者取組長，否則取名單中符合資格的人
+  // v31 多位小組長：忠恕輪值格的帶隊資訊（TDRoles.leadInfo；非忠恕格回 null）
+  function jzLeadInfo(s, ctx) {
+    const TR = window.TDRoles;
+    if (!s || !TR || !TR.leadInfo || !TR.isJzSlot || !TR.isJzSlot(s)) return null;
+    return TR.leadInfo(s, (ctx.D().slotMeta || {})[s.id], (ctx.M.asg[s.id] || { p: [] }).p);
+  }
+  const rtName = (ctx, id) => (ctx.M.pById[id] || {}).n || String(id);
   function jtUnitLead(x, ctx) {
     if (!ctx.E.needsLead(x)) return '';
     if (x.groupKey) { const l = ctx.groupLead(x.groupKey); return l ? l.n : ''; }
+    const li = jzLeadInfo(x, ctx); // v31：有指定小組長時列出全部（分隊為 ①②）
+    if (li && li.leads.length) return window.TDRoles.leadText(li, (id) => rtName(ctx, id));
     return effectiveSlotCrew(x.id, ctx).filter((c) => ctx.E.canLead(c.p, x)).map((c) => c.p.n).join('、');
   }
   // 同 jt 分擔單位（含自己），非合作回 [s]
@@ -1028,6 +1037,14 @@
       .slice(0, 5);
     const reasons = ['身體不適', '家裡有事', '工作請不了假', '沒有交通'];
     const leadP = s.groupKey ? ctx.groupLead(s.groupKey) : null;
+    // v31：分隊負責交給本人那一隊的小組長；共同負責列出全部小組長
+    const li2 = jzLeadInfo(s, ctx);
+    let leadTxt = leadP ? leadP.n : '';
+    if (li2 && li2.leads.length) {
+      const myT = li2.teamOf(p.id), own = myT ? li2.leads.filter((id) => li2.teamOf(id) === myT) : [];
+      leadTxt = (li2.mode === 'split' && own.length ? own : li2.leads).filter((id) => id !== p.id).map((id) => rtName(ctx, id)).join('、') || leadTxt;
+      if (li2.mode === 'split' && own.length && leadTxt) leadTxt = `${window.TDRoles.TEAM_NO[myT - 1]} ${leadTxt}`;
+    }
 
     return `${ctx.wsHeader('R', 'm2', area)}<main class="wide-main">
       <div class="page-head">
@@ -1066,7 +1083,7 @@
         <aside class="split-side">
           <section class="card">
             <h2>不知道找誰？</h2>
-            <div class="muted small">交給${leadP ? `小組長 <b>${h(leadP.n)}</b>` : `${h(s.area)} 區長／調度台`}統籌安排；越早送出越好找人。</div>
+            <div class="muted small">交給${leadTxt ? `小組長 <b>${h(leadTxt)}</b>` : `${h(s.area)} 區長／調度台`}統籌安排；越早送出越好找人。</div>
             <button type="button" class="btn pri big" data-act="rt-m2-submit" data-sid="${h(sid)}" data-pid="${p.id}">送出無法出席通知</button>
             <div class="muted small" style="margin-top:6px">若未來整段期間都不方便，請於 <a href="#/my">我的服務</a> 點選告知不方便的月份。</div>
           </section>
@@ -1110,8 +1127,29 @@
     const ans = fbPrev ? { 0: fbPrev.headcount || '剛好', 1: fbPrev.transport || '順利', 2: fbPrev.workload || '剛好' } : RUI.m3Ans;
     if (fbPrev) Object.assign(RUI.m3Ans, ans);
 
+    // v31 分隊負責：隊別分頁（預設為登入者帶的那一隊，否則第 1 隊；其他隊仍可切換查看）
+    const li3 = jzLeadInfo(s, ctx), TN = (window.TDRoles || {}).TEAM_NO || [];
+    const tOf = (it) => (li3 ? li3.teamOf(it.isSub && it.rsvp && it.rsvp.origPid ? +it.rsvp.origPid : it.pid) : 0);
+    let m3Team = 0, teamTabs = '', leadHdr = '';
+    if (li3 && li3.mode === 'split') {
+      const bpr = ctx.myBoundPerson ? ctx.myBoundPerson() : null, bp = bpr && ctx.boundOk && ctx.boundOk(bpr) ? bpr.p : null; // { p, status }
+      const myT = bp && li3.leads.includes(bp.id) ? li3.teamOf(bp.id) : 0;
+      const cntOf = (t) => crew.filter((it) => tOf(it) === t).length;
+      // 預設：登入者帶的隊有人 → 該隊；否則（含整格都還沒分隊）→ 全部，不開在空的隊
+      if (!RUI.m3Team || RUI.m3Team.sid !== s.id) RUI.m3Team = { sid: s.id, t: myT && cntOf(myT) ? myT : -2 };
+      m3Team = RUI.m3Team.t;
+      const tabs = li3.teams.map((x) => ({ t: x.no, lbl: `${TN[x.no - 1]} 第 ${x.no} 隊`, sub: x.leads.map((id) => rtName(ctx, id)).join('、'), n: cntOf(x.no) }));
+      if (crew.some((it) => !tOf(it))) tabs.push({ t: -1, lbl: '未分隊', sub: '', n: crew.filter((it) => !tOf(it)).length });
+      tabs.push({ t: -2, lbl: '全部', sub: '', n: crew.length });
+      if (!tabs.some((x) => x.t === m3Team)) m3Team = RUI.m3Team.t = -2;
+      teamTabs = `<div class="rt-pill-group" role="tablist" aria-label="隊別">${tabs.map((x) => `<button type="button" role="tab" aria-selected="${x.t === m3Team}" class="chip sm ${x.t === m3Team ? 'on' : ''}" data-act="rt-m3-team" data-sid="${h(s.id)}" data-t="${x.t}">${h(x.lbl)}（${x.n}）${x.sub ? ' · ' + h(x.sub) : ''}${myT && x.t === myT ? ' · 我帶的隊' : ''}</button>`).join('')}</div>`;
+      leadHdr = `分隊負責 · 小組長 ${h(window.TDRoles.leadText(li3, (id) => rtName(ctx, id)) || '尚未指定')}`;
+    } else if (li3 && li3.leads.length) {
+      leadHdr = `${li3.mode === 'co' ? '共同負責 · ' : ''}小組長 ${h(li3.leads.map((id) => rtName(ctx, id)).join('、'))}`;
+    }
+    const inTab = (it) => !m3Team || m3Team === -2 || (m3Team === -1 ? !tOf(it) : tOf(it) === m3Team);
     let hereCnt = 0;
-    const crewRows = crew.map((it) => {
+    const crewRows = crew.filter(inTab).map((it) => {
       const c = ck[it.pid];
       const on = !!(c && c.here);
       if (on) hereCnt++;
@@ -1144,15 +1182,16 @@
 
       <div class="cmd-grid">
         <div class="cmd-card cmd-ok"><div class="cmd-k">已到</div><div class="cmd-v">${hereCnt}</div></div>
-        <div class="cmd-card cmd-warn"><div class="cmd-k">未到</div><div class="cmd-v">${Math.max(0, crew.length - hereCnt)}</div></div>
-        <div class="cmd-card"><div class="cmd-k">名單共計</div><div class="cmd-v">${crew.length}</div></div>
+        <div class="cmd-card cmd-warn"><div class="cmd-k">未到</div><div class="cmd-v">${Math.max(0, crew.filter(inTab).length - hereCnt)}</div></div>
+        <div class="cmd-card"><div class="cmd-k">${m3Team && m3Team !== -2 ? '本隊名單' : '名單共計'}</div><div class="cmd-v">${crew.filter(inTab).length}</div></div>
       </div>
 
       <div class="split-grid">
         <div class="split-main">
           <section class="card">
             <div class="row-h"><h2>點擊人員切換「已到／未到」</h2><span class="muted small">即時存檔</span></div>
-            <div class="list">${crewRows || '<div class="empty">這一場尚未排入名單，請先至 B4/B6 加入或載入模擬資料。</div>'}</div>
+            ${leadHdr ? `<div class="small">${leadHdr}</div>` : ''}${teamTabs}
+            <div class="list">${crewRows || (crew.length && m3Team > 0 ? `<div class="empty">第 ${m3Team} 隊還沒有人，請到 B4 職務設定分隊。</div>` : '') || '<div class="empty">這一場尚未排入名單，請先至 B4/B6 加入或載入模擬資料。</div>'}</div>
           </section>
         </div>
 
@@ -1299,9 +1338,19 @@
       if (TR && TR.isJzSlot && TR.isJzSlot(s)) {
         // v23 忠恕輪值：slotMeta（導覽／接駁、指定小組長）
         const sm = (ctx.D().slotMeta || {})[s.id] || {}, sp = (ctx.M.asg[s.id] || { p: [] }).p, srm = TR.rolesFromMeta(sm, sp);
-        const lp = sm.leadPid != null && sp.includes(+sm.leadPid) ? +sm.leadPid : 0;
-        const ids = Object.keys(srm).map(Number); if (lp && !ids.includes(lp)) ids.unshift(lp);
-        if (ids.length) lines.push(['負責角色／職掌', ids.map((pid) => `${(ctx.M.pById[pid] || {}).n || pid}${TR.roleNote(srm[pid], pid === lp, '小組長')}`).join('、')]);
+        const li = TR.leadInfo(s, sm, sp), LS = li.leads; // v31 多位小組長
+        const nm = (pid) => `${(ctx.M.pById[pid] || {}).n || pid}${TR.roleNote(srm[pid], LS.includes(pid), '小組長')}`;
+        if (li.mode === 'split' && li.teamed) {
+          // 分隊：「① 第 1 隊（小組長 林國棟）：林國棟(小組長)、王小明…」
+          const seg = li.teams.filter((x) => x.leads.length + x.members.length).map((x) => `${TR.TEAM_NO[x.no - 1]} 第 ${x.no} 隊（${x.leads.length ? '小組長 ' + x.leads.map((id) => (ctx.M.pById[id] || {}).n || id).join('、') : '尚無小組長'}）：${x.leads.concat(x.members).map(nm).join('、')}`);
+          if (li.unassigned.length) seg.push(`未分隊：${li.unassigned.map(nm).join('、')}`);
+          lines.push(['帶隊方式', `分隊負責（${li.n} 隊）`]);
+          lines.push(['負責角色／職掌', seg.join('\n')]);
+        } else {
+          const ids = Object.keys(srm).map(Number); for (const lp of LS.slice().reverse()) if (!ids.includes(lp)) ids.unshift(lp);
+          if (li.mode === 'co' && LS.length) lines.push(['帶隊方式', `共同負責 · 小組長 ${LS.map((id) => (ctx.M.pById[id] || {}).n || id).join('、')}`]);
+          if (ids.length) lines.push(['負責角色／職掌', ids.map(nm).join('、')]);
+        }
       }
       if (Object.keys(roleMap).length || leadP) {
         // v23 負責角色／負責職掌（取代舊版 6 大崗位配崗）
@@ -1326,7 +1375,7 @@
           lines.push([`${jtUnitOf(x, ctx)}${ld ? ' · 帶隊 ' + ld : ''}（${cx.length} 人）`, cx.map((c) => c.p.n + (c.isSub ? `(代${c.origName})` : '')).join('、') || '尚未排入人員']);
         }
       }
-      tabBody = lines.map(([k, v]) => `<div class="kv-row"><b>${h(k)}</b><span>${h(v)}</span></div>`).join('');
+      tabBody = lines.map(([k, v]) => `<div class="kv-row"><b>${h(k)}</b><span style="white-space:pre-line">${h(v)}</span></div>`).join(''); // v31 分隊名單逐隊換行
     } else if (RUI.m5Tab === '依區域') {
       const byArea = new Map();
       for (const x of (s.joint && !s.cancel ? [].concat(...jtParts(s, ctx).map((y) => effectiveSlotCrew(y.id, ctx))) : crew)) {
@@ -1932,6 +1981,7 @@
       ctx.store.set(`checkin/${d.sid}/${d.pid}`, { here: !cur, by: String(u.name || '').slice(0, 40), uid: u.uid, at: Date.now() });
       return true;
     }
+    if (a === 'rt-m3-team') { if (/^-?[0-9]$/.test(d.t || '')) { RUI.m3Team = { sid: d.sid, t: +d.t }; ctx.render(); } return true; } // v31 分隊分頁
     if (a === 'rt-m3-ans') { RUI.m3Ans[+d.qi] = d.v; ctx.render(); return true; }
     if (a === 'rt-m3-submit') {
       if (!ctx.need(ctx.isAdmin() || ctx.myAreas().length > 0)) return true;

@@ -432,10 +432,10 @@
             "$i": {
               ".validate": "($i.matches(/^[0-9]{1,2}$/) || $i.matches(/^[0-4][0-9][0-9]$/)) && newData.child('p').isString()",
               "p": {
-                ".validate": "newData.isString() && newData.val().length <= 100 && newData.val().matches(/^(groups\\/[^\\/]{1,30}\\/[0-9]+|assign\\/[^\\/]{1,30}\\/[0-9]+|groupMeta\\/[^\\/]{1,30}\\/leadPid|groupMeta\\/[^\\/]{1,30}\\/posts\\/[^\\/]{1,30}|groupMeta\\/[^\\/]{1,30}\\/roles\\/[0-9]{1,9}|hold\\/[sg]\\/[^\\/]{1,30}|slotMeta\\/[^\\/]{1,30}\\/leadPid|slotMeta\\/[^\\/]{1,30}\\/roles\\/[0-9]{1,9})$/)"
+                ".validate": "newData.isString() && newData.val().length <= 100 && newData.val().matches(/^(groups\\/[^\\/]{1,30}\\/[0-9]+|assign\\/[^\\/]{1,30}\\/[0-9]+|groupMeta\\/[^\\/]{1,30}\\/leadPid|groupMeta\\/[^\\/]{1,30}\\/posts\\/[^\\/]{1,30}|groupMeta\\/[^\\/]{1,30}\\/roles\\/[0-9]{1,9}|hold\\/[sg]\\/[^\\/]{1,30}|slotMeta\\/[^\\/]{1,30}\\/leadPid|slotMeta\\/[^\\/]{1,30}\\/roles\\/[0-9]{1,9}|slotMeta\\/[^\\/]{1,30}\\/(leadMode|teams|leads\\/[0-9]{1,9}|team\\/[0-9]{1,9}))$/)"
               },
               "v": {
-                ".validate": "newData.isNumber() || (newData.isString() && newData.val().length <= 80) || (newData.hasChildren(['by','at']) && newData.child('by').isString() && newData.child('by').val().length <= 128 && newData.child('at').isNumber())",
+                ".validate": "newData.isNumber() || newData.val() === true || (newData.isString() && newData.val().length <= 80) || (newData.hasChildren(['by','at']) && newData.child('by').isString() && newData.child('by').val().length <= 128 && newData.child('at').isNumber())",
                 "by": {},
                 "n": {
                   ".validate": "(newData.isString() && newData.val().length <= 40) || (newData.isNumber() && newData.val() >= 1 && newData.val() <= 99)"
@@ -467,7 +467,7 @@
                 }
               },
               "a": {
-                ".validate": "newData.isNumber() || (newData.isString() && newData.val().length <= 80) || (newData.hasChildren(['by','at']) && newData.child('by').isString() && newData.child('by').val().length <= 128 && newData.child('at').isNumber())",
+                ".validate": "newData.isNumber() || newData.val() === true || (newData.isString() && newData.val().length <= 80) || (newData.hasChildren(['by','at']) && newData.child('by').isString() && newData.child('by').val().length <= 128 && newData.child('at').isNumber())",
                 "by": {},
                 "n": {
                   ".validate": "(newData.isString() && newData.val().length <= 40) || (newData.isNumber() && newData.val() >= 1 && newData.val() <= 99)"
@@ -686,6 +686,22 @@
           "roles": {
             "$pid": {
               ".validate": "newData.isString() && newData.val().length <= 80 && $pid.matches(/^[0-9]{1,9}$/)"
+            }
+          },
+          "leadMode": {
+            ".validate": "newData.val() === 'single' || newData.val() === 'co' || newData.val() === 'split'"
+          },
+          "teams": {
+            ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 2 && newData.val() <= 6"
+          },
+          "leads": {
+            "$pid": {
+              ".validate": "newData.val() === true && $pid.matches(/^[0-9]{1,9}$/)"
+            }
+          },
+          "team": {
+            "$pid": {
+              ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 1 && newData.val() <= 6 && $pid.matches(/^[0-9]{1,9}$/)"
             }
           },
           "$other": {

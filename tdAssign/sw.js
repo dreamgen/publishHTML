@@ -12,7 +12,7 @@
  * - 快取只在安裝時寫入；導覽請求的回應不寫入快取，避免把新版 HTML 混進舊版快取。
  * - 排班資料走 Firebase（或本機 localStorage），不經過 SW。
  */
-const SW_VERSION = 'v30';
+const SW_VERSION = 'v31';
 const CACHE_PREFIX = 'tdAssign-';
 const CACHE_NAME = `${CACHE_PREFIX}${SW_VERSION}`;
 const NAV_TIMEOUT_MS = 3000;
@@ -20,16 +20,16 @@ const NAV_TIMEOUT_MS = 3000;
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=30',
-  './config.js?v=30',
-  './data.js?v=30',
-  './engine.js?v=30',
-  './store.js?v=30',
-  './peopleCodes.js?v=30',
-  './console.js?v=30',
-  './runtime.js?v=30',
-  './app.js?v=30',
-  './manifest.webmanifest?v=30',
+  './styles.css?v=31',
+  './config.js?v=31',
+  './data.js?v=31',
+  './engine.js?v=31',
+  './store.js?v=31',
+  './peopleCodes.js?v=31',
+  './console.js?v=31',
+  './runtime.js?v=31',
+  './app.js?v=31',
+  './manifest.webmanifest?v=31',
   './icons/tdAssign.svg',
   './icons/tdAssign-192.png',
   './icons/tdAssign-512.png',
