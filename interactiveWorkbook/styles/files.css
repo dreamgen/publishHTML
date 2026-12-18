@@ -21,6 +21,11 @@
 .fp-section h3{margin:4px 0 8px;font-size:14px;color:#44403c}
 .fp-section.is-public{background:#f0fdfa;border:1px solid #99f6e4;border-radius:12px;padding:10px 12px}
 .fp-section.is-public h3{color:#0f766e}
+.fp-section.is-public.is-collapsed h3{margin:0}
+#files-panel .fp-toggle{width:100%;min-height:36px;padding:2px 4px;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;font-weight:700;display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left;cursor:pointer}
+#files-panel .fp-toggle:hover{background:#ccfbf166;filter:none}
+.fp-toggle-label{flex:none;display:inline-flex;align-items:center;gap:4px;font-size:13px;font-weight:600;color:#0f766e}
+.fp-chevron{font-size:14px;line-height:1}
 .fp-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
 .fp-item{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #e7e5e4;border-radius:10px;padding:10px 12px}
 .fp-icon{flex:none;width:30px;height:30px;border-radius:8px;background:#e0f2fe;color:#075985;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700}

@@ -20,6 +20,7 @@ let off = null;
 let data = { config: null, items: {} };
 let scope = null;          // 目前看的範圍：學員固定是自己的 gid；講師可切換
 let busy = false;
+let publicCollapsed = false;
 
 const isTeacher = () => S.session && S.session.role === 'teacher';
 const myName = () => (isTeacher() ? '講師' : ((S.session && S.session.author) || ''));
@@ -42,11 +43,21 @@ function itemRow(sc, id, item) {
     </li>`;
 }
 
-function listSection(title, sc, note) {
+function listSection(title, sc, note, opts = {}) {
   const rows = sortedItems(data.items[sc]);
+  const body = rows.length
+    ? `<ul class="fp-list">${rows.map(([id, it]) => itemRow(sc, id, it)).join('')}</ul>`
+    : `<p class="fp-empty">${E(note)}</p>`;
+  if (opts.collapsible) {
+    const collapsed = publicCollapsed;
+    return `<section class="fp-section${sc === PUBLIC_SCOPE ? ' is-public' : ''}${collapsed ? ' is-collapsed' : ''}">
+      <h3><button type="button" class="fp-toggle" id="fp-public-toggle" aria-expanded="${!collapsed}" aria-controls="fp-public-body"><span>${E(title)}（${rows.length}）</span><span class="fp-toggle-label">${collapsed ? '展開' : '收合'}<span class="fp-chevron" aria-hidden="true">${collapsed ? '▸' : '▾'}</span></span></button></h3>
+      <div id="fp-public-body"${collapsed ? ' hidden' : ''}>${body}</div>
+    </section>`;
+  }
   return `<section class="fp-section${sc === PUBLIC_SCOPE ? ' is-public' : ''}">
       <h3>${E(title)}（${rows.length}）</h3>
-      ${rows.length ? `<ul class="fp-list">${rows.map(([id, it]) => itemRow(sc, id, it)).join('')}</ul>` : `<p class="fp-empty">${E(note)}</p>`}
+      ${body}
     </section>`;
 }
 
@@ -98,13 +109,15 @@ function renderLists() {
   const lists = panel.querySelector('#fp-lists');
   if (!lists) return;
   const ownTitle = own === PUBLIC_SCOPE ? '講師公用檔案' : (isTeacher() ? `${groupName(own)}的素材` : '這組的素材');
-  lists.innerHTML = `${own !== PUBLIC_SCOPE ? listSection('講師提供・所有人可用', PUBLIC_SCOPE, '講師還沒放公用檔案。') : ''}
+  lists.innerHTML = `${own !== PUBLIC_SCOPE ? listSection('講師提供・所有人可用', PUBLIC_SCOPE, '講師還沒放公用檔案。', { collapsible: true }) : ''}
     ${listSection(ownTitle, own, '還沒有素材。貼一個分享連結，或上傳做好的檔案。')}`;
   panel.querySelector('#fp-note').textContent = whereNote(own);
   panel.querySelector('#fp-add-file').disabled = busy || !canUpload(own);
   const sel = panel.querySelector('#fp-scope');
   if (sel && document.activeElement !== sel) sel.innerHTML = scopeOptions();
   bindDeletes();
+  const toggle = panel.querySelector('#fp-public-toggle');
+  if (toggle) toggle.onclick = () => { publicCollapsed = !publicCollapsed; renderLists(); };
 }
 
 function setProgress(text, value) {
