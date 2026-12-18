@@ -1,4 +1,6 @@
 import { deleteNotebook, deleteNotebookPresence } from './notebook.js';
+import { deleteFilesForGroup, deleteFilesForCourse, resetFilesForCourse } from './files.js';
+import { filesPrepSection, bindFilesPrep, openFilesPanel } from './files-panel.js';
 import {
   S, currentEx, exNumber, firstQid,
 } from './state.js';
@@ -478,7 +480,7 @@ export function openMergeDialog(keepGid, dropGid) {
 //   上課中：  左欄逐題開關、中欄進度摘要＋作答監看、右欄投影控制。上課時只需要看這一頁。
 // 投影（S.projection）時整個控制台換成投影舞台，只剩投影內容。
 // ──────────────────────────────────────────────────────────────────────────────
-const PREP_TABS = [['q', '題目'], ['g', '小組'], ['d', '匯入／匯出'], ['s', '課程設定']];
+const PREP_TABS = [['q', '題目'], ['g', '小組'], ['f', '共享檔案'], ['d', '匯入／匯出'], ['s', '課程設定']];
 
 /** 題目的建議時間只取第一段（「8 分鐘｜小組 5 分鐘…」→「8 分鐘」），控制台空間有限 */
 function shortTime(exDef) {
@@ -499,6 +501,7 @@ function teacherHeaderExtra() {
   return `<div class="mode-switch" role="group" aria-label="控制台模式">${
     [['prep', '課前準備'], ['live', '上課中']].map(([k, label]) => `<button type="button" data-teacher-mode="${k}" class="${mode === k ? 'is-on' : ''}" aria-pressed="${mode === k}">${label}</button>`).join('')
   }</div><div class="header-spacer"></div>
+    <button type="button" class="files-btn" id="open-files-console">共享檔案</button>
     <div class="code-box"><span>加入代碼</span><b>${E(S.session.code)}</b><button type="button" id="join-qr">顯示 QR</button></div>`;
 }
 
@@ -649,8 +652,8 @@ function prepSettings() {
       </div>
       <div class="danger-zone">
         <div class="danger-zone-head">無法復原的操作</div>
-        <div class="danger-zone-row"><div><b>重置本場課程</b><span>清空全部組別、答案與記事本，關閉所有練習，題目保留。</span></div><button type="button" class="danger-outline-btn" id="reset">重置…</button></div>
-        <div class="danger-zone-row"><div><b>刪除整個課程</b><span>題目、組別、答案與記事本全部刪除，需輸入課程名稱確認。</span></div><button type="button" class="danger-fill-btn" id="delete-course">刪除課程…</button></div>
+        <div class="danger-zone-row"><div><b>重置本場課程</b><span>清空全部組別、答案、記事本與各組素材登記，關閉所有練習，題目與講師公用檔案保留。</span></div><button type="button" class="danger-outline-btn" id="reset">重置…</button></div>
+        <div class="danger-zone-row"><div><b>刪除整個課程</b><span>題目、組別、答案、記事本與共享檔案登記全部刪除，需輸入課程名稱確認。</span></div><button type="button" class="danger-fill-btn" id="delete-course">刪除課程…</button></div>
       </div>
     </section>`;
 }
@@ -715,6 +718,7 @@ function prepLayout(importLocked) {
   }<div class="prep-nav-fill"></div><div class="prep-nav-foot">準備好之後切到「上課中」，再逐題開放。</div></nav>`;
   let pane = '';
   if (S.prepTab === 'g') pane = groupManageSection();
+  else if (S.prepTab === 'f') pane = filesPrepSection();
   else if (S.prepTab === 'd') pane = prepData();
   else if (S.prepTab === 's') pane = prepSettings();
   else pane = prepQuestions(importLocked);
@@ -866,6 +870,7 @@ export function renderTeacher() {
     b.onclick = () => { S.teacherMode = b.dataset.teacherMode; renderTeacher(); };
   });
   document.querySelector('#join-qr').onclick = onJoinQRButton;
+  document.querySelector('#open-files-console').onclick = () => openFilesPanel();
   paintJoinButton();
 
   if (!live) {
@@ -903,6 +908,7 @@ export function renderTeacher() {
 function bindPrepPane() {
   const tab = S.prepTab;
   if (tab === 'g') { bindGroupManage(); return; }
+  if (tab === 'f') { bindFilesPrep(renderTeacher); return; }
   if (tab === 'd') {
     document.querySelector('#export-json').onclick = () => exportData('json');
     document.querySelector('#export-csv').onclick = () => exportData('csv');
@@ -927,6 +933,7 @@ function bindPrepPane() {
         await remove(courseRef(code));
         await clearLiveCourse(code).catch(() => { /* live 是易變資料，清不掉不影響課程已被刪除的事實 */ });
         await deleteImagesForCourse(code).catch(() => { /* 同上：課程已刪除，圖片清不掉只是留下垃圾 */ });
+        await deleteFilesForCourse(code).catch(() => { /* 同上；雲端檔案到期由代收程式移到垃圾桶 */ });
         await deleteNotebook(code, '');
         await deleteNotebookPresence(code);
         forgetCourse(code);
@@ -948,6 +955,8 @@ function bindPrepPane() {
         await clearLiveCourse(S.session.code).catch(() => { /* 同上：清不掉只是留下垃圾，不影響重置結果 */ });
         // 全部組別都沒了，images/<CODE> 底下的圖片不會再被任何答案引用。
         await deleteImagesForCourse(S.session.code).catch(() => {});
+        // 各組的素材登記清掉；講師公用檔案與儲存設定保留。
+        await resetFilesForCourse(S.session.code).catch(() => {});
         await deleteNotebook(S.session.code, '');
         await deleteNotebookPresence(S.session.code);
         S.groupFilter = 'all';
@@ -1244,6 +1253,7 @@ export async function importAnswersFile(event) {
     await Promise.all(removedGids.map((gid) => clearLiveGroup(S.session.code, gid).catch(() => {})));
     // 被取代組別的圖片也一併清掉（新組別是新的 gid，舊圖不會再被任何答案引用）。
     await Promise.all(removedGids.map((gid) => deleteImagesForGroup(S.session.code, gid).catch(() => {})));
+    await Promise.all(removedGids.map((gid) => deleteFilesForGroup(S.session.code, gid).catch(() => {})));
     await Promise.all(removedGids.map(async (gid) => { await deleteNotebook(S.session.code, gid); await deleteNotebookPresence(S.session.code, gid); }));
     S.groupFilter = 'all';
     notify(`已匯入 ${prepared.length} 組答案。`);

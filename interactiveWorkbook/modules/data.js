@@ -1,4 +1,5 @@
 import { deleteNotebook, deleteNotebookPresence, withNotebookMerge } from './notebook.js';
+import { deleteFilesForGroup, moveGroupFiles } from './files.js';
 import {
   authReady, courseRef, liveRef, get, set, update, remove, runTransaction,
 } from './firebase.js';
@@ -629,6 +630,8 @@ export async function deleteGroup(code, gid) {
   await clearLiveGroup(code, gid).catch(() => {});
   // 圖片欄位的圖在獨立子樹 images/<CODE>/<gid>，同樣要一併清掉，理由同上。
   await deleteImagesForGroup(code, gid).catch(() => {});
+  // 共享檔案的登記（files/<CODE>/items/<gid>）同理；雲端上的檔案留到保存期限由代收程式整批移到垃圾桶。
+  await deleteFilesForGroup(code, gid).catch(() => {});
   await deleteNotebook(code, gid);
   await deleteNotebookPresence(code, gid);
 }
@@ -761,6 +764,8 @@ async function mergeGroupAnswers(code, keepGid, dropGid, perQuestionChoice, fina
   await Promise.all(copied.filter(({ imgId }) => !referenced.has(imgId))
     .map(({ qid, imgId }) => deleteImage(code, keepGid, qid, imgId).catch(() => {})));
   await deleteImagesForGroup(code, dropGid).catch(() => {});
+  // 共享檔案：被併入組的素材登記搬到保留組（雲端檔案不搬，連結照樣有效）。
+  await moveGroupFiles(code, dropGid, keepGid).catch(() => {});
 }
 
 /**

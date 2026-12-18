@@ -52,4 +52,6 @@ export const imageRef = (code, sub = '') => ref(db, `${DB_ROOT}/images/${code}${
 
 export const notebookRef = (code, sub = '') => ref(db, `${DB_ROOT}/notebooks/${code}${sub ? '/' + sub : ''}`);
 export const presenceRef = (code, sub = '') => ref(db, `${DB_ROOT}/notebookPresence/${code}${sub ? '/' + sub : ''}`);
+/** 共享檔案區 files/<CODE>/{config, items/<scope>/<id>}（見 files.js）。不放在 courses 底下，理由同圖片。 */
+export const filesRef = (code, sub = '') => ref(db, `${DB_ROOT}/files/${code}${sub ? '/' + sub : ''}`);
 export const connectedRef = () => ref(db, '.info/connected');

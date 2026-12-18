@@ -1,0 +1,56 @@
+/* 共享檔案區：側邊面板（學員／講師）與課前準備「共享檔案」分頁 */
+#files-panel{position:fixed;right:0;top:0;bottom:0;width:min(460px,46vw);z-index:151;background:#f7f7f5;border-left:1px solid #ccd6de;box-shadow:-8px 0 30px #17334c1a;display:flex;flex-direction:column;color:#1c1917;font-size:15px}
+#files-panel[hidden]{display:none}
+.files-open #app{margin-right:min(460px,46vw)}
+.fp-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:18px;background:#0f766e;color:#fff}
+.fp-heading small{display:block;color:#ccfbf1;margin-top:5px}
+.fp-heading button{flex:none}
+.fp-body{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:12px}
+.fp-scope{display:flex;flex-direction:column;gap:4px;font-size:13px;color:#57534e}
+.fp-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.fp-actions button{min-height:50px}
+.fp-actions .primary{background:#0f766e;border-color:#0f766e}
+.fp-link-form{display:flex;flex-direction:column;gap:6px;background:#fff;border:1px solid #e7e5e4;border-radius:12px;padding:12px}
+.fp-link-form[hidden]{display:none}
+.fp-link-form label{font-size:13px;color:#57534e}
+.fp-row{display:flex;gap:8px;justify-content:flex-end;margin-top:4px}
+.fp-progress{display:flex;flex-direction:column;gap:6px;background:#f0fdfa;border-radius:10px;padding:10px 12px;font-size:13px}
+.fp-progress[hidden]{display:none}
+.fp-progress progress{width:100%;height:8px;accent-color:#0f766e}
+.fp-note{margin:0;font-size:13px;color:#57534e;line-height:1.6}
+.fp-section h3{margin:4px 0 8px;font-size:14px;color:#44403c}
+.fp-section.is-public{background:#f0fdfa;border:1px solid #99f6e4;border-radius:12px;padding:10px 12px}
+.fp-section.is-public h3{color:#0f766e}
+.fp-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.fp-item{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #e7e5e4;border-radius:10px;padding:10px 12px}
+.fp-icon{flex:none;width:30px;height:30px;border-radius:8px;background:#e0f2fe;color:#075985;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700}
+.fp-item.is-file .fp-icon{background:#ccfbf1;color:#0f766e}
+.fp-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.fp-text a{color:#0f766e;font-weight:500;overflow-wrap:anywhere}
+.fp-text small{color:#78716c;font-size:12px}
+.fp-del{flex:none;min-height:34px;padding:4px 10px;color:#a32626;border-color:#e5b4b4}
+.fp-empty{margin:0;color:#78716c;font-size:13px}
+@media(max-width:760px){#files-panel{width:100%;height:100dvh;bottom:auto;border:0}.files-open #app{margin-right:0}body.files-open{overflow:hidden}}
+@media(min-width:761px){body.student-mode.files-open .savebar{right:min(460px,46vw)}}
+
+/* 講師控制台頁首的「共享檔案」按鈕 */
+body.teacher-console .files-btn{height:44px;padding:0 16px;border:1px solid #44607d;border-radius:10px;background:transparent;color:#f6f4ef;font-weight:500;margin-right:10px}
+
+/* 課前準備「共享檔案」分頁 */
+.prep-files .fp-prep-card{display:flex;flex-direction:column;gap:10px}
+.prep-files label{font-size:13px;color:#57534e}
+.fp-choice{display:flex;gap:10px;align-items:flex-start;border:1px solid #e7e5e4;border-radius:10px;padding:10px 12px;cursor:pointer;background:#fff}
+.fp-choice.is-on{border:2px solid #0f766e;background:#f0fdfa;padding:9px 11px}
+.fp-choice input{min-height:auto;margin-top:4px;accent-color:#0f766e}
+.fp-choice span{display:flex;flex-direction:column;gap:2px}
+.fp-choice small{color:#57534e;font-size:12px}
+.fp-ping{margin:0;font-size:13px;color:#0f766e;min-height:1em}
+.fp-rules{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px;font-size:14px}
+.fp-rules span{color:#57534e}
+.fp-folders{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}
+.fp-folder{display:flex;flex-direction:column;gap:2px;border:1px solid #e7e5e4;border-radius:10px;padding:10px 12px;text-decoration:none;color:#1c1917;background:#fff}
+.fp-folder small{color:#0f766e;font-size:12px}
+.fp-folder.is-missing{border-style:dashed;color:#78716c}
+.fp-folder.is-missing small{color:#a16207}
+.fp-counts{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:6px 18px;font-size:14px}
+.fp-counts li{display:flex;justify-content:space-between;border-bottom:1px solid #f0efed;padding:4px 0}

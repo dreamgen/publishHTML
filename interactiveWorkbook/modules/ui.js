@@ -1,4 +1,5 @@
 import { openNotebook, confirmNotebookLeave, closeNotebook, refreshNotebook } from './notebook-panel.js';
+import { openFilesPanel, closeFilesPanel, refreshFilesPanel } from './files-panel.js';
 import { S, myGroup, answerSource } from './state.js';
 import { E, exLabel, notify } from './util.js';
 import { clearSession } from './storage.js';
@@ -26,6 +27,7 @@ export function shell(body, options = {}) {
   }</header>`;
   document.querySelector('#app').innerHTML = `${header}<main class="${layout ? layout : 'wrap'}">${body}</main>`;
   refreshNotebook();
+  refreshFilesPanel();
   const logout = document.querySelector('#logout');
   if (logout) {
     // async：student.js 的 bindLeaveRelease() 會 await 這個 handler，再看 S.session 是否被清掉來決定要不要釋放編輯權。
@@ -172,12 +174,16 @@ export function identityBar() {
       <div class="identity-item"><span class="identity-label">我的姓名</span><b>${E(myName)}</b></div>
       <button type="button" class="small" id="fix-identity">更正</button>
       <button type="button" class="small" id="open-notebook">小組記事本</button>
+      <button type="button" class="small" id="open-files">共享檔案</button>
     </div>`;
 }
 
 export function bindIdentityBar() {
   const notebookButton = document.querySelector('#open-notebook');
-  if (notebookButton) notebookButton.onclick = openNotebook;
+  // 記事本與共享檔案佔同一側，開一個就收另一個
+  if (notebookButton) notebookButton.onclick = () => { closeFilesPanel(); openNotebook(); };
+  const filesButton = document.querySelector('#open-files');
+  if (filesButton) filesButton.onclick = () => { if (S.notebook && S.notebook.open) document.querySelector('#nb-close')?.click(); openFilesPanel(); };
   const button = document.querySelector('#fix-identity');
   if (!button) return;
   // async：同上，bindLeaveRelease() 會 await 這個 handler。
@@ -192,6 +198,7 @@ export function bindIdentityBar() {
     if (!(await confirmNotebookLeave()) || !S.session) return;
     const { code } = S.session;
     closeNotebook();
+    closeFilesPanel();
     if (S.unwatch) { S.unwatch(); S.unwatch = null; }
     // 跟 leaveSession 一樣：live/<CODE> 是另一條訂閱，不解就會留著僵尸監聽與上一個身分的緩存。
     stopWatchLive();

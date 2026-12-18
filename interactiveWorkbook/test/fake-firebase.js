@@ -204,6 +204,7 @@ window.__fakedb = Object.assign(window.__fakedb || {}, {
 
 export const notebookRef = (code, sub = '') => ref(null, `${DB_ROOT}/notebooks/${code}${sub ? '/' + sub : ''}`);
 export const presenceRef = (code, sub = '') => ref(null, `${DB_ROOT}/notebookPresence/${code}${sub ? '/' + sub : ''}`);
+export const filesRef = (code, sub = '') => ref(null, `${DB_ROOT}/files/${code}${sub ? '/' + sub : ''}`);
 export const connectedRef = () => ref(null, '.info/connected');
 export const onDisconnect = () => ({ remove: async () => {}, cancel: async () => {} });
 export function onChildAdded(r, cb, err) {

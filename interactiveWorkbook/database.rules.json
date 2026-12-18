@@ -79,6 +79,19 @@
                   }
                 }
               }
+            },
+            "files": {
+              "$code": {
+                ".read": "auth != null",
+                ".write": "auth != null",
+                "items": {
+                  "$scope": {
+                    "$item": {
+                      ".validate": "newData.hasChildren(['kind','url','title','createdAt']) && (newData.child('kind').val() == 'link' || newData.child('kind').val() == 'file') && newData.child('url').isString() && newData.child('url').val().beginsWith('https://') && newData.child('url').val().length <= 2000 && newData.child('title').isString() && newData.child('title').val().length <= 200 && newData.child('createdAt').isNumber()"
+                    }
+                  }
+                }
+              }
             }
           }
         }
