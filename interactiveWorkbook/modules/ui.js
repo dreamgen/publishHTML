@@ -202,6 +202,7 @@ export function bindIdentityBar() {
     if (S.unwatch) { S.unwatch(); S.unwatch = null; }
     // 跟 leaveSession 一樣：live/<CODE> 是另一條訂閱，不解就會留著僵尸監聽與上一個身分的緩存。
     stopWatchLive();
+    document.querySelector('#jump-fab')?.remove(); // 「前往講師的題目」浮動按鈕
     S.session = null; S.course = null; S.draft = {}; S.dirty = false; S.qid = null; S.lastStudentSignature = '';
     clearSession();
     renderStudentEntry({ code });

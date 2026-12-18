@@ -306,7 +306,20 @@ export function normalizeCourse(raw) {
     byQid,
     locks,
     groups,
+    focus: normalizeFocus(raw.focus, byQid),
   };
+}
+
+/**
+ * 講師的「請大家前往這題」提示：courses/<CODE>/focus = { qid, at }。
+ * 指到已刪除或封存的題目就當作沒有提示；at 是講師送出的時間，學員端拿來分辨「同一次提示」，
+ * 按過 × 收起的那一次不再浮出，講師再送一次（at 不同）才會重新出現。
+ */
+function normalizeFocus(raw, byQid) {
+  if (!raw || typeof raw !== 'object') return null;
+  const qid = typeof raw.qid === 'string' ? raw.qid : '';
+  if (!qid || !byQid[qid] || byQid[qid].status !== 'active') return null;
+  return { qid, at: Number(raw.at) || 0 };
 }
 
 export const activeExercises = (course) => ((course && course.exercises) || []);
@@ -864,6 +877,12 @@ export const revisionOf = (groupRaw, qid) => Number(((groupRaw || {}).revision |
 export async function setLock(code, qid, locked) {
   await authReady;
   await set(courseRef(code, `locks/${qid}`), !!locked);
+}
+
+/** 送出（qid）或取消（null）「請大家前往這題」的提示 */
+export async function setFocus(code, qid) {
+  await authReady;
+  await set(courseRef(code, 'focus'), qid ? { qid, at: Date.now() } : null);
 }
 
 /**

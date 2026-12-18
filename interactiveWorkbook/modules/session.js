@@ -10,7 +10,7 @@ import { normalizeCourse } from './data.js';
 import { notify } from './util.js';
 import { renderEntry } from './entry.js';
 import { renderTeacher } from './teacher.js';
-import { renderStudent, applyDefaults } from './student.js';
+import { renderStudent, applyDefaults, refreshJump, disposeJump } from './student.js';
 import { watchLive, stopWatchLive } from './live.js';
 import { disposeProjection } from './projection.js';
 
@@ -29,6 +29,7 @@ export function leaveSession() {
   // 投影的 live 訂閱與鍵盤監聽掛在模組層級，離開課程時要一起收掉，
   // 否則會留到下一次 live 事件才自清（projection.js 有 isConnected 自保，但那是後盾不是正解）。
   disposeProjection();
+  disposeJump();
   stopWatchLive();
   S.session = null; S.course = null; S.draft = {}; S.dirty = false; S.projection = false;
   S.qid = null; S.groupFilter = 'all'; S.lastStudentSignature = '';
@@ -123,6 +124,8 @@ export function applySnapshot(raw) {
     }),
     resultsSig,
   ]);
+  // 講師的「請大家前往這題」不影響作答畫面，不必重畫，只更新浮動按鈕
+  refreshJump();
   if (signature === S.lastStudentSignature && !structural) return;
   S.lastStudentSignature = signature;
   if (structural && !isFirst) {

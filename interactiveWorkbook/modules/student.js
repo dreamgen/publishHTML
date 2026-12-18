@@ -17,7 +17,7 @@ import {
 } from './editlock.js';
 // 循環 import（student → teacher → ui → student）：只在函式體內使用，不在模組頂層執行期取值。
 import { answerText } from './teacher.js';
-import { askConfirm } from './dialog.js';
+import { askConfirm, askChoice } from './dialog.js';
 import {
   uploadImage, deleteImage, imageIdsIn, thumbHTML, hydrateImages,
 } from './images.js';
@@ -434,6 +434,8 @@ function waitingCard(group) {
 }
 
 export function renderStudent() {
+  // 不論底下從哪一個分支 return，畫完之後都要重新判斷「前往講師的題目」按鈕要不要顯示
+  queueMicrotask(refreshJump);
   const group = myGroup();
   if (!group) return;
   prunePending();
@@ -579,6 +581,87 @@ function goToQuestion(qid) {
   applyDefaults();
   renderStudent();
   window.scrollTo(0, 0);
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// 前往講師的題目
+//
+// 講師在控制台按「請大家前往這題」→ courses/<CODE>/focus = { qid, at }（data.js setFocus）。
+// 學員畫面不自動跳題（正在打字的人會被打斷），而是浮出一顆按鈕，由學員自己按。
+// 按鈕掛在 body 上、不在 shell 裡，所以 renderStudent 重畫不會把它洗掉；
+// 每次重畫完與每次收到 snapshot 都重新判斷一次要不要顯示。
+// ──────────────────────────────────────────────────────────────────────────────
+let jumpDismissedAt = 0; // 學員按 × 收起的那一次提示（focus.at）
+
+function jumpTarget() {
+  if (!S.session || S.session.role !== 'student' || !S.course || !myGroup()) return null;
+  const f = S.course.focus;
+  if (!f || f.qid === S.qid || !S.course.byQid[f.qid] || S.course.locks[f.qid]) return null;
+  if (f.at && f.at === jumpDismissedAt) return null;
+  const n = exNumber(f.qid);
+  if (n < 0) return null;
+  return { ...f, n, title: S.course.byQid[f.qid].title || '' };
+}
+
+export function disposeJump() {
+  document.querySelector('#jump-fab')?.remove();
+}
+
+export function refreshJump() {
+  const t = jumpTarget();
+  let box = document.querySelector('#jump-fab');
+  if (!t) { if (box) box.remove(); return; }
+  const key = `${t.qid}@${t.at}`;
+  if (box && box.dataset.key === key) return;
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'jump-fab';
+    box.className = 'jump-fab';
+    box.setAttribute('role', 'status');
+    document.body.appendChild(box);
+  }
+  box.dataset.key = key;
+  box.innerHTML = `<button type="button" class="jump-go" data-jump-go>
+      <span class="jump-eyebrow">講師請大家前往</span>
+      <span class="jump-title">${E(exLabel(t.n))}　${E(t.title)}</span>
+      <span class="jump-cta">前往 →</span>
+    </button>
+    <button type="button" class="jump-close" data-jump-close aria-label="先不要，收起提示">×</button>`;
+  box.querySelector('[data-jump-close]').onclick = () => { jumpDismissedAt = t.at; disposeJump(); };
+  box.querySelector('[data-jump-go]').onclick = () => goToFocus();
+}
+
+async function goToFocus() {
+  if (S.busy || !S.course || !S.course.focus) return;
+  const target = S.course.focus.qid;
+  if (!S.course.byQid[target]) { notify('這一題已被講師刪除。'); refreshJump(); return; }
+  if (S.course.locks[target]) { notify('講師還沒開放這一題，請稍候。'); refreshJump(); return; }
+  if (S.dirty) {
+    const here = currentEx();
+    const choice = await askChoice(
+      `「${here ? here.title : '這一題'}」還有沒儲存的修改。要先存起來，再前往${exLabel(exNumber(target))}嗎？`,
+      {
+        title: '前往講師的題目',
+        cancelLabel: '留在本題',
+        choices: [
+          { value: 'discard', label: '不存，直接前往', danger: true },
+          { value: 'complete', label: '完成後前往' },
+          { value: 'save', label: '存檔後前往', primary: true },
+        ],
+      },
+    );
+    if (!choice) return;
+    // 提示窗開著的期間，講師可能剛好刪掉或關閉了目標題目，或這台裝置已經離開。
+    if (!S.session || !S.course || !S.course.byQid[target]) return;
+    if (S.course.locks[target]) { notify('講師剛把這一題關閉了，請稍候。'); return; }
+    if (choice !== 'discard') {
+      const from = S.qid;
+      await saveDraft(choice === 'complete');
+      // 存檔失敗（必填沒填、沒有編輯權…）會留在本題，saveDraft 已經說明原因
+      if (S.dirty || S.qid !== from || !S.session) return;
+    }
+  }
+  goToQuestion(target);
 }
 
 export function bindFieldEvents() {

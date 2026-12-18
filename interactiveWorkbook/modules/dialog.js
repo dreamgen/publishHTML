@@ -45,6 +45,7 @@ function openAsk(options) {
     input = false,
     expect = null,
     hideCancel = false,
+    choices = null,
   } = options;
 
   seq += 1;
@@ -74,7 +75,8 @@ function openAsk(options) {
       </div>
       <div class="float-actions ask-actions">
         ${hideCancel ? '' : `<button type="button" data-ask-cancel>${E(cancelLabel)}</button>`}
-        <button type="button" data-ask-ok class="${danger ? 'danger-solid' : 'primary'}">${E(okLabel)}</button>
+        ${choices ? choices.map((c, i) => `<button type="button" data-ask-choice="${i}" class="${c.danger ? 'danger-solid' : (c.primary ? 'primary' : '')}">${E(c.label)}</button>`).join('')
+    : `<button type="button" data-ask-ok class="${danger ? 'danger-solid' : 'primary'}">${E(okLabel)}</button>`}
       </div>`;
 
     let overlay = null;
@@ -97,6 +99,7 @@ function openAsk(options) {
     const sync = () => { okBtn.disabled = !valid(); };
 
     let done = false;
+    let picked = null;
     const finish = (ok) => {
       if (done) return;
       if (ok && !valid()) return;
@@ -107,10 +110,13 @@ function openAsk(options) {
       if (returnFocus && typeof returnFocus.focus === 'function' && document.contains(returnFocus)) {
         try { returnFocus.focus({ preventScroll: true }); } catch { /* 忽略 */ }
       }
-      resolve({ ok: !!ok, value });
+      resolve({ ok: !!ok, value, choice: ok ? picked : null });
     };
 
-    okBtn.onclick = () => finish(true);
+    if (okBtn) okBtn.onclick = () => finish(true);
+    dialog.querySelectorAll('[data-ask-choice]').forEach((b) => {
+      b.onclick = () => { picked = choices[Number(b.dataset.askChoice)].value; finish(true); };
+    });
     if (cancelBtn) cancelBtn.onclick = () => finish(false);
     // Esc：等同取消（只有「知道了」一顆按鈕時等同確定）。不點遮罩關閉——太容易誤觸。
     dialog.addEventListener('cancel', (e) => { e.preventDefault(); finish(hideCancel); });
@@ -128,9 +134,19 @@ function openAsk(options) {
       setTimeout(() => { field.focus(); field.select(); }, 0);
     } else {
       // 破壞性動作預設停在「取消」，避免手滑一按 Enter 就刪掉；一般確認停在「確定」，與原生 confirm 一致。
-      setTimeout(() => { ((danger && cancelBtn) ? cancelBtn : okBtn).focus(); }, 0);
+      const first = okBtn || dialog.querySelector('[data-ask-choice]');
+      setTimeout(() => { ((danger && cancelBtn) ? cancelBtn : first).focus(); }, 0);
     }
   });
+}
+
+/**
+ * 多選一：choices = [{ value, label, primary?, danger? }]，另有一顆取消鈕（cancelLabel）。
+ * 回傳 Promise<選到的 value | null>（取消或 Esc 為 null）。
+ */
+export async function askChoice(message, options = {}) {
+  const { choice } = await openAsk({ ...options, message });
+  return choice;
 }
 
 /** 取代 confirm()。回傳 Promise<boolean>。 */

@@ -14,7 +14,7 @@ import {
   courseRef, update, remove,
 } from './firebase.js';
 import {
-  deleteExercise, setLock, migrateCourseIfNeeded, answerHasContent, courseHasAnswers,
+  deleteExercise, setLock, setFocus, migrateCourseIfNeeded, answerHasContent, courseHasAnswers,
   createGroups, renameGroup, deleteGroup, mergeGroups, setAllowStudentGroupNames, changeTeacherPassword,
   clearLiveCourse, clearLiveGroup, orphanAnswerUpdates, MERGE_KEEP, MERGE_DROP, MERGE_BOTH,
   fetchCourse, normalizeCourse, planExerciseUpdate, updateExercisesKeepAnswers, respondents, isPersonMode,
@@ -529,6 +529,44 @@ function bindGates() {
   });
 }
 
+// ── 請大家前往這題 ───────────────────────────────────────────────────────────
+// 送出後學員畫面浮出「前往」按鈕，由學員自己按（不強制跳題，避免打斷正在打字的人）。
+function focusControl() {
+  const f = S.course.focus;
+  if (f && f.qid === S.qid) {
+    return '<span class="focus-chip">學員畫面正提示前往這題</span><button type="button" class="ghost-btn small-btn" id="focus-clear">取消提示</button>';
+  }
+  return '<button type="button" class="ghost-btn small-btn focus-send" id="focus-send">請大家前往這題</button>';
+}
+
+function bindFocusControl() {
+  const send = document.querySelector('#focus-send');
+  if (send) {
+    send.onclick = async () => {
+      const qid = S.qid;
+      if (!qid || !S.course.byQid[qid]) return;
+      send.disabled = true;
+      try {
+        if (S.course.locks[qid]) {
+          if (!(await askConfirm('這一題目前關閉，學員看不到。要開放這一題，並提示大家前往嗎？', {
+            title: '請大家前往這題', okLabel: '開放並提示',
+          }))) { send.disabled = false; return; }
+          await setLock(S.session.code, qid, false);
+        }
+        await setFocus(S.session.code, qid);
+        notify('已送出提示：學員畫面會出現「前往」按鈕。');
+      } catch (e) { notify(e.message); send.disabled = false; }
+    };
+  }
+  const clear = document.querySelector('#focus-clear');
+  if (clear) {
+    clear.onclick = async () => {
+      clear.disabled = true;
+      try { await setFocus(S.session.code, null); } catch (e) { notify(e.message); clear.disabled = false; }
+    };
+  }
+}
+
 // ── 上課中 ──────────────────────────────────────────────────────────────────
 function liveLayout() {
   const gates = S.course.exercises.map((t, i) => {
@@ -540,7 +578,8 @@ function liveLayout() {
         <button type="button" class="ex-row-main" data-select-ex="${E(t.qid)}" aria-current="${sel ? 'true' : 'false'}">
           <span class="ex-row-label">${exHeadLabel(i, t)}<span class="mode-dot ${isPersonMode(t) ? 'is-person' : 'is-group'}">${isPersonMode(t) ? '個人' : '小組'}</span></span>
           <b class="ex-row-title">${E(t.title)}</b>
-          <span class="ex-row-meta${open ? ' is-open' : ''}">${open ? `${completedCount(t.qid)}／${total} ${unit}完成` : '學員看不到'}</span>
+          <span class="ex-row-meta${open ? ' is-open' : ''}">${open ? `${completedCount(t.qid)}／${total} ${unit}完成` : '學員看不到'}${
+  S.course.focus && S.course.focus.qid === t.qid ? '<span class="focus-tag">提示中</span>' : ''}</span>
         </button>
         ${gateButton(t.qid, i, open)}
       </div>`;
@@ -564,7 +603,7 @@ function liveLayout() {
         <div class="center-title"><div class="center-eyebrow">${exHeadLabel(n, current)}</div><h2>${E(current.title)}</h2></div>
         <span class="state-pill${open ? ' is-open' : ''}">${open ? '開放中 · 學員可作答' : '關閉中'}</span>
       </div>
-      <div class="center-modes">${modeChip(current)}${S.projMode !== 'stats' && hasCharts(current) ? '<button type="button" class="ghost-btn small-btn" id="go-stats">投影統計圖</button>' : ''}</div>
+      <div class="center-modes">${modeChip(current)}${S.projMode !== 'stats' && hasCharts(current) ? '<button type="button" class="ghost-btn small-btn" id="go-stats">投影統計圖</button>' : ''}${focusControl()}</div>
       <div class="summary-cards">
         <div class="summary-card"><span>已完成</span><b>${c.done}<small> ／ ${c.total} ${c.unit}</small></b></div>
         <div class="summary-card"><span>草稿中</span><b>${c.draft}<small> ${c.unit}</small></b></div>
@@ -898,6 +937,7 @@ export function renderTeacher() {
     if (openProjectorWindow() === false) notify('瀏覽器擋下了新視窗。請允許這個網站開啟彈出式視窗，或改用「本機全螢幕」。');
   };
   document.querySelector('#project').onclick = enterLocalProjection;
+  bindFocusControl();
   const goStats = document.querySelector('#go-stats');
   if (goStats) goStats.onclick = showStats;
 

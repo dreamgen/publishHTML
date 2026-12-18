@@ -267,3 +267,32 @@ body.student-mode .join-waiting-members ul { margin: 6px 0 0; padding-left: 1.2e
 /* 選項卡：圓鈕／方框置中對齊，不被 48px 的輸入框最小高度撐高 */
 body.student-mode .choice { display: flex; align-items: center; gap: 12px; min-height: 52px }
 body.student-mode .choice input[type=radio], body.student-mode .choice input[type=checkbox] { min-height: 0; width: 24px; height: 24px; margin: 0; flex: 0 0 auto }
+
+/* ── 前往講師的題目（講師按「請大家前往這題」後浮出；student.js refreshJump） ── */
+.jump-fab {
+  position: fixed;
+  right: 16px;
+  bottom: 96px;               /* 桌機的存檔列固定在底部，浮在它上方 */
+  z-index: 60;
+  display: flex;
+  align-items: stretch;
+  max-width: min(420px, calc(100vw - 32px));
+  border-radius: 14px;
+  background: #1f2937;
+  color: #fff;
+  box-shadow: 0 10px 30px #0000004d;
+  animation: jump-in .25s ease-out, jump-pulse 1.6s ease-in-out .3s 3;
+}
+.jump-fab button { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; min-height: 0 }
+.jump-go { display: grid; grid-template-columns: 1fr auto; column-gap: 12px; align-items: center; text-align: left; padding: 12px 6px 12px 16px; flex: 1; min-width: 0 }
+.jump-eyebrow { grid-column: 1; font-size: 12px; opacity: .75 }
+.jump-title { grid-column: 1; font-weight: 700; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.jump-cta { grid-column: 2; grid-row: 1 / span 2; background: #f59e0b; color: #1f2937; font-weight: 700; border-radius: 999px; padding: 8px 14px; white-space: nowrap }
+.jump-close { padding: 0 14px; font-size: 20px; opacity: .7; border-left: 1px solid #ffffff26 !important }
+.jump-close:hover, .jump-close:focus-visible { opacity: 1 }
+@keyframes jump-in { from { transform: translateY(16px); opacity: 0 } to { transform: none; opacity: 1 } }
+@keyframes jump-pulse { 50% { box-shadow: 0 0 0 6px #f59e0b66, 0 10px 30px #0000004d } }
+@media (max-width: 720px) {
+  .jump-fab { left: 12px; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); max-width: none }
+}
+@media (prefers-reduced-motion: reduce) { .jump-fab { animation: none } }

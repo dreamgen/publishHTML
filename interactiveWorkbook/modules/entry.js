@@ -16,6 +16,7 @@ import { downloadTemplate } from './teacher.js';
 // 6. 入口畫面（學員 / 講師）
 // ──────────────────────────────────────────────────────────────────────────────
 export function renderEntry(view = 'student', prefill = {}) {
+  document.querySelector('#jump-fab')?.remove(); // 學員的「前往講師的題目」浮動按鈕
   S.session = null; S.course = null;
   if (view === 'student') return renderStudentEntry(prefill);
   return renderTeacherEntry(prefill);
