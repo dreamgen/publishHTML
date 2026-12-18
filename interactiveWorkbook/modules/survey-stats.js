@@ -276,7 +276,7 @@ function chartWant(st) {
   const title = top ? `最多人想學「${E(top.label)}」：${top.count} 票` : '最想學的段落';
   const max = Math.max(1, ...st.want.map((w) => w.count));
   const rows = st.want.length
-    ? st.want.map((w, i) => `<div class="ss-row"><span class="ss-label wide">${E(w.label)}</span><span class="ss-track"><span class="ss-bar ${i < 2 ? 'accent' : ''}" style="width:${(w.count / max) * 100}%"></span></span><span class="ss-tail">${w.count}</span></div>`).join('')
+    ? st.want.map((w, i) => `<div class="ss-row want"><span class="ss-label wide">${E(w.label)}</span><span class="ss-track"><span class="ss-bar ${i < 2 ? 'accent' : ''}" style="width:${(w.count / max) * 100}%"></span></span><span class="ss-tail">${w.count}</span></div>`).join('')
     : '<p class="ss-empty">還沒有人投票</p>';
   return card('chart-want', title, '每人最多選 2 項，依票數排序；前兩名會多花時間講。', rows);
 }

@@ -31,7 +31,7 @@
 
 .ss-row { display: grid; grid-template-columns: 7.5em 1fr 4.6em; align-items: center; gap: 10px; margin: 6px 0; font-size: .92rem }
 .ss-label { text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.ss-label.wide { min-width: 0 }
+.ss-row.want { grid-template-columns: 10.5em 1fr 2.6em }
 .ss-tail { color: #3b566a; font-size: .82rem; white-space: nowrap }
 .ss-tail.big { font-size: 1.05rem; font-weight: 700; color: #163047 }
 
@@ -85,4 +85,5 @@ body.ss-proj .ss-projbar button { min-height: 42px; padding: 4px 14px }
   .ss-stage { grid-template-columns: 1fr }
   .ss-stage-name { padding-top: 0 }
   .ss-panels { grid-template-columns: 1fr }
+  .ss-row.want { grid-template-columns: 9em 1fr 2.2em }
 }
