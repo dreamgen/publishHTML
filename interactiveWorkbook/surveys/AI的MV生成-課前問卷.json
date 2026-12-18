@@ -56,13 +56,16 @@
             "天新",
             "大光寺",
             "其他"
-          ]
+          ],
+          "chart": "bar",
+          "chartLabel": "所屬單位"
         },
         {
           "key": "unit_other",
           "label": "　其他單位（選了「其他」請寫單位名稱）",
           "type": "text",
-          "hint": "上一題選了「其他」再寫；沒有就留空。"
+          "hint": "上一題選了「其他」再寫；沒有就留空。",
+          "chart": "off"
         },
         {
           "key": "device",
@@ -77,13 +80,16 @@
             "Mac 電腦",
             "其他"
           ],
-          "minSelect": 1
+          "minSelect": 1,
+          "chart": "rank",
+          "chartLabel": "常用裝置"
         },
         {
           "key": "device_other",
           "label": "　其他裝置",
           "type": "text",
-          "hint": "上一題選了「其他」再寫；沒有就留空。"
+          "hint": "上一題選了「其他」再寫；沒有就留空。",
+          "chart": "off"
         },
         {
           "key": "ai_freq",
@@ -95,7 +101,9 @@
             "偶爾試試",
             "每週會用",
             "幾乎每天用"
-          ]
+          ],
+          "chart": "bar",
+          "chartLabel": "用 AI 的頻率"
         },
         {
           "key": "ai_tools",
@@ -111,13 +119,16 @@
             "都沒用過",
             "其他"
           ],
-          "minSelect": 1
+          "minSelect": 1,
+          "chart": "rank",
+          "chartLabel": "用過的 AI 助理"
         },
         {
           "key": "ai_tools_other",
           "label": "　其他 AI 助理",
           "type": "text",
-          "hint": "上一題選了「其他」再寫；沒有就留空。"
+          "hint": "上一題選了「其他」再寫；沒有就留空。",
+          "chart": "off"
         },
         {
           "key": "lv_audio",
@@ -129,7 +140,9 @@
             "1 聽過，但沒做過",
             "2 做過 1 到 2 次",
             "3 常做，能教別人"
-          ]
+          ],
+          "chart": "scale",
+          "chartLabel": "音樂｜音檔"
         },
         {
           "key": "lv_lyrics",
@@ -141,7 +154,9 @@
             "1 聽過，但沒做過",
             "2 做過 1 到 2 次",
             "3 常做，能教別人"
-          ]
+          ],
+          "chart": "scale",
+          "chartLabel": "音樂｜歌詞"
         },
         {
           "key": "lv_srt",
@@ -153,7 +168,9 @@
             "1 聽過，但沒做過",
             "2 做過 1 到 2 次",
             "3 常做，能教別人"
-          ]
+          ],
+          "chart": "scale",
+          "chartLabel": "音樂｜字幕 SRT"
         },
         {
           "key": "tool_audio",
@@ -170,13 +187,16 @@
             "沒做過",
             "其他"
           ],
-          "minSelect": 1
+          "minSelect": 1,
+          "chart": "rank",
+          "chartLabel": "音檔工具"
         },
         {
           "key": "tool_audio_other",
           "label": "　其他音檔工具",
           "type": "text",
-          "hint": "上一題選了「其他」再寫；沒有就留空。"
+          "hint": "上一題選了「其他」再寫；沒有就留空。",
+          "chart": "off"
         },
         {
           "key": "tool_lyrics",
@@ -192,13 +212,16 @@
             "沒做過",
             "其他"
           ],
-          "minSelect": 1
+          "minSelect": 1,
+          "chart": "rank",
+          "chartLabel": "歌詞工具"
         },
         {
           "key": "tool_lyrics_other",
           "label": "　其他歌詞工具",
           "type": "text",
-          "hint": "上一題選了「其他」再寫；沒有就留空。"
+          "hint": "上一題選了「其他」再寫；沒有就留空。",
+          "chart": "off"
         },
         {
           "key": "tool_srt",
@@ -215,13 +238,16 @@
             "沒做過",
             "其他"
           ],
-          "minSelect": 1
+          "minSelect": 1,
+          "chart": "rank",
+          "chartLabel": "字幕工具"
         },
         {
           "key": "tool_srt_other",
           "label": "　其他字幕工具",
           "type": "text",
-          "hint": "上一題選了「其他」再寫；沒有就留空。"
+          "hint": "上一題選了「其他」再寫；沒有就留空。",
+          "chart": "off"
         },
         {
           "key": "lv_image",
@@ -233,7 +259,9 @@
             "1 聽過，但沒做過",
             "2 做過 1 到 2 次",
             "3 常做，能教別人"
-          ]
+          ],
+          "chart": "scale",
+          "chartLabel": "畫面｜快速產圖"
         },
         {
           "key": "lv_photo",
@@ -245,7 +273,9 @@
             "1 聽過，但沒做過",
             "2 做過 1 到 2 次",
             "3 常做，能教別人"
-          ]
+          ],
+          "chart": "scale",
+          "chartLabel": "畫面｜照片回憶"
         },
         {
           "key": "lv_anim",
@@ -257,7 +287,9 @@
             "1 聽過，但沒做過",
             "2 做過 1 到 2 次",
             "3 常做，能教別人"
-          ]
+          ],
+          "chart": "scale",
+          "chartLabel": "畫面｜動畫"
         },
         {
           "key": "tool_image",
@@ -274,13 +306,16 @@
             "沒做過",
             "其他"
           ],
-          "minSelect": 1
+          "minSelect": 1,
+          "chart": "rank",
+          "chartLabel": "產圖工具"
         },
         {
           "key": "tool_image_other",
           "label": "　其他產圖工具",
           "type": "text",
-          "hint": "上一題選了「其他」再寫；沒有就留空。"
+          "hint": "上一題選了「其他」再寫；沒有就留空。",
+          "chart": "off"
         },
         {
           "key": "tool_photo",
@@ -296,13 +331,16 @@
             "沒做過",
             "其他"
           ],
-          "minSelect": 1
+          "minSelect": 1,
+          "chart": "rank",
+          "chartLabel": "照片排片工具"
         },
         {
           "key": "tool_photo_other",
           "label": "　其他照片工具",
           "type": "text",
-          "hint": "上一題選了「其他」再寫；沒有就留空。"
+          "hint": "上一題選了「其他」再寫；沒有就留空。",
+          "chart": "off"
         },
         {
           "key": "tool_anim",
@@ -319,13 +357,16 @@
             "沒做過",
             "其他"
           ],
-          "minSelect": 1
+          "minSelect": 1,
+          "chart": "rank",
+          "chartLabel": "動畫工具"
         },
         {
           "key": "tool_anim_other",
           "label": "　其他動畫工具",
           "type": "text",
-          "hint": "上一題選了「其他」再寫；沒有就留空。"
+          "hint": "上一題選了「其他」再寫；沒有就留空。",
+          "chart": "off"
         },
         {
           "key": "lv_sync",
@@ -337,7 +378,9 @@
             "1 聽過，但沒做過",
             "2 做過 1 到 2 次",
             "3 常做，能教別人"
-          ]
+          ],
+          "chart": "scale",
+          "chartLabel": "產出｜音畫同步"
         },
         {
           "key": "lv_ktv",
@@ -349,7 +392,9 @@
             "1 聽過，但沒做過",
             "2 做過 1 到 2 次",
             "3 常做，能教別人"
-          ]
+          ],
+          "chart": "scale",
+          "chartLabel": "產出｜硬字幕 KTV"
         },
         {
           "key": "tool_edit",
@@ -367,13 +412,16 @@
             "沒做過",
             "其他"
           ],
-          "minSelect": 1
+          "minSelect": 1,
+          "chart": "rank",
+          "chartLabel": "剪接輸出工具"
         },
         {
           "key": "tool_edit_other",
           "label": "　其他剪接工具",
           "type": "text",
-          "hint": "上一題選了「其他」再寫；沒有就留空。"
+          "hint": "上一題選了「其他」再寫；沒有就留空。",
+          "chart": "off"
         },
         {
           "key": "want",
@@ -392,7 +440,9 @@
             "從頭到尾完整做出一支"
           ],
           "minSelect": 1,
-          "maxSelect": 2
+          "maxSelect": 2,
+          "chart": "rank",
+          "chartLabel": "最想學的一段"
         },
         {
           "key": "goal",
@@ -406,20 +456,37 @@
             "帶 KTV 字幕的歌唱影片",
             "其他"
           ],
-          "minSelect": 1
+          "minSelect": 1,
+          "chart": "rank",
+          "chartLabel": "想做出的影片"
         },
         {
           "key": "goal_other",
           "label": "　其他想做的影片",
           "type": "text",
-          "hint": "上一題選了「其他」再寫；沒有就留空。"
+          "hint": "上一題選了「其他」再寫；沒有就留空。",
+          "chart": "off"
         },
         {
           "key": "ask",
           "label": "【想學】17. 有什麼想先問講師的？（選填）",
-          "type": "textarea"
+          "type": "textarea",
+          "chart": "wall",
+          "chartLabel": "想問講師的"
         }
-      ]
+      ],
+      "scaleTitle": "音樂、畫面、產出：八項做過的程度"
     }
-  ]
+  ],
+  "statsPlan": {
+    "說明": "匯入題本時只讀 exercises，這一段是統計方式的說明，不影響匯入。",
+    "控制台內建圖表": "每個欄位的 chart 設定：8 項程度題合併成一張「程度堆疊圖」；單位與用 AI 頻率用長條圖；裝置、工具、想學、想做的影片用排行圖；想問講師的用文字牆；各題「其他」的補充文字不出圖。",
+    "課前統計頁 survey-stats.html": [
+      "1. 三階段經驗熱度：8 項程度題，0 沒聽過＝0 分到 3 常做能教別人＝3 分，算每項平均與分布。",
+      "2. 程度分群：每人 8 項平均，未滿 1 分是入門、1 到 2 分是有基礎、2 分以上是小幫手，分組時可把小幫手分散到各桌。",
+      "3. 工具使用排行：AI 助理、音樂工具、畫面工具、剪接輸出四類，各取前 4 名；「沒做過」「都沒用過」「其他」「自己寫」「手動對時」「只用現成的歌曲」不算工具。",
+      "4. 最想學的一段：want 欄位每個選項被選的次數，由多到少。",
+      "另計：填答人數、已標記完成人數、來自幾個單位（不含「其他」）。"
+    ]
+  }
 }

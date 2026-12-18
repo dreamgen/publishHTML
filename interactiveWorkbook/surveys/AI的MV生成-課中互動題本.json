@@ -2,148 +2,168 @@
   "courseTitle": "AI 的 MV 生成：課中互動題本",
   "exercises": [
     {
-      "title": "1．看完兩支影片，你最想做哪一種？",
-      "time": "1 分鐘｜開場影片播完就作答（每人各答）",
-      "goal": "開場就知道全班想學的方向，講師可以決定主題一、主題二哪邊多講一點。",
-      "answerMode": "person",
+      "title": "1．本組經驗者登記：後面要用的工具，誰會？",
+      "time": "3 分鐘｜開場後先登記",
+      "goal": "讓同組知道後面練習卡住時找誰幫忙，也讓講師看出哪一組還沒有人會，先過去協助。",
+      "notice": "一桌合答一份。每個工具選這桌會用的人數，沒有人會就選「0 人（都不會）」；再把會的人名字寫在最後一格。",
       "showResults": true,
-      "fields": [
-        {
-          "key": "want",
-          "label": "如果回單位只能先做一支，你會做哪一種？",
-          "type": "radio",
-          "required": true,
-          "options": [
-            "一首歌配 AI 畫面的 MV",
-            "活動照片做成回顧影片",
-            "兩種都想做"
-          ],
-          "chart": "bar",
-          "chartLabel": "最想做"
-        },
-        {
-          "key": "occasion",
-          "label": "想用在單位的什麼場合？（一句話）",
-          "type": "text",
-          "required": false,
-          "hint": "例如：班期結業、法會回顧、讀經班成果、年終感恩",
-          "chart": "wall",
-          "chartLabel": "想用的場合"
-        }
-      ]
-    },
-    {
-      "title": "2．MV 三步驟：我們這桌卡在哪？",
-      "time": "3 分鐘｜講完三步驟後小組討論",
-      "goal": "把音樂、畫面、產出三步驟對到這桌的經驗，找出全班最需要多講的環節。",
-      "notice": "一桌合答一份。先輪流說自己做過哪一步，再一起選最卡的三個。",
       "reference": {
-        "caption": "MV 三步驟（講綱主軸）",
+        "caption": "後面練習會用到的工具",
         "columns": [
-          "步驟",
-          "包含的環節"
+          "工具",
+          "用在哪裡"
         ],
         "rows": [
           [
-            "音樂",
-            "音檔、歌詞、字幕"
+            "Suno",
+            "第 2 題：用歌詞和風格做出歌曲"
           ],
           [
-            "畫面",
-            "快速產圖、照片回憶、動畫"
+            "Gemini Notebook",
+            "第 3 題：依歌詞快速產生畫面"
           ],
           [
-            "產出",
-            "音畫同步、硬字幕、KTV 字幕"
+            "Antigravity",
+            "第 3 題：安裝與操作 MV Studio、字幕與音畫同步"
+          ],
+          [
+            "Codex",
+            "第 3 題：可以代替 Antigravity 安裝與操作 MV Studio"
+          ],
+          [
+            "Claude Cowork",
+            "第 3 題：可以代替 Antigravity 安裝與操作 MV Studio"
           ]
         ]
       },
       "fields": [
         {
-          "key": "stuck",
-          "label": "這桌最卡、最想學的環節（最多選 3 個）",
-          "type": "checkbox",
-          "required": true,
-          "options": [
-            "音檔（AI 作曲／改編）",
-            "歌詞",
-            "字幕檔（SRT）",
-            "快速產圖",
-            "照片回憶",
-            "動畫",
-            "音畫同步",
-            "硬字幕",
-            "KTV 字幕"
-          ],
-          "minSelect": 1,
-          "maxSelect": 3,
-          "chart": "rank",
-          "chartLabel": "最卡的環節"
-        },
-        {
-          "key": "tools",
-          "label": "這桌已經有人會用的工具",
-          "type": "textarea",
-          "required": false,
-          "hint": "例如：Suno、剪映、Canva、Gemini、CapCut",
-          "chart": "wall",
-          "chartLabel": "已會的工具"
-        }
-      ]
-    },
-    {
-      "title": "3．一鍵生成：能直接用在道場嗎？",
-      "time": "2 分鐘｜A1 Freebeat 示範後",
-      "goal": "看完一鍵生成，判斷它適合的場合與要注意的地方。",
-      "showResults": true,
-      "fields": [
-        {
-          "key": "usable",
-          "label": "剛剛一鍵生成的 MV，這桌覺得能直接用在道場嗎？",
+          "key": "n_gemini",
+          "label": "會用 Gemini Notebook 的人數",
           "type": "radio",
           "required": true,
           "options": [
-            "可以直接用",
-            "改一下就能用",
-            "只適合當草稿",
-            "不適合用在道場"
+            "0 人（都不會）",
+            "1 人",
+            "2 人",
+            "3 人以上"
           ],
           "chart": "scale",
-          "chartLabel": "能直接用嗎"
+          "chartLabel": "Gemini Notebook"
         },
         {
-          "key": "concern",
-          "label": "最大的優點或疑慮（一句話）",
-          "type": "text",
+          "key": "n_antigravity",
+          "label": "會用 Antigravity 的人數",
+          "type": "radio",
           "required": true,
-          "chart": "wall",
-          "chartLabel": "優點或疑慮"
+          "options": [
+            "0 人（都不會）",
+            "1 人",
+            "2 人",
+            "3 人以上"
+          ],
+          "chart": "scale",
+          "chartLabel": "Antigravity"
+        },
+        {
+          "key": "n_codex",
+          "label": "會用 Codex 的人數",
+          "type": "radio",
+          "required": true,
+          "options": [
+            "0 人（都不會）",
+            "1 人",
+            "2 人",
+            "3 人以上"
+          ],
+          "chart": "scale",
+          "chartLabel": "Codex"
+        },
+        {
+          "key": "n_cowork",
+          "label": "會用 Claude Cowork 的人數",
+          "type": "radio",
+          "required": true,
+          "options": [
+            "0 人（都不會）",
+            "1 人",
+            "2 人",
+            "3 人以上"
+          ],
+          "chart": "scale",
+          "chartLabel": "Claude Cowork"
+        },
+        {
+          "key": "n_suno",
+          "label": "會用 Suno 的人數",
+          "type": "radio",
+          "required": true,
+          "options": [
+            "0 人（都不會）",
+            "1 人",
+            "2 人",
+            "3 人以上"
+          ],
+          "chart": "scale",
+          "chartLabel": "Suno"
+        },
+        {
+          "key": "who",
+          "label": "誰會什麼（後面練習找他幫忙）",
+          "type": "table",
+          "required": false,
+          "columns": [
+            {
+              "key": "tool",
+              "label": "工具",
+              "type": "text"
+            },
+            {
+              "key": "names",
+              "label": "會的人",
+              "type": "text"
+            }
+          ],
+          "itemLabel": "工具"
         }
-      ]
+      ],
+      "scaleTitle": "各組會用工具的人數"
     },
     {
-      "title": "4．三步驟走一次：把歌詞變成畫面",
-      "time": "4 分鐘｜A2《願眾生平安》示範後",
-      "goal": "親手把歌詞寫成畫面提示詞，體會「一句歌詞一張圖」怎麼做。",
-      "notice": "從《願眾生平安》或自己單位常唱的歌挑兩句。提示詞寫畫面裡有什麼、什麼風格、什麼氣氛，不用寫得很長。",
+      "title": "2．選歌與風格：寫出這組的歌曲提示詞",
+      "time": "Suno 練習｜講師示範參考提示詞與常用風格後",
+      "goal": "選好一首歌詞，寫出這組的提示詞、選定風格，用 Suno 做出第 3 題要用的歌。",
+      "notice": "共享檔案的「講師提供」裡有可以選的音樂檔和歌詞。先選一首，再參考下面的提示詞，改成這組想要的感覺。",
       "reference": {
-        "caption": "示範的做法（講綱 A2）",
+        "caption": "參考提示詞與常用風格",
         "columns": [
-          "步驟",
-          "示範用的工具"
+          "項目",
+          "內容"
         ],
         "rows": [
           [
-            "音樂",
-            "Suno 或 MuseScore 做音檔、Gemini Flash 整理歌詞、Antigravity 產 SRT 字幕"
+            "參考提示詞",
+            "華語抒情流行，溫暖感恩的氣氛，女聲主唱，鋼琴與弦樂伴奏，慢板，副歌加入合唱"
           ],
           [
-            "畫面",
-            "Gemini NoteBook 依 12 句歌詞產 14 張水墨圖、Vids／Flow 做動畫"
+            "抒情流行",
+            "鋼琴、弦樂，溫暖，適合感恩與回顧"
           ],
           [
-            "產出",
-            "Antigravity 音畫同步，選硬字幕或 KTV 字幕"
+            "民謠吉他",
+            "木吉他、輕快，適合戶外活動與聚會"
+          ],
+          [
+            "中國風",
+            "古箏、笛子，典雅，適合道場與經典"
+          ],
+          [
+            "兒童歌謠",
+            "節奏輕快、好跟唱，適合讀經班孩子"
+          ],
+          [
+            "莊嚴合唱",
+            "合唱與弦樂，莊嚴肅穆，適合法會與典禮"
           ]
         ]
       },
@@ -153,196 +173,124 @@
           "label": "選的歌",
           "type": "text",
           "required": true,
-          "hint": "例如：願眾生平安"
+          "hint": "從講師提供的歌詞挑一首，或用自己單位的歌",
+          "chart": "wall",
+          "chartLabel": "選的歌"
         },
         {
-          "key": "prompts",
-          "label": "歌詞與畫面提示詞",
-          "type": "table",
-          "required": true,
-          "columns": [
-            {
-              "key": "lyric",
-              "label": "歌詞（一句）",
-              "type": "text"
-            },
-            {
-              "key": "prompt",
-              "label": "畫面提示詞",
-              "type": "text"
-            }
-          ],
-          "itemLabel": "句",
-          "minRows": 2
-        },
-        {
-          "key": "subtitle",
-          "label": "這首歌你們會選哪種字幕？",
+          "key": "style",
+          "label": "選的風格",
           "type": "radio",
           "required": true,
           "options": [
-            "硬字幕（整句出現）",
-            "KTV 字幕（逐字變色）",
-            "不放字幕"
+            "抒情流行",
+            "民謠吉他",
+            "中國風",
+            "兒童歌謠",
+            "莊嚴合唱",
+            "其他（寫在提示詞裡）"
           ],
           "chart": "bar",
-          "chartLabel": "字幕選擇"
+          "chartLabel": "選的風格"
+        },
+        {
+          "key": "prompt",
+          "label": "這組的歌曲提示詞",
+          "type": "textarea",
+          "required": true,
+          "hint": "寫風格、樂器、人聲、速度、氣氛，例如上面的參考提示詞",
+          "chart": "wall",
+          "chartLabel": "歌曲提示詞"
+        },
+        {
+          "key": "songLink",
+          "label": "做好的歌曲連結（選填）",
+          "type": "text",
+          "required": false,
+          "hint": "貼 Suno 的分享連結，或上傳到共享檔案的本組資料夾",
+          "chart": "off"
         }
       ]
     },
     {
-      "title": "5．照片做回顧：選片練習",
-      "time": "3 分鐘｜主題二選片原則講完後",
-      "goal": "用選片原則算出自己單位一支回顧影片要準備多少照片、怎麼排。",
-      "notice": "先想一個你們單位最近辦過的活動，再回答。",
+      "title": "3．MV Studio：用上一題的歌做 MV",
+      "time": "MV Studio 練習｜安裝好後做到成果上傳",
+      "goal": "用第 2 題做好的歌配上畫面做成 MV，記下卡關的地方，最後交出成果連結。",
+      "notice": "先把下面的安裝提示詞整段複製，貼給 Antigravity、Codex 或 Claude Cowork，讓 AI 幫你裝好 MV Studio。做好的 MV 上傳到「共享檔案」的本組資料夾，再把連結貼在最後一格。",
       "reference": {
-        "caption": "選片原則（講綱主題二）",
+        "caption": "MV Studio 安裝提示詞（整段複製貼給 AI）",
         "columns": [
-          "原則",
-          "說明"
+          "項目",
+          "內容"
         ],
         "rows": [
           [
-            "每張停留",
-            "2–3 秒"
+            "下載頁",
+            "https://mv-photo-collect.ikt-checkin.workers.dev/download/（這頁也有「複製安裝提示詞」按鈕）"
           ],
           [
-            "3 分鐘的歌",
-            "約 60–90 張"
-          ],
-          [
-            "排列順序",
-            "照活動流程走"
-          ],
-          [
-            "連拍",
-            "只留最好的一張"
-          ],
-          [
-            "方向",
-            "橫式優先"
+            "安裝提示詞",
+            "請幫我在這台電腦安裝或更新「照片回憶 MV 工具（MV Studio）」，並確認可以使用。安裝包下載頁：https://mv-photo-collect.ikt-checkin.workers.dev/download/（含 latest.json 與 SHA-256 檢查碼）。請依序進行：1. 先告訴我你能不能直接在我的電腦執行指令，以及我的作業系統。可以執行就由你完成以下步驟；不能執行就一次只給我一個指令，告訴我貼在哪裡（Mac：終端機；Windows：PowerShell），等我貼回結果再繼續。2. 先檢查這台電腦是否已安裝 MV Studio（預設位置：Mac 為 ~/MVStudio，Windows 為 C:\\MVStudio，不要裝在 OneDrive 同步的資料夾）：讀取 https://mv-photo-collect.ikt-checkin.workers.dev/download/latest.json 取得最新 version 與 sha256。尚未安裝：下載 https://mv-photo-collect.ikt-checkin.workers.dev/download/memory-mv-studio.zip 並核對 SHA-256（對不上就停止並告訴我），解壓後依 SKILL.md 裝進 MV_HOME，建立環境後將 version 與 sha256 寫入 MV_HOME/.mv_version.json。已安裝：比對 MV_HOME/.mv_version.json 的 version 與 sha256，相同就免重裝；不同就下載並核對 SHA-256、停止執行中的 MV Studio、覆蓋程式檔但嚴禁刪除或覆蓋 venv 與 mv_studio/projects，再在 venv 執行 pip install -r requirements.txt，並更新 .mv_version.json。3. 完整閱讀最新的 SKILL.md 與 README.md，之後的設定與操作都照 SKILL.md 進行。4. 需要安裝 Python、FFmpeg、Homebrew，或需要系統管理員權限時，先用一句話說明要裝什麼、為什麼，等我同意再裝。5. 執行環境健檢（mvctl.py doctor），有 ❌ 的項目幫我解決，直到全部通過。6. 如果你支援 Skill，請把安裝包中的 memory-mv-studio Skill 安裝或覆蓋更新為最新版；不支援就告訴我。7. 最後用三行以內告訴我：安裝位置與目前版本、怎麼打開網頁介面、下次怎麼開始做 MV。過程中請用繁體中文、白話說明，我不熟指令。"
           ]
         ]
       },
       "fields": [
         {
-          "key": "event",
-          "label": "要做回顧的活動",
-          "type": "text",
+          "key": "ai",
+          "label": "用哪個 AI 安裝與操作 MV Studio？",
+          "type": "radio",
           "required": true,
-          "chart": "wall",
-          "chartLabel": "回顧的活動"
-        },
-        {
-          "key": "seconds",
-          "label": "配的歌大約幾秒？",
-          "type": "number",
-          "required": true,
-          "hint": "3 分鐘＝180 秒",
-          "chart": "off"
-        },
-        {
-          "key": "photos",
-          "label": "照上面的原則，大約要選幾張照片？",
-          "type": "number",
-          "required": true,
+          "options": [
+            "Antigravity",
+            "Codex",
+            "Claude Cowork",
+            "其他"
+          ],
           "chart": "bar",
-          "chartLabel": "要選幾張"
+          "chartLabel": "用的 AI"
         },
         {
-          "key": "order",
-          "label": "照片的排列順序（依活動流程寫 4–6 段）",
+          "key": "stuckAt",
+          "label": "卡在哪一步？（可複選）",
+          "type": "checkbox",
+          "required": true,
+          "options": [
+            "安裝 MV Studio",
+            "匯入歌曲與歌詞",
+            "字幕對齊",
+            "畫面（選圖或產生）",
+            "輸出影片",
+            "上傳與分享",
+            "沒有卡關"
+          ],
+          "minSelect": 1,
+          "chart": "rank",
+          "chartLabel": "卡關的步驟"
+        },
+        {
+          "key": "issues",
+          "label": "卡關與問題",
           "type": "list",
           "itemType": "text",
-          "itemLabel": "段落",
-          "minItems": 3,
-          "required": true
+          "itemLabel": "問題",
+          "required": false,
+          "hint": "寫發生什麼事、怎麼解決的，還沒解決的也寫下來",
+          "chart": "wall",
+          "chartLabel": "卡關與問題"
+        },
+        {
+          "key": "result",
+          "label": "最終成果連結",
+          "type": "text",
+          "required": false,
+          "hint": "上傳到共享檔案的本組資料夾後，複製連結貼這裡",
+          "chart": "wall",
+          "chartLabel": "成果連結"
         }
       ]
     },
     {
-      "title": "6．注意事項：這樣做可以嗎？",
-      "time": "3 分鐘｜注意事項講完後",
-      "goal": "用道場常見的情境，練習判斷版權、肖像與個資、雲端上傳與 AI 標示。",
-      "notice": "每個情境選一個答案，有不同意見就在最後一格寫下來，等一下全班對答案。",
-      "showResults": true,
-      "scaleTitle": "各情境判斷",
-      "fields": [
-        {
-          "key": "c1",
-          "label": "情境一：用流行歌當背景音樂，做好的 MV 上傳到公開的 YouTube",
-          "type": "radio",
-          "required": true,
-          "options": [
-            "可以照做",
-            "先處理再做",
-            "不建議這樣做"
-          ],
-          "chart": "scale",
-          "chartLabel": "流行歌上傳"
-        },
-        {
-          "key": "c2",
-          "label": "情境二：讀經班孩子的活動照片，做成回顧影片公開分享",
-          "type": "radio",
-          "required": true,
-          "options": [
-            "可以照做",
-            "先處理再做",
-            "不建議這樣做"
-          ],
-          "chart": "scale",
-          "chartLabel": "孩子照片公開"
-        },
-        {
-          "key": "c3",
-          "label": "情境三：把整批活動照片上傳到 AI 雲端服務評分挑片",
-          "type": "radio",
-          "required": true,
-          "options": [
-            "可以照做",
-            "先處理再做",
-            "不建議這樣做"
-          ],
-          "chart": "scale",
-          "chartLabel": "照片上傳雲端"
-        },
-        {
-          "key": "c4",
-          "label": "情境四：AI 產生的畫面放進影片，片尾沒有註明是 AI 生成",
-          "type": "radio",
-          "required": true,
-          "options": [
-            "可以照做",
-            "先處理再做",
-            "不建議這樣做"
-          ],
-          "chart": "scale",
-          "chartLabel": "沒標 AI 生成"
-        },
-        {
-          "key": "c5",
-          "label": "情境五：AI 產生的仙佛或道場畫面，沒檢查細節就放進影片",
-          "type": "radio",
-          "required": true,
-          "options": [
-            "可以照做",
-            "先處理再做",
-            "不建議這樣做"
-          ],
-          "chart": "scale",
-          "chartLabel": "AI 圖沒檢查"
-        },
-        {
-          "key": "note",
-          "label": "這桌有不同意見的地方",
-          "type": "textarea",
-          "required": false
-        }
-      ]
-    },
-    {
-      "title": "7．帶回單位：這桌的第一支 MV",
+      "title": "4．帶回單位：這桌的第一支 MV",
       "time": "4 分鐘｜問答前",
       "goal": "把今天學的三步驟排成這桌回單位要做的第一支作品，並整理想問講師的問題。",
       "showResults": true,
