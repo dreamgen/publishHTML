@@ -200,7 +200,7 @@ https://publish-html.vercel.app/interactiveWorkbook/            ← Vercel 鏡�
 
 ### 講師課前準備（課前準備 →「共享檔案」分頁）
 
-1. **選擇代收帳號與根目錄**：預設直接用共用根目錄（zi.app.service 帳號的共用資料夾），也可以換成自己的帳號與資料夾。用自己的帳號時，要先照 [`tools/drive-proxy/README.md`](tools/drive-proxy/README.md) 部署一份代收程式，把網址貼進來。
+1. **雲端空間**：一律使用平台共用空間（zi.app.service 帳號的共用根目錄，代收程式已部署）。「用自己的帳號」目前標示為開發中，還不能選。
 2. 按「測試連線」，再按「儲存設定」，填上課日期（決定檔案保留到哪天，預設上課後 30 天自動移到垃圾桶）。
 3. 按「建立各組資料夾」：在根目錄下建「<課程名稱>_<代碼>」資料夾，裡面有「00_講師公用」和每組一個資料夾。之後新增小組再按一次補建。
 
@@ -266,7 +266,7 @@ Service Worker 只快取介面本身（HTML／JS／圖示／CDN 函式庫），*
 | `app.js` | 進入點，只做開機／組裝，不含業務邏輯 |
 | `modules/` | 28 個 ES modules，實際邏輯都在這裡（見下方分工說明；統計圖在 `stats.js`） |
 | `styles/` | 16 個樣式檔（`base`／`group`／`group-qr`／`editlock`／`projection`／`proj-screens`／`editor`／`console`／`student`／`dialog`／`image`／`notebook`／`stats`／`join`／`files`／`survey-stats`） |
-| `sw.js` | Service Worker（動態快取，stale-while-revalidate）。改版時要 bump 檔案內的 `SW_VERSION`（目前 `v27`），否則使用者拿到的是舊快取 |
+| `sw.js` | Service Worker（動態快取，stale-while-revalidate）。改版時要 bump 檔案內的 `SW_VERSION`（目前 `v28`），否則使用者拿到的是舊快取 |
 | `manifest.webmanifest` | PWA 安裝設定 |
 | `icons/` | 192／512 SVG 圖示 |
 | `題目範本.json` | 範例題目，可直接匯入 |

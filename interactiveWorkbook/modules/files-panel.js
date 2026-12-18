@@ -235,7 +235,7 @@ const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${Stri
 function draftFromConfig(c) {
   const st = storageOf(c);
   return {
-    mode: st.mode,
+    mode: 'shared', // 「用自己的帳號」開發中，暫時一律用平台共用空間
     proxyUrl: (c && c.proxyUrl) || st.proxyUrl || '',
     root: st.mode === 'own' && c && c.rootId ? folderUrl(c.rootId) : '',
     account: (c && c.mode === 'own' && c.account) || '',
@@ -253,14 +253,13 @@ export function filesPrepSection() {
   const missing = groups.filter(([gid]) => !(c && c.groups && c.groups[gid])).length;
   const sharedProxyFixed = !!SHARED_STORAGE.proxyUrl;
   const storageCard = `<div class="prep-card fp-prep-card">
-      <b>步驟 1｜選擇代收帳號與根目錄</b>
-      <span class="prep-card-note">學員不用登入，上傳的檔案由這個帳號代收，存進根目錄底下這門課的資料夾。</span>
-      <label class="fp-choice${d.mode === 'shared' ? ' is-on' : ''}"><input type="radio" name="fp-mode" value="shared"${d.mode === 'shared' ? ' checked' : ''}>
-        <span><b>直接用共用根目錄</b><small>${E(SHARED_STORAGE.account)}・<a href="${E(folderUrl(SHARED_STORAGE.rootId))}" target="_blank" rel="noopener">共用根目錄</a></small></span></label>
-      <label class="fp-choice${d.mode === 'own' ? ' is-on' : ''}"><input type="radio" name="fp-mode" value="own"${d.mode === 'own' ? ' checked' : ''}>
-        <span><b>換成我自己的帳號與資料夾</b><small>用自己的 Google 帳號部署一份代收程式，再貼上資料夾連結</small></span></label>
-      ${d.mode === 'own' ? `<label for="fp-root">根目錄資料夾連結</label><input id="fp-root" type="url" value="${E(d.root)}" placeholder="https://drive.google.com/drive/folders/…">` : ''}
-      ${d.mode === 'own' || !sharedProxyFixed ? `<label for="fp-proxy">代收程式網址${d.mode === 'shared' ? '（共用帳號部署後的網址）' : ''}</label><input id="fp-proxy" type="url" value="${E(d.proxyUrl)}" placeholder="https://script.google.com/macros/s/…/exec">` : ''}
+      <b>步驟 1｜雲端空間</b>
+      <span class="prep-card-note">學員不用登入，上傳的檔案存進平台共用空間底下這門課的資料夾。</span>
+      <div class="fp-choice is-on">
+        <span><b>平台共用空間（預設）</b><small>${E(SHARED_STORAGE.account)}・<a href="${E(folderUrl(SHARED_STORAGE.rootId))}" target="_blank" rel="noopener">共用根目錄</a></small></span></div>
+      <div class="fp-choice is-disabled" aria-disabled="true">
+        <span><b>用自己的帳號 <em class="fp-dev">開發中</em></b><small>之後可以改用講師自己的 Google 雲端硬碟</small></span></div>
+      ${!sharedProxyFixed ? `<label for="fp-proxy">代收程式網址（共用帳號部署後的網址）</label><input id="fp-proxy" type="url" value="${E(d.proxyUrl)}" placeholder="https://script.google.com/macros/s/…/exec">` : ''}
       <label for="fp-date">課程日期（從這天起算 ${KEEP_DAYS} 天後移到垃圾桶）</label><input id="fp-date" type="date" value="${E(d.classDate)}">
       <div class="prep-row"><button type="button" class="outline-btn" id="fp-ping">測試連線</button><button type="button" class="navy-btn" id="fp-save">儲存設定</button></div>
       <p class="fp-ping" id="fp-ping-result" role="status">${pingInfo ? E(pingInfo) : (c && c.account ? `目前使用：${E(c.account)}` : '')}</p>
@@ -291,7 +290,7 @@ export function filesPrepSection() {
 
 function readDraft() {
   const v = (id) => { const el = document.querySelector(id); return el ? el.value.trim() : undefined; };
-  const mode = (document.querySelector('input[name="fp-mode"]:checked') || {}).value || prepDraft.mode;
+  const mode = 'shared'; // 「用自己的帳號」開發中
   prepDraft = {
     ...prepDraft,
     mode,
@@ -327,7 +326,6 @@ export function bindFilesPrep(rerenderFn) {
       if (S.session && S.session.role === 'teacher' && S.prepTab === 'f') rerenderFn();
     });
   }
-  document.querySelectorAll('input[name="fp-mode"]').forEach((r) => { r.onchange = () => { readDraft(); pingInfo = null; rerenderFn(); }; });
   ['#fp-root', '#fp-proxy', '#fp-date'].forEach((id) => { const el = document.querySelector(id); if (el) el.oninput = () => readDraft(); });
   document.querySelector('#fp-ping').onclick = async (ev) => {
     const btn = ev.currentTarget;

@@ -44,6 +44,8 @@ body.teacher-console .files-btn{height:44px;padding:0 16px;border:1px solid #446
 .fp-choice input{min-height:auto;margin-top:4px;accent-color:#0f766e}
 .fp-choice span{display:flex;flex-direction:column;gap:2px}
 .fp-choice small{color:#57534e;font-size:12px}
+.fp-choice.is-disabled{cursor:default;opacity:.6;background:#fafaf9}
+.fp-dev{font-style:normal;font-size:11px;font-weight:600;color:#92400e;background:#fef3c7;border-radius:999px;padding:1px 8px;margin-left:6px;vertical-align:1px}
 .fp-ping{margin:0;font-size:13px;color:#0f766e;min-height:1em}
 .fp-rules{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px;font-size:14px}
 .fp-rules span{color:#57534e}
