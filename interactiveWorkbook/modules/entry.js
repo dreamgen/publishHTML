@@ -8,7 +8,7 @@ import {
 } from './data.js';
 import { normalizeGroupName, personKey } from './schema.js';
 import { onValue, courseRef } from './firebase.js';
-import { startSession, urlCode } from './session.js';
+import { startSession, urlCode, urlGroup } from './session.js';
 import { notify, CODE_LENGTH, E } from './util.js';
 import { downloadTemplate } from './teacher.js';
 
@@ -76,10 +76,10 @@ export function renderJoinWaiting(code, courseName) {
  */
 const STEP_LABEL = { code: 1, group: 2, name: 3 };
 
-function stepHead(step, courseName, backLabel) {
-  const n = STEP_LABEL[step];
+function stepHead(step, courseName, backLabel, quick = false) {
+  const n = quick ? 3 : STEP_LABEL[step];
   return `<div class="join-head">
-      <div class="join-head-row">${backLabel ? `<button type="button" class="link join-back" id="join-back">← ${E(backLabel)}</button>` : '<span></span>'}<span class="join-step">步驟 ${n} / 3</span></div>
+      <div class="join-head-row">${backLabel ? `<button type="button" class="link join-back" id="join-back">← ${E(backLabel)}</button>` : '<span></span>'}<span class="join-step">${quick ? '掃小組 QR・只差姓名' : `步驟 ${n} / 3`}</span></div>
       ${courseName ? `<div class="join-course">${E(courseName)}</div>` : ''}
       <div class="join-progress" aria-hidden="true">${[1, 2, 3].map((i) => `<i class="${i <= n ? 'is-on' : ''}"></i>`).join('')}</div>
     </div>`;
@@ -105,9 +105,14 @@ async function finishJoin(code, target, author, info, displayGroup) {
   });
 }
 
+// 小組 QR 只在第一次進入畫面時用一次：學員之後離開課程、回到入口，就照一般三步走。
+let groupLinkUsed = false;
+
 export function renderStudentEntry(prefill = {}) {
   stopEntryWatch();
   const last = lastJoin();
+  const groupLink = (!groupLinkUsed && urlCode && urlGroup && !prefill.code) ? urlGroup : '';
+  groupLinkUsed = true;
   const state = {
     step: 'code',
     code: prefill.code || urlCode || last.code || '',
@@ -118,6 +123,7 @@ export function renderStudentEntry(prefill = {}) {
     filter: '',
     name: last.name || '',
     sameNameOk: false,
+    viaGroupQR: false, // 由小組 QR 直接帶到填姓名
   };
 
   const groupsOf = () => (state.info ? state.info.groups : []);
@@ -185,6 +191,21 @@ export function renderStudentEntry(prefill = {}) {
         }
         state.info = { code: value, ...info };
         paintFound();
+        // 掃的是某一桌的小組 QR：組別還在就直接填姓名；被刪除或合併了就退回選小組
+        if (groupLink && value === urlCode && !state.viaGroupQR && !state.groupLinkTried) {
+          state.groupLinkTried = true;
+          const hit = info.groups.find((g) => g.gid === groupLink);
+          if (hit) {
+            state.choice = { gid: hit.gid };
+            state.viaGroupQR = true;
+            state.step = 'name';
+            renderName();
+            return;
+          }
+          notify('這張 QR Code 的小組已經不在了（可能被講師改組或合併），請從清單選你的小組。');
+          goGroup();
+          return;
+        }
         // 從等待畫面接回來的：代碼早就確認過了，直接到選小組
         if (prefill.autoNext) { prefill.autoNext = false; goGroup(); }
       } catch (e) {
@@ -330,7 +351,8 @@ export function renderStudentEntry(prefill = {}) {
     const groupName = chosenName();
     const members = g ? (g.members || []).map((m) => m.name) : [];
     shell(`<div class="login join">
-        ${stepHead('name', info.courseName, '換小組')}
+        ${stepHead('name', info.courseName, state.viaGroupQR ? '不是這一組？' : '換小組', state.viaGroupQR)}
+        ${state.viaGroupQR ? `<div class="join-quick-group"><span>你要加入</span><b>${E(groupName)}</b></div>` : ''}
         <h1>你的名字</h1>
         <form id="join-name-form" novalidate>
           <label for="in-name">姓名（講師和組員會看到）</label>
@@ -371,7 +393,7 @@ export function renderStudentEntry(prefill = {}) {
       if (other) other.onclick = () => { input.focus(); input.select(); };
     };
     input.addEventListener('input', () => { state.name = input.value; state.sameNameOk = false; paint(); });
-    document.querySelector('#join-back').onclick = () => { state.step = 'group'; renderGroup(); };
+    document.querySelector('#join-back').onclick = () => { state.viaGroupQR = false; state.step = 'group'; renderGroup(); };
     document.querySelector('#join-name-form').onsubmit = async (e) => {
       e.preventDefault();
       if (S.busy || submit.disabled) return;

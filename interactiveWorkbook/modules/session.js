@@ -16,6 +16,9 @@ import { disposeProjection } from './projection.js';
 // urlCode 原屬「6. 入口畫面」一節，因為只被 startSession 之外的入口畫面使用、且與 session 生命週期相關，
 // 一併留在這裡由 entry.js 匯入。
 export const urlCode = (new URLSearchParams(location.search).get('c') || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+// 各桌小組 QR（?c=代碼&g=組別ID）：學員掃了直接進這一組，只要填姓名。
+// 只用來在清單裡找組別，不會拿去組資料庫路徑；找不到就退回一般的選小組畫面。
+export const urlGroup = (new URLSearchParams(location.search).get('g') || '').slice(0, 64);
 
 export function leaveSession() {
   closeNotebook();

@@ -1,0 +1,66 @@
+/* 各桌小組 QR Code 列印頁（modules/group-qr.js）：只用 gq-* 類別 */
+body.gq-open { overflow: hidden }
+.gq-overlay {
+  position: fixed; inset: 0; z-index: 900; overflow: auto;
+  background: #e9edf1; color: #14263a; padding: 0 0 40px;
+}
+.gq-bar {
+  position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 12px 24px; background: #fff; border-bottom: 1px solid #d5dde4;
+}
+.gq-bar select { min-height: 44px }
+.gq-bar button { min-height: 44px }
+.gq-spacer { flex: 1 }
+.gq-tip { max-width: 210mm; margin: 14px auto; padding: 0 12px; font-size: 15px; color: #4a5a6a }
+
+.gq-sheet { display: flex; flex-direction: column; align-items: center; gap: 18px }
+.gq-page {
+  width: 210mm; height: 297mm; padding: 10mm; background: #fff; box-shadow: 0 2px 10px #14263a22;
+  display: grid; gap: 6mm;
+}
+.gq-per-1 { grid-template: 1fr / 1fr }
+.gq-per-2 { grid-template: 1fr 1fr / 1fr }
+.gq-per-4 { grid-template: 1fr 1fr / 1fr 1fr }
+.gq-per-6 { grid-template: 1fr 1fr 1fr / 1fr 1fr }
+
+.gq-card {
+  min-width: 0; min-height: 0; overflow: hidden;
+  border: 1.5px dashed #9aa8b4; border-radius: 4mm; padding: 5mm;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 2mm;
+}
+.gq-course { font-size: 13pt; color: #4a5a6a; line-height: 1.3 }
+.gq-group { font-weight: 900; line-height: 1.15; word-break: break-all }
+.gq-qr { flex: 0 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center }
+.gq-qr img { display: block; width: auto; height: 100%; max-width: 100%; aspect-ratio: 1; image-rendering: pixelated }
+.gq-how { font-weight: 700; line-height: 1.35 }
+.gq-how b { margin: 0 .2em }
+.gq-fallback { color: #4a5a6a; line-height: 1.4; word-break: break-all }
+
+.gq-per-1 .gq-group { font-size: 48pt }
+.gq-per-1 .gq-qr { height: 150mm }
+.gq-per-1 .gq-how { font-size: 20pt }
+.gq-per-1 .gq-fallback { font-size: 12pt }
+.gq-per-2 .gq-group { font-size: 32pt }
+.gq-per-2 .gq-qr { height: 80mm }
+.gq-per-2 .gq-how { font-size: 15pt }
+.gq-per-2 .gq-fallback { font-size: 10pt }
+.gq-per-4 .gq-group { font-size: 24pt }
+.gq-per-4 .gq-qr { height: 75mm }
+.gq-per-4 .gq-how { font-size: 12pt }
+.gq-per-4 .gq-fallback { font-size: 8.5pt }
+.gq-per-6 .gq-group { font-size: 20pt }
+.gq-per-6 .gq-qr { height: 48mm }
+.gq-per-6 .gq-course { font-size: 10pt }
+.gq-per-6 .gq-how { font-size: 11pt }
+.gq-per-6 .gq-fallback { font-size: 8pt }
+
+@media print {
+  @page { size: A4 portrait; margin: 0 }
+  body.gq-open > :not(.gq-overlay) { display: none !important }
+  body.gq-open { overflow: visible; background: #fff }
+  .gq-overlay { position: static; overflow: visible; background: #fff; padding: 0 }
+  .gq-bar, .gq-tip { display: none !important }
+  .gq-sheet { display: block }
+  .gq-page { box-shadow: none; margin: 0; break-after: page; page-break-after: always }
+  .gq-page:last-child { break-after: auto; page-break-after: auto }
+}

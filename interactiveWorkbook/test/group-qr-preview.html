@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>各組 QR 列印頁預覽（示意資料，不連資料庫）</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrious/4.0.2/qrious.min.js"></script>
+  <link rel="stylesheet" href="../styles/base.css">
+  <link rel="stylesheet" href="../styles/group-qr.css">
+</head>
+<body>
+  <p style="padding:24px">這一頁只用示意資料預覽列印版面，不會連資料庫。</p>
+  <button id="open" class="primary" style="margin:0 24px">打開列印頁</button>
+  <script type="module">
+    import { openGroupQRSheet } from '../modules/group-qr.js';
+    const names = ['第 1 組', '第 2 組', '第 3 組', '第 4 組', '第 5 組', '第 6 組', '瑞周天達・長青組'];
+    const entries = names.map((name, i) => [`g${i}a1b2c3d4`, { name }]);
+    const open = () => openGroupQRSheet({
+      course: { name: 'AI 的 MV 生成（示意）' }, code: 'ABC234',
+      baseURL: 'https://dreamgen.github.io/publishHTML/interactiveWorkbook/?c=ABC234', entries,
+    });
+    document.querySelector('#open').onclick = open;
+    open();
+  </script>
+</body>
+</html>

@@ -27,6 +27,7 @@ import {
   bindProjection, disposeProjection, syncProjection, showStats,
 } from './projection.js';
 import { chartSpecs } from './stats.js';
+import { openGroupQRSheet } from './group-qr.js';
 
 /** 這一題有沒有可以出統計圖的欄位 */
 const hasCharts = (exDef) => chartSpecs(exDef).length > 0;
@@ -187,6 +188,11 @@ export function groupManageSection() {
           <span class="prep-card-note">依序建立「第 1 組」到「第 N 組」，已存在的會自動跳過。</span>
         </div>
       </div>
+      <div class="prep-card group-qr-item">
+        <label for="print-group-qr">各桌小組 QR Code</label>
+        <div class="inline-row"><span class="prep-card-note">每組一張，學員掃了直接進這一組，只要填姓名。</span><span class="flex-spacer"></span><button type="button" class="ghost-btn" id="print-group-qr" ${entries.length ? '' : 'disabled'}>列印各組 QR</button></div>
+        ${entries.length ? '' : '<span class="prep-card-note">先在上面建立小組，才能列印。</span>'}
+      </div>
       <label class="prep-card switch-card group-allow"><span class="switch-card-text"><b>允許學員自行輸入組別名稱</b><span>關閉時，學員只能從上面的組別中選擇；還沒有任何組別時，學員會停在等待畫面，你一建立組別就會自動更新。</span></span><input type="checkbox" role="switch" class="switch-input" id="allow-student-names" ${allow ? 'checked' : ''}></label>
       ${mergeTools}
       <p class="prep-foot-note">名稱比對時會忽略空白與全形半形差異，「第 1 組」與「第1組」會被當成同一組，已經存在的不會重複建立。</p>
@@ -194,6 +200,13 @@ export function groupManageSection() {
 }
 
 export function bindGroupManage() {
+  const printQR = document.querySelector('#print-group-qr');
+  if (printQR) {
+    printQR.onclick = () => openGroupQRSheet({
+      course: S.course, code: S.session.code, baseURL: joinURL(S.session.code), entries: sortedGroups(),
+    });
+  }
+
   document.querySelectorAll('[data-rename-group]').forEach((button) => {
     button.onclick = async () => {
       const gid = button.dataset.renameGroup;
