@@ -60,3 +60,16 @@
   .editor-inline button { width: 100% }
   .archived-row { flex-direction: column; align-items: stretch }
 }
+
+/* 誰來作答：兩張可選的卡片（小組藍、個人琥珀） */
+.mode-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 8px 0 12px }
+.mode-card { display: flex; gap: 12px; align-items: flex-start; border: 1.5px solid #c7d5df; border-radius: 14px; padding: 14px 16px; cursor: pointer; background: #fff; font-weight: 400; margin: 0 }
+.mode-card input { width: 22px; height: 22px; min-height: 22px; margin-top: 3px; flex: 0 0 auto }
+.mode-card b { display: block; font-size: 1.05rem }
+.mode-card span span { display: block; font-size: .9rem; color: #3e5a6c; line-height: 1.5 }
+.mode-card.is-group b { color: #124e73 }
+.mode-card.is-person b { color: #6b4a00 }
+.mode-card.is-on.is-group { border: 2.5px solid #124e73; background: #f1f6fa }
+.mode-card.is-on.is-person { border: 2.5px solid #c9861a; background: #fffaf0 }
+.mode-card.is-person input { accent-color: #8a5a00 }
+.editor-chart { border-top: 1px dashed #d7e0e7; margin-top: 10px; padding-top: 4px }

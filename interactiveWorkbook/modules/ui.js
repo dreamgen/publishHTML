@@ -1,5 +1,5 @@
 import { openNotebook, confirmNotebookLeave, closeNotebook, refreshNotebook } from './notebook-panel.js';
-import { S, myGroup } from './state.js';
+import { S, myGroup, answerSource } from './state.js';
 import { E, exLabel, notify } from './util.js';
 import { clearSession } from './storage.js';
 import { leaveSession } from './session.js';
@@ -53,7 +53,8 @@ export function tabs() {
     S.qid === t.qid ? 'active' : ''
   }" ${S.qid === t.qid ? 'aria-current="step"' : ''} ${S.session.role === 'student' && S.course.locks[t.qid] ? 'disabled' : ''}>${exLabel(i)}<span>${E(t.title)}</span>${
     S.course.locks[t.qid] ? ' · 未開放' : ' · 已開放'
-  }${S.session.role === 'student' && group && group.complete[t.qid] ? ' ✓' : ''}</button>`).join('')}</nav><button type="button" class="tabs-arrow" data-tabs-step="1" aria-label="往後捲動練習清單" tabindex="-1">›</button></div>`;
+  }${S.session.role === 'student' && group && answerSource(t.qid).complete[t.qid] ? ' ✓' : ''}<em class="tab-mode ${
+    t.answerMode === 'person' ? 'is-person' : 'is-group'}">${t.answerMode === 'person' ? '個人' : '小組'}</em></button>`).join('')}</nav><button type="button" class="tabs-arrow" data-tabs-step="1" aria-label="往後捲動練習清單" tabindex="-1">›</button></div>`;
 }
 
 /*
@@ -219,7 +220,7 @@ export function bindTabs() {
       S.qid = target;
       S.dirty = false;
       if (S.session.role === 'teacher') { rerender(); return; }
-      const g = myGroup();
+      const g = answerSource(S.qid);
       S.draft = structuredClone(g.answers[S.qid] || {});
       S.revision = g.revision[S.qid] || 0;
       applyDefaults();

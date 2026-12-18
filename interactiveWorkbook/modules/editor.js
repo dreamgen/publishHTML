@@ -1,11 +1,11 @@
 import { S, exNumber } from './state.js';
 import { E, exLabel, notify } from './util.js';
 import {
-  validateExercise, FIELD_TYPES, COLUMN_TYPES, MAX_FIELDS, MAX_OPTIONS, MAX_EXERCISES,
+  validateExercise, FIELD_TYPES, COLUMN_TYPES, MAX_FIELDS, MAX_OPTIONS, MAX_EXERCISES, chartChoices,
 } from './schema.js';
 import {
   saveExercise, addExercise, archiveForEdit, cancelEdit, restoreExercise,
-  deleteExercise, answerHasContent,
+  deleteExercise, answerHasContent, PERSON_SEP,
 } from './data.js';
 import { enteredGroups, clearActivityForQuestion, clearEnteredForQuestion } from './live.js';
 // 循環 import（editor → render → teacher → editor）：只在函式體內使用，不在模組頂層執行期取值。
@@ -37,10 +37,20 @@ const TYPE_LABEL = {
 
 const COLUMN_TYPE_LABEL = { text: '文字', number: '數字', date: '日期' };
 
+const CHART_LABEL = {
+  auto: '自動', bar: '長條（依選項順序）', rank: '排行（依票數）', scale: '程度堆疊（100%）', wall: '文字牆', off: '不統計',
+};
+/** 「自動」實際會畫成什麼，寫在選項旁邊讓講師知道 */
+const AUTO_HINT = {
+  radio: '長條', checkbox: '排行', number: '數值分布',
+};
+
 /** 某一題目前有幾組填了內容（含封存題：封存題的答案還在原處） */
 export function groupsAnswered(qid) {
   if (!S.course) return 0;
-  return Object.values(S.course.groups).filter((g) => answerHasContent(g.answers[qid])).length;
+  // 個人題的答案在組裡每個人身上：組裡只要有人填過，這一組就算有內容
+  return Object.values(S.course.groups).filter((g) => answerHasContent(g.answers[qid])
+    || Object.values(g.people || {}).some((p) => answerHasContent(p.answers[qid]))).length;
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -65,6 +75,8 @@ function toFieldDraft(field) {
     itemLabel: src.itemLabel || '',
     minItems: src.minItems == null ? '' : String(src.minItems),
     minRows: src.minRows == null ? '' : String(src.minRows),
+    chart: src.chart || 'auto',
+    chartLabel: src.chartLabel || '',
     columns: (src.columns || []).map((c) => ({
       key: (c && c.key) || '',
       label: (c && c.label) || '',
@@ -81,6 +93,9 @@ function toDraft(exDef) {
     time: src.time || '',
     goal: src.goal || '',
     notice: src.notice || '',
+    answerMode: src.answerMode === 'person' ? 'person' : 'group',
+    showResults: !!src.showResults,
+    scaleTitle: src.scaleTitle || '',
     reference: {
       enabled: !!(ref && ((ref.columns || []).length || (ref.rows || []).length || ref.caption)),
       caption: (ref && ref.caption) || '',
@@ -110,6 +125,8 @@ function buildField(field) {
     key: field.key, label: field.label, type: field.type, required: !!field.required,
   };
   if (String(field.hint || '').trim()) out.hint = field.hint;
+  if (field.chart && field.chart !== 'auto' && chartChoices(field.type).includes(field.chart)) out.chart = field.chart;
+  if (String(field.chartLabel || '').trim() && chartChoices(field.type).length > 1) out.chartLabel = field.chartLabel.trim();
   if (field.type === 'radio' || field.type === 'checkbox') {
     out.options = field.options.map((o) => String(o ?? ''));
     if (field.type === 'checkbox') {
@@ -137,6 +154,9 @@ function buildField(field) {
 export function buildContent(draft) {
   const out = { title: draft.title };
   ['time', 'goal', 'notice'].forEach((k) => { if (String(draft[k] || '').trim()) out[k] = draft[k]; });
+  if (draft.answerMode === 'person') out.answerMode = 'person';
+  if (draft.showResults) out.showResults = true;
+  if (String(draft.scaleTitle || '').trim() && draft.fields.some((f) => f.chart === 'scale')) out.scaleTitle = draft.scaleTitle.trim();
   const ref = draft.reference;
   // 勾了參考資料表卻一欄一列都沒有時視同沒有：留一張空表格在學員畫面上只會讓人以為東西沒載出來。
   if (ref.enabled && (ref.columns.length || ref.rows.length)) {
@@ -219,9 +239,40 @@ function fieldCard(field, i, total) {
 }</select></div>
     </div>
     <div class="form-field"><label>補充說明 hint（可不填）</label><input data-f="hint" data-idx="${i}" type="text" value="${E(field.hint)}"></div>
-    <label class="choice"><input type="checkbox" data-freq="${i}" ${field.required ? 'checked' : ''}><span>必填（學員按「標記完成並儲存」時才會檢查）</span></label>
+    <label class="choice"><input type="checkbox" data-freq="${i}" ${field.required ? 'checked' : ''}><span>必填（學員按「完成並交出」時才會檢查）</span></label>
     ${fieldTypeBlock(field, i)}
+    ${chartBlock(field, i)}
   </section>`;
+}
+
+/** 欄位的統計圖設定：只有能出圖的題型才顯示 */
+function chartBlock(field, i) {
+  const choices = chartChoices(field.type);
+  if (choices.length <= 1) return '';
+  const auto = AUTO_HINT[field.type];
+  return `<div class="row-grid editor-grid2 editor-chart">
+      <div class="form-field"><label>統計圖（投影「統計」與學員看結果用）</label><select data-f="chart" data-idx="${i}">${
+  choices.map((c) => `<option value="${c}" ${field.chart === c ? 'selected' : ''}>${E(c === 'auto' ? `自動${auto ? `（${auto}）` : '（不統計）'}` : CHART_LABEL[c])}</option>`).join('')
+}</select></div>
+      <div class="form-field"><label>圖上的簡短名稱（可不填，例如「音檔」）</label><input data-f="chartLabel" data-idx="${i}" type="text" maxlength="40" value="${E(field.chartLabel)}"></div>
+    </div>`;
+}
+
+/** 誰來作答：小組一份 or 每人一份；加上交出後看結果 */
+function modeBlock(d) {
+  const card = (value, title, text) => `<label class="mode-card ${value === 'person' ? 'is-person' : 'is-group'}${d.answerMode === value ? ' is-on' : ''}">
+      <input type="radio" name="ed-mode" data-ed-mode value="${value}" ${d.answerMode === value ? 'checked' : ''}>
+      <span><b>${title}</b><span>${text}</span></span></label>`;
+  const hasScale = d.fields.some((f) => f.chart === 'scale');
+  return `<section class="editor-section">
+      <h3>誰來作答？</h3>
+      <div class="mode-cards">
+        ${card('group', '小組一起作答', '一組一份答案，同時只有一台裝置能編輯（組內編輯權）。適合討論、共同產出。')}
+        ${card('person', '每人各自作答', '每個人一份答案，不互鎖，同組每支手機都能填。適合投票、問卷、個人反思。')}
+      </div>
+      <label class="choice"><input type="checkbox" data-ed-results ${d.showResults ? 'checked' : ''}><span>交出後，學員可以看到全班的統計結果（只有可統計的欄位會出圖）</span></label>
+      ${hasScale ? `<div class="form-field"><label for="ed-scale-title">程度堆疊圖的標題（同一題裡選項相同的「程度堆疊」欄位會合併成一張）</label><input id="ed-scale-title" data-ed="scaleTitle" type="text" value="${E(d.scaleTitle)}" placeholder="例：八項做過的程度"></div>` : ''}
+    </section>`;
 }
 
 function referenceBlock(ref) {
@@ -253,6 +304,7 @@ function editorBody() {
       </div>
       <div class="form-field"><label for="ed-notice">作答提醒（可不填，顯示成藍底提示框）</label><textarea id="ed-notice" data-ed="notice">${E(d.notice)}</textarea></div>
     </section>
+    ${modeBlock(d)}
     <section class="editor-section">
       <h3>參考資料表</h3>
       <label class="choice"><input type="checkbox" data-ref-enabled ${d.reference.enabled ? 'checked' : ''}><span>這一題要附一張參考資料表（學員只能看，不能改）</span></label>
@@ -273,6 +325,7 @@ function initFieldForType(field) {
     field.columns = [{ key: 'item', label: '項目', type: 'text' }];
   }
   if ((field.type === 'list' || field.type === 'table') && !field.itemLabel) field.itemLabel = '項目';
+  if (!chartChoices(field.type).includes(field.chart)) field.chart = 'auto';
 }
 
 function nextFieldKey(fields) {
@@ -314,6 +367,14 @@ function bindEditorBody() {
   on('[data-col]', (el) => { d.fields[Number(el.dataset.idx)].columns[Number(el.dataset.ci)][el.dataset.col] = el.value; }, 'input');
   on('[data-col]', (el) => { d.fields[Number(el.dataset.idx)].columns[Number(el.dataset.ci)][el.dataset.col] = el.value; }, 'change');
   on('[data-freq]', (el) => { d.fields[Number(el.dataset.freq)].required = el.checked; }, 'change');
+
+  body.querySelectorAll('[data-ed-mode]').forEach((el) => {
+    el.onchange = () => { if (el.checked) { d.answerMode = el.value; markDirty(); renderEditorBody(); } };
+  });
+  const results = body.querySelector('[data-ed-results]');
+  if (results) results.onchange = () => { d.showResults = results.checked; markDirty(); };
+  // 換成／換掉「程度堆疊」時要出現／收起標題欄
+  body.querySelectorAll('[data-f="chart"]').forEach((el) => el.addEventListener('change', () => renderEditorBody()));
 
   const refEnabled = body.querySelector('[data-ref-enabled]');
   if (refEnabled) {
@@ -506,7 +567,8 @@ export async function confirmLockQuestion(qid) {
   if (!Object.keys(S.course.groups).length) return true;
   const n = exNumber(qid);
   const label = `${n >= 0 ? exLabel(n) + '｜' : ''}${exDef.title || ''}`;
-  const names = enteredGroups(qid)
+  // 個人題的「已進入」標記以 `<gid>~<pid>` 為 key：換回小組、去重後再列組名
+  const names = [...new Set(enteredGroups(qid).map((id) => String(id).split(PERSON_SEP)[0]))]
     .map((gid) => (S.course.groups[gid] ? S.course.groups[gid].name : ''))
     .filter(Boolean);
   const answered = groupsAnswered(qid);

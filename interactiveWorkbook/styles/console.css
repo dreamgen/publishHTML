@@ -472,3 +472,19 @@ body.teacher-console .merge-row select { width: auto; flex: 1 1 160px }
 .monitor-body .proj-q-more { margin: 0; padding: 6px 10px; font-size: 12px; color: #5a6876 }
 .monitor-body .proj-q-fields { margin: 0; padding-left: 1.4em; display: flex; flex-direction: column; gap: 6px; font-size: 15px }
 .monitor-body .proj-q-fields li span { display: block; font-size: 13px; color: #5a6876 }
+
+/* ── 作答方式標籤：小組（藍）／個人（琥珀）；控制台題目列、上課中左欄、中欄標頭共用 ── */
+.mode-chip { display: inline-flex; align-items: center; border-radius: 999px; padding: 1px 10px; font-size: 12px; font-weight: 700; line-height: 20px; white-space: nowrap }
+.mode-chip.is-group { background: #e2ecf4; color: #124e73 }
+.mode-chip.is-person { background: #fbf0d8; color: #6b4a00 }
+.mode-chip.is-results { background: #e7f4ec; color: #1b6b3a }
+.prep-q-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px }
+.mode-dot { margin-left: 6px; border-radius: 6px; padding: 0 6px; font-size: 11px; font-weight: 700; line-height: 18px }
+.mode-dot.is-group { background: #e2ecf4; color: #124e73 }
+.mode-dot.is-person { background: #fbf0d8; color: #6b4a00 }
+.center-modes { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: -4px 0 12px }
+.center-modes .small-btn { min-height: 34px; padding: 0 12px; font-size: 13px }
+.progress-strip { display: flex; height: 8px; border-radius: 99px; overflow: hidden; background: #e8e4dc; margin: -6px 0 14px }
+.progress-strip .is-done { background: #14263a }
+.progress-strip .is-draft { background: #8fb3cc }
+.progress-strip .is-none { background: transparent }

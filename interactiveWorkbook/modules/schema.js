@@ -11,6 +11,45 @@ export const FIELD_TYPES = ['text', 'textarea', 'number', 'date', 'radio', 'chec
  */
 export const IMAGE_ID_PATTERN = /^[0-9a-f]{8,40}$/;
 export const COLUMN_TYPES = ['text', 'number', 'date'];
+
+/**
+ * 作答方式（題目層級）：
+ * - 'group'（預設，JSON 裡可以省略）：一組一份答案，沿用組內編輯鎖。
+ * - 'person'：每個人一份答案，存在 groups/<gid>/people/<pid>，不互鎖。
+ */
+export const ANSWER_MODES = ['group', 'person'];
+
+/**
+ * 欄位的統計圖（投影「統計」模式與學員「交出後看全班結果」共用）：
+ * - auto：依題型決定——單選→長條、複選→排行、數字→分布；其他題型不出圖。
+ * - bar：長條（依選項順序）。只適用單選、數字。
+ * - rank：排行（依票數由多到少）。適用單選、複選。
+ * - scale：程度堆疊（100%）。只適用單選；同一題裡選項完全相同的 scale 欄位會合併成一張圖。
+ * - wall：文字牆（列出全部文字答案）。適用文字、多行文字、清單。
+ * - off：不統計。
+ */
+export const CHART_TYPES = ['auto', 'bar', 'rank', 'scale', 'wall', 'off'];
+const CHART_ALLOWED = {
+  radio: ['auto', 'bar', 'rank', 'scale', 'off'],
+  checkbox: ['auto', 'rank', 'off'],
+  number: ['auto', 'bar', 'off'],
+  text: ['auto', 'wall', 'off'],
+  textarea: ['auto', 'wall', 'off'],
+  list: ['auto', 'wall', 'off'],
+};
+/** 某個題型可以選哪些統計圖（編輯器下拉選單用）；沒有列出的題型只能 off */
+export const chartChoices = (type) => CHART_ALLOWED[type] || ['off'];
+
+/** 欄位實際會畫成哪一種圖（把 auto 解開）；回傳 'off' 表示不統計 */
+export function resolveChart(field) {
+  if (!field) return 'off';
+  const want = field.chart || 'auto';
+  if (want !== 'auto') return chartChoices(field.type).includes(want) ? want : 'off';
+  if (field.type === 'radio') return 'bar';
+  if (field.type === 'checkbox') return 'rank';
+  if (field.type === 'number') return 'bar';
+  return 'off';
+}
 export const MAX_EXERCISES = 30;
 export const MAX_FIELDS = 40;
 export const MAX_OPTIONS = 40;
@@ -35,6 +74,20 @@ export function normalizeGroupName(s) {
     .replace(/\s+/g, '')                       // JS 的 \s 含全形空格 U+3000，一併去掉
     .replace(/[\uFF01-\uFF5E]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)) // 全形 → 半形
     .toUpperCase();
+}
+
+/** 姓名 → pid：正規化（同組名規則：去空白、全形轉半形、大寫）後做兩段 FNV-1a，16 碼十六進位 */
+export function personKey(name) {
+  const key = normalizeGroupName(name);
+  if (!key) return '';
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < key.length; i += 1) {
+    const c = key.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (c + 0x9e37), 0x5bd1e995) >>> 0;
+  }
+  return 'p' + h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
 }
 
 /**
@@ -121,6 +174,29 @@ export const TEMPLATE = {
         { key: 'report', label: '一個月後回報日期', type: 'date', required: true },
       ],
     },
+    {
+      title: '練習五．每人投票：最想深入的主題',
+      time: '3 分鐘｜個人作答',
+      goal: '每個人各自表態，課堂上直接投影統計結果。',
+      // 每人各自作答：答案存在每個人身上，同組不互鎖；交出後學員可以看到全班統計
+      answerMode: 'person',
+      showResults: true,
+      scaleTitle: '目前的熟悉程度',
+      fields: [
+        {
+          key: 'lv_data', label: '看懂出席數據', type: 'radio', required: true, chart: 'scale', options: ['0 沒接觸過', '1 看過但不熟', '2 會自己看', '3 能教別人'],
+        },
+        {
+          key: 'lv_report', label: '寫出月報摘要', type: 'radio', required: true, chart: 'scale', options: ['0 沒接觸過', '1 看過但不熟', '2 會自己看', '3 能教別人'],
+        },
+        {
+          key: 'topic', label: '最想深入的主題（選 2 項）', type: 'checkbox', required: true, options: ['拆開資料看', '選對指標', '能力盤點', '交接與培養'], minSelect: 2, maxSelect: 2,
+        },
+        {
+          key: 'ask', label: '想問講師的一個問題（選填）', type: 'textarea', chart: 'wall',
+        },
+      ],
+    },
   ],
 };
 
@@ -143,6 +219,14 @@ export function validateField(field, idx) {
 
   const out = { key: key.trim(), label, type: field.type, required: !!field.required };
   if (field.hint) out.hint = cleanStr(field.hint, 400, `欄位「${key}」的 hint`);
+  if (field.chart !== undefined && field.chart !== null && field.chart !== 'auto') {
+    if (!chartChoices(field.type).includes(field.chart)) {
+      throw Error(`欄位「${key}」的 chart 不適用於 ${field.type}，可用：${chartChoices(field.type).join('、')}。`);
+    }
+    out.chart = field.chart;
+  }
+  // 統計圖上的簡短名稱（題目文字太長時用，例如「音檔」）；省略時用 label
+  if (field.chartLabel) out.chartLabel = cleanStr(field.chartLabel, 40, `欄位「${key}」的 chartLabel`);
 
   if (field.type === 'radio' || field.type === 'checkbox') {
     const options = field.options;
@@ -239,6 +323,13 @@ export function validateExercise(exDef, idx) {
     return vf;
   });
   const out = { title, fields: outFields };
+  if (exDef.answerMode !== undefined && exDef.answerMode !== null && exDef.answerMode !== 'group') {
+    if (!ANSWER_MODES.includes(exDef.answerMode)) throw Error(`練習「${title}」的 answerMode 必須是 group 或 person。`);
+    out.answerMode = exDef.answerMode;
+  }
+  if (exDef.showResults) out.showResults = true;
+  // 程度堆疊圖的標題（同一題裡 scale 欄位合併成一張圖時用）；省略時用「程度分布」
+  if (exDef.scaleTitle) out.scaleTitle = cleanStr(exDef.scaleTitle, 100, `練習「${title}」的 scaleTitle`);
   ['time', 'goal', 'notice'].forEach((k) => { if (exDef[k]) out[k] = cleanStr(exDef[k], 1000, `練習「${title}」的 ${k}`); });
   const reference = validateReference(exDef.reference);
   if (reference) out.reference = reference;

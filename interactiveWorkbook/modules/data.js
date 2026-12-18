@@ -5,7 +5,11 @@ import {
 import {
   randomCode, randomId, derivePassword, PBKDF2_ITERATIONS,
 } from './util.js';
-import { normalizeGroupName, MAX_GROUPS, MAX_EXERCISES } from './schema.js';
+import {
+  normalizeGroupName, personKey, MAX_GROUPS, MAX_EXERCISES,
+} from './schema.js';
+
+export { personKey };
 import { rememberCourse } from './storage.js';
 import {
   deleteImagesForGroup, deleteImagesForQuestion, copyGroupImages, deleteImage, imageIdsIn,
@@ -119,6 +123,125 @@ export function archivesFor(group, qid) {
     .sort((a, b) => a.savedAt - b.savedAt);
 }
 
+// ──────────────────────────────────────────────────────────────────────────────
+// 個人作答（answerMode: 'person'）
+//
+// 個人題的答案存在 groups/<gid>/people/<pid>/{answers,complete,updated,revision,archives}，
+// 與小組答案同樣以 qid 為 key、同樣走 revision 樂觀鎖。
+// pid 由「正規化後的姓名」雜湊而來：同組同名視為同一人（換手機也接得回自己的答案）。
+// 同名但不同人時，加入流程會請學員改名分辨（見 entry.js），資料層不另外處理。
+// ──────────────────────────────────────────────────────────────────────────────
+export const isPersonMode = (exDef) => !!exDef && exDef.answerMode === 'person';
+
+/** 個人題在 live/<CODE> 底下用的作答者 ID：`<gid>~<pid>`（RTDB key 可以含 ~） */
+export const PERSON_SEP = '~';
+export const respondentId = (gid, pid) => (pid ? `${gid}${PERSON_SEP}${pid}` : gid);
+
+/** 一個作答者（小組或個人）節點裡以題目為單位的子節點 */
+const QID_NODES = ['answers', 'complete', 'updated', 'revision'];
+
+/** 對小組本身與它底下每一個人各套一次 fn(holder) → 新 holder；回傳新的小組節點（不改原物件） */
+function mapHolders(g, fn) {
+  const next = fn({ ...(g || {}) });
+  if (next.people && typeof next.people === 'object') {
+    const people = {};
+    Object.entries(next.people).forEach(([pid, p]) => { people[pid] = fn({ ...(p || {}) }); });
+    next.people = people;
+  }
+  return next;
+}
+
+/** 從一個作答者節點拿掉某一題的答案與（可選）掛在這一題上的封存紀錄 */
+function dropQidFrom(holder, qid, archiveFilter) {
+  const h = { ...holder };
+  QID_NODES.forEach((node) => {
+    if (!h[node] || h[node][qid] === undefined) return;
+    const copy = { ...h[node] };
+    delete copy[qid];
+    h[node] = copy;
+  });
+  if (archiveFilter && h.archives) {
+    const kept = {};
+    Object.entries(h.archives).forEach(([id, rec]) => { if (!archiveFilter(rec)) kept[id] = rec; });
+    h.archives = Object.keys(kept).length ? kept : null;
+  }
+  return h;
+}
+
+/** 一個小組節點（原始資料）的全部封存 json，含每個人的；圖片清理判斷「還有沒有被引用」用 */
+function archiveJsonsOf(g) {
+  const out = [];
+  Object.values((g && g.archives) || {}).forEach((rec) => out.push(String((rec || {}).json || '')));
+  Object.values((g && g.people) || {}).forEach((p) => Object.values((p && p.archives) || {})
+    .forEach((rec) => out.push(String((rec || {}).json || ''))));
+  return out;
+}
+
+function normalizePeople(raw, all) {
+  const out = {};
+  Object.entries((raw && typeof raw === 'object') ? raw : {}).forEach(([pid, p]) => {
+    const src = p || {};
+    const answers = {};
+    const complete = {};
+    const updated = {};
+    const revision = {};
+    all.forEach((exDef) => {
+      answers[exDef.qid] = parseAnswer((src.answers || {})[exDef.qid]);
+      complete[exDef.qid] = !!(src.complete || {})[exDef.qid];
+      updated[exDef.qid] = Number((src.updated || {})[exDef.qid]) || 0;
+      revision[exDef.qid] = Number((src.revision || {})[exDef.qid]) || 0;
+    });
+    out[pid] = {
+      pid,
+      name: String(src.name || ''),
+      device: String(src.device || ''),
+      joinedAt: Number(src.joinedAt) || 0,
+      answers,
+      complete,
+      updated,
+      revision,
+      archives: normalizeArchives(src.archives),
+    };
+  });
+  return out;
+}
+
+/**
+ * 某一題的「作答者」清單：[[id, r], …]，投影、統計、進度共用。
+ * - 小組題：每一組一筆，r 就是小組本身（多帶 gid）。
+ * - 個人題：每個人一筆，id 是 `<gid>~<pid>`；r 長得跟小組一樣（name／answers／complete／updated），
+ *   所以投影的各種模式不必知道自己在畫小組還是個人。name 是「組名・姓名」。
+ * 依小組建立順序、組內依姓名排序。
+ */
+export function respondents(course, qid) {
+  if (!course) return [];
+  const sorted = Object.entries(course.groups || {})
+    .sort((a, b) => (a[1].createdAt - b[1].createdAt) || String(a[1].name).localeCompare(String(b[1].name), 'zh-Hant'));
+  const exDef = course.byQid ? course.byQid[qid] : null;
+  if (!isPersonMode(exDef)) return sorted.map(([gid, g]) => [gid, { ...g, gid, groupName: g.name }]);
+  const out = [];
+  sorted.forEach(([gid, g]) => {
+    Object.values(g.people || {})
+      .sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'))
+      .forEach((p) => {
+        out.push([respondentId(gid, p.pid), {
+          gid,
+          pid: p.pid,
+          name: `${g.name}・${p.name}`,
+          groupName: g.name,
+          personName: p.name,
+          createdAt: g.createdAt,
+          answers: p.answers,
+          complete: p.complete,
+          updated: p.updated,
+          revision: p.revision,
+          archives: p.archives,
+        }]);
+      });
+  });
+  return out;
+}
+
 /**
  * 把 RTDB 原始資料轉成畫面用的結構。
  * 所有以題目為單位的資料（locks / answers / complete / updated / revision）一律改用 qid 當 key，
@@ -162,6 +285,7 @@ export function normalizeCourse(raw) {
       updated,
       revision,
       archives: normalizeArchives(src.archives),
+      people: normalizePeople(src.people, all),
     };
   });
 
@@ -336,7 +460,16 @@ export async function changeTeacherPassword(code, currentPassword, nextPassword)
  */
 export async function clearLiveGroup(code, gid) {
   await authReady;
-  await update(liveRef(code), { [`activity/${gid}`]: null, [`editLocks/${gid}`]: null, [`entered/${gid}`]: null });
+  const updates = { [`activity/${gid}`]: null, [`editLocks/${gid}`]: null, [`entered/${gid}`]: null };
+  // 個人題的活動標記以 `<gid>~<pid>` 為 key，也屬於這一組，要一起清。
+  const prefix = gid + PERSON_SEP;
+  await Promise.all(['activity', 'entered'].map(async (node) => {
+    const snap = await get(liveRef(code, node));
+    Object.keys((snap.exists() && snap.val()) || {}).forEach((k) => {
+      if (k.startsWith(prefix)) updates[`${node}/${k}`] = null;
+    });
+  }));
+  await update(liveRef(code), updates);
 }
 
 /** 整個課程的 live 資料（刪除課程、重置課程時用） */
@@ -377,18 +510,29 @@ export async function listGroups(code) {
   const groups = Object.entries(raw.groups || {}).map(([gid, g]) => {
     const src = g || {};
     const name = src.name || '';
+    const members = Object.entries(src.people || {}).map(([pid, p]) => ({
+      pid,
+      name: String((p || {}).name || ''),
+      device: String((p || {}).device || ''),
+      joinedAt: Number((p || {}).joinedAt) || 0,
+      answered: Object.values((p || {}).answers || {}).some((a) => answerHasContent(a)),
+    })).filter((m) => m.name).sort((a, b) => a.joinedAt - b.joinedAt);
     return {
       gid,
       name,
       nameKey: src.nameKey || normalizeGroupName(name),
       author: src.author || '',
       createdAt: Number(src.createdAt) || 0,
+      members,
     };
   }).sort((a, b) => (a.createdAt - b.createdAt) || a.name.localeCompare(b.name, 'zh-Hant'));
+  const active = parseExercises(raw.exercisesJson).filter((exDef) => exDef.status === 'active');
   return {
     courseName: raw.name || '',
     allowStudentGroupNames: raw.allowStudentGroupNames !== false,
     groups,
+    // 加入流程的確認頁要說明「小組題／個人題」的差別，只在課程真的有個人題時才說
+    hasPersonQuestions: active.some((exDef) => exDef.answerMode === 'person'),
   };
 }
 
@@ -551,6 +695,41 @@ async function mergeGroupAnswers(code, keepGid, dropGid, perQuestionChoice, fina
       revision[qid] = (Number(revision[qid]) || 0) + 1;
     });
 
+    // 個人題：被併入組的人搬進保留組。同名（同 pid）的人逐題合併——
+    // 只有一邊有內容就採用有內容的那一份；兩邊都有就保留原本那份，被併入組那份存進這個人的封存紀錄。
+    const people = { ...(keep.people || {}) };
+    Object.entries(drop.people || {}).forEach(([pid, theirP]) => {
+      const tp = theirP || {};
+      if (!people[pid]) { people[pid] = tp; return; }
+      const mp = { ...people[pid] };
+      const pAnswers = { ...(mp.answers || {}) };
+      const pComplete = { ...(mp.complete || {}) };
+      const pUpdated = { ...(mp.updated || {}) };
+      const pRevision = { ...(mp.revision || {}) };
+      const pArchives = { ...(mp.archives || {}), ...(tp.archives || {}) };
+      Object.entries(tp.answers || {}).forEach(([qid, theirs]) => {
+        if (!answerHasContent(theirs)) return;
+        if (answerHasContent(pAnswers[qid])) {
+          pArchives[randomId(8)] = {
+            label, savedAt: now, qid, json: String(theirs),
+          };
+          return;
+        }
+        pAnswers[qid] = String(theirs);
+        pComplete[qid] = !!(tp.complete || {})[qid];
+        pUpdated[qid] = Number((tp.updated || {})[qid]) || now;
+        pRevision[qid] = (Number(pRevision[qid]) || 0) + 1;
+      });
+      people[pid] = {
+        ...mp,
+        answers: pAnswers,
+        complete: pComplete,
+        updated: pUpdated,
+        revision: pRevision,
+        ...(Object.keys(pArchives).length ? { archives: pArchives } : {}),
+      };
+    });
+
     const next = { ...groups };
     next[keepGid] = {
       ...keep,
@@ -560,6 +739,7 @@ async function mergeGroupAnswers(code, keepGid, dropGid, perQuestionChoice, fina
       updated,
       revision,
       ...(Object.keys(archives).length ? { archives } : {}),
+      ...(Object.keys(people).length ? { people } : {}),
     };
     delete next[dropGid];
     return { value: next };
@@ -575,7 +755,9 @@ async function mergeGroupAnswers(code, keepGid, dropGid, perQuestionChoice, fina
   const kept = outcome.value[keepGid];
   const referenced = new Set();
   Object.values(kept.answers || {}).forEach((a) => imageIdsIn(a).forEach((id) => referenced.add(id)));
-  Object.values(kept.archives || {}).forEach((rec) => imageIdsIn((rec || {}).json).forEach((id) => referenced.add(id)));
+  Object.values(kept.people || {}).forEach((p) => Object.values((p || {}).answers || {})
+    .forEach((a) => imageIdsIn(a).forEach((id) => referenced.add(id))));
+  archiveJsonsOf(kept).forEach((json) => imageIdsIn(json).forEach((id) => referenced.add(id)));
   await Promise.all(copied.filter(({ imgId }) => !referenced.has(imgId))
     .map(({ qid, imgId }) => deleteImage(code, keepGid, qid, imgId).catch(() => {})));
   await deleteImagesForGroup(code, dropGid).catch(() => {});
@@ -588,7 +770,24 @@ async function mergeGroupAnswers(code, keepGid, dropGid, perQuestionChoice, fina
  *   兩位學員同時輸入同一組名時，後跑的那一次會拿到伺服器最新資料而沿用先建立的那一組，
  *   不會產生兩個同名小組。顯示名稱一律採用**最先建立**那一組的原始字串，後來加入者不改寫它。
  */
-export async function joinGroup(code, target, author) {
+/** 加入時把這個人登記到組裡：沒有就新增，有就只更新裝置與時間（不改原本的顯示姓名） */
+function withPerson(group, who, device) {
+  const pid = personKey(who);
+  if (!pid) return group;
+  const people = { ...(group.people || {}) };
+  const prev = people[pid] || {};
+  people[pid] = {
+    ...prev,
+    name: prev.name || who,
+    joinedAt: prev.joinedAt || Date.now(),
+    lastJoinedAt: Date.now(),
+    ...(device ? { device } : {}),
+  };
+  return { ...group, people };
+}
+
+export async function joinGroup(code, target, author, options = {}) {
+  const device = String((options && options.device) || '');
   await authReady;
   const raw = await fetchCourse(code);
   if (!raw) throw Error('找不到這個加入代碼，請確認講師提供的代碼。');
@@ -603,10 +802,12 @@ export async function joinGroup(code, target, author) {
     const outcome = await groupsTransaction(code, (groups) => {
       const current = groups[wantGid];
       if (!current) return { missing: true };
-      return { value: { ...groups, [wantGid]: { ...current, author: who } } };
+      return { value: { ...groups, [wantGid]: withPerson({ ...current, author: who }, who, device) } };
     });
     if (outcome.missing) throw Error('這一組已經不存在，可能剛被講師刪除。請回上一步重新選擇組別。');
-    return { gid: wantGid, name: courseName, created: false };
+    return {
+      gid: wantGid, pid: personKey(who), name: courseName, created: false,
+    };
   }
 
   if (!wantName) throw Error('請填寫組別名稱。');
@@ -627,7 +828,7 @@ export async function joinGroup(code, target, author) {
     });
     if (found) {
       gid = found;
-      return { ...current, [found]: { ...current[found], author: who } };
+      return { ...current, [found]: withPerson({ ...current[found], author: who }, who, device) };
     }
     // 本機沒有快取時第一次會是 null：這時不能判定「找不到這一組」而中止——
     // 回傳 null 讓伺服器帶真值重跑（見 groupsTransaction 上方說明）。
@@ -637,15 +838,17 @@ export async function joinGroup(code, target, author) {
     created = true;
     return {
       ...current,
-      [gid]: {
+      [gid]: withPerson({
         name: wantName, nameKey, author: who, createdAt: Date.now(),
-      },
+      }, who, device),
     };
  }, TX_OPTS);
   if (blocked) throw Error('這場課程的組別由講師預先建立，找不到你輸入的這一組。請回上一步從清單中選擇，或請講師新增這一組。');
   if (full) throw Error(`這場課程的組別數已達上限 ${MAX_GROUPS} 組，無法再新增。請從現有的組別中選擇，或請講師先整理組別。`);
   if (!gid) throw Error('加入組別失敗，請再試一次。');
-  return { gid, name: courseName, created };
+  return {
+    gid, pid: personKey(who), name: courseName, created,
+  };
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -685,25 +888,11 @@ export async function deleteExercise(code, courseData, qid) {
 
     const groups = { ...(current.groups || {}) };
     Object.keys(groups).forEach((gid) => {
-      const g = { ...(groups[gid] || {}) };
-      ['answers', 'complete', 'updated', 'revision'].forEach((node) => {
-        if (!g[node] || g[node][qid] === undefined) return;
-        const copy = { ...g[node] };
-        delete copy[qid];
-        g[node] = copy;
-      });
       // 掛在這一題上的封存紀錄也要刪：題目沒了，這些紀錄永遠不會再被任何畫面讀到，
       // 留著就是孤兒資料。掛在**別題**上、只是來源是這一題的紀錄（sourceQid）不動——
-      // 那是學員在新題上還看得到、還要拿來複製的內容。
-      if (g.archives) {
-        const kept = {};
-        Object.entries(g.archives).forEach(([id, rec]) => {
-          if (rec && rec.qid === qid) return;
-          kept[id] = rec;
-        });
-        g.archives = Object.keys(kept).length ? kept : null;
-      }
-      Object.values(g.archives || {}).forEach((rec) => imageIdsIn((rec || {}).json).forEach((id) => keepImages.add(id)));
+      // 那是學員在新題上還看得到、還要拿來複製的內容。小組與組裡每個人（個人題）都一樣處理。
+      const g = mapHolders(groups[gid], (h) => dropQidFrom(h, qid, (rec) => rec && rec.qid === qid));
+      archiveJsonsOf(g).forEach((json) => imageIdsIn(json).forEach((id) => keepImages.add(id)));
       groups[gid] = g;
     });
     imageGids = Object.keys(groups);
@@ -734,14 +923,16 @@ export async function orphanAnswerUpdates(code, keepQids) {
   const snap = await get(courseRef(code, 'groups'));
   if (!snap.exists()) return {};
   const updates = {};
-  Object.entries(snap.val() || {}).forEach(([gid, g]) => {
-    ['answers', 'complete', 'updated', 'revision'].forEach((node) => {
-      const box = (g || {})[node];
-      if (!box || typeof box !== 'object') return;
-      Object.keys(box).forEach((qid) => {
-        if (!keep.has(qid)) updates[`groups/${gid}/${node}/${qid}`] = null;
-      });
+  const scan = (holder, base) => QID_NODES.forEach((node) => {
+    const box = (holder || {})[node];
+    if (!box || typeof box !== 'object') return;
+    Object.keys(box).forEach((qid) => {
+      if (!keep.has(qid)) updates[`${base}/${node}/${qid}`] = null;
     });
+  });
+  Object.entries(snap.val() || {}).forEach(([gid, g]) => {
+    scan(g, `groups/${gid}`);
+    Object.entries((g || {}).people || {}).forEach(([pid, p]) => scan(p, `groups/${gid}/people/${pid}`));
   });
   return updates;
 }
@@ -793,6 +984,56 @@ export async function saveAnswer(code, gid, qid, answerObject, expectedRevision,
   return revisionOf(result.snapshot.val(), qid);
 }
 
+/**
+ * 儲存個人題的答案。與 saveAnswer 同一套規矩（題目還在、revision 比對、null 不中止），
+ * 只是寫在 groups/<gid>/people/<pid> 底下，而且不需要組內編輯權。
+ * transaction 開在整個小組節點：小組被刪除時才能明確回報，不會在已刪除的小組底下長出半個人。
+ */
+async function savePersonOnce(code, gid, pid, qid, json, expectedRevision, complete, name) {
+  let conflict = false;
+  let missing = false;
+  const result = await runTransaction(courseRef(code, `groups/${gid}`), (current) => {
+    conflict = false; missing = false;
+    if (current === null) { missing = true; return null; }
+    const people = { ...(current.people || {}) };
+    const me = { ...(people[pid] || {}) };
+    const rev = Number((me.revision || {})[qid] || 0);
+    if (rev !== expectedRevision) { conflict = true; return undefined; }
+    people[pid] = {
+      ...me,
+      name: me.name || name || '',
+      answers: { ...(me.answers || {}), [qid]: json },
+      complete: { ...(me.complete || {}), [qid]: !!complete },
+      revision: { ...(me.revision || {}), [qid]: rev + 1 },
+      updated: { ...(me.updated || {}), [qid]: Date.now() },
+    };
+    return { ...current, people };
+  }, TX_OPTS);
+  return { result, conflict, missing };
+}
+
+export async function savePersonAnswer(code, gid, pid, qid, answerObject, expectedRevision, complete, name) {
+  await authReady;
+  if (!pid) throw Error('找不到你的姓名紀錄，請按「更正」重新加入。');
+  const exSnap = await get(courseRef(code, 'exercisesJson'));
+  const list = parseExercises(exSnap.exists() ? exSnap.val() : '');
+  if (!list.some((exDef) => exDef.qid === qid)) {
+    throw Error('這一題已被講師刪除，無法儲存。請先複製保留畫面上的文字，再重新載入頁面。');
+  }
+  const json = JSON.stringify(answerObject);
+  let { result, conflict, missing } = await savePersonOnce(code, gid, pid, qid, json, expectedRevision, complete, name);
+  if (missing) {
+    const snap = await get(courseRef(code, `groups/${gid}`));
+    if (!snap.exists()) throw Error('此組已被講師刪除或課程已重置，請重新加入。');
+    ({ result, conflict, missing } = await savePersonOnce(code, gid, pid, qid, json, expectedRevision, complete, name));
+    if (missing) throw Error('此組已被講師刪除或課程已重置，請重新加入。');
+  }
+  if (conflict) throw Error('你的答案已在另一台裝置更新或由講師清除。請先複製保留畫面上的文字，再按「重新載入本題」。');
+  if (!result.committed) throw Error('儲存未完成，請再試一次。');
+  const saved = result.snapshot.val() || {};
+  return Number((((saved.people || {})[pid] || {}).revision || {})[qid] || 0);
+}
+
 // ──────────────────────────────────────────────────────────────────────────────
 // 4.4 題目編輯、封存與還原（功能二）
 //
@@ -823,10 +1064,10 @@ export function restoredTitle(title) {
  * 匯入題目的停用條件——理由見 teacher.js 匯入按鈕旁的說明。
  */
 export function courseHasAnswers(courseData) {
-  return Object.values((courseData && courseData.groups) || {}).some((g) => {
-    if (Object.keys(g.archives || {}).length) return true;
-    return Object.values(g.answers || {}).some((a) => answerHasContent(a));
-  });
+  const holderHas = (h) => Object.keys((h && h.archives) || {}).length > 0
+    || Object.values((h && h.answers) || {}).some((a) => answerHasContent(a));
+  return Object.values((courseData && courseData.groups) || {})
+    .some((g) => holderHas(g) || Object.values(g.people || {}).some(holderHas));
 }
 
 /**
@@ -958,19 +1199,21 @@ export async function archiveForEdit(code, qid) {
     const now = Date.now();
     const label = `修改前的作答｜${original.title || ''}`;
     const groups = { ...(current.groups || {}) };
+    // 個人題的答案掛在每個人身上，封存也就存進那個人自己的 archives（只有本人看得到）。
     Object.keys(groups).forEach((gid) => {
-      const g = groups[gid] || {};
-      const raw = (g.answers || {})[qid];
-      if (!answerHasContent(raw)) return; // 沒填過的組不必產生一份空白封存
-      groups[gid] = {
-        ...g,
-        archives: {
-          ...(g.archives || {}),
-          [randomId(8)]: {
-            label, savedAt: now, qid: newQid, sourceQid: qid, json: typeof raw === 'string' ? raw : JSON.stringify(raw ?? {}),
+      groups[gid] = mapHolders(groups[gid], (h) => {
+        const raw = (h.answers || {})[qid];
+        if (!answerHasContent(raw)) return h; // 沒填過的組（人）不必產生一份空白封存
+        return {
+          ...h,
+          archives: {
+            ...(h.archives || {}),
+            [randomId(8)]: {
+              label, savedAt: now, qid: newQid, sourceQid: qid, json: typeof raw === 'string' ? raw : JSON.stringify(raw ?? {}),
+            },
           },
-        },
-      };
+        };
+      });
     });
 
     const extra = { locks: { ...(current.locks || {}), [newQid]: true } };
@@ -1013,23 +1256,9 @@ export async function cancelEdit(code, newQid) {
     delete locks[newQid];
     const groups = { ...(current.groups || {}) };
     Object.keys(groups).forEach((gid) => {
-      const g = { ...(groups[gid] || {}) };
-      ['answers', 'complete', 'updated', 'revision'].forEach((node) => {
-        if (!g[node] || g[node][newQid] === undefined) return;
-        const copy = { ...g[node] };
-        delete copy[newQid];
-        g[node] = copy;
-      });
-      if (g.archives) {
-        const keptArchives = {};
-        Object.entries(g.archives).forEach(([id, rec]) => {
-          // 只刪「這一次修改」為新題產生的那些，別的封存（例如合併小組留下的）不動。
-          if (rec && rec.qid === newQid && rec.sourceQid === origQid) return;
-          keptArchives[id] = rec;
-        });
-        g.archives = Object.keys(keptArchives).length ? keptArchives : null;
-      }
-      groups[gid] = g;
+      // 只刪「這一次修改」為新題產生的那些封存，別的封存（例如合併小組留下的）不動。
+      groups[gid] = mapHolders(groups[gid], (h) => dropQidFrom(h, newQid,
+        (rec) => rec && rec.qid === newQid && rec.sourceQid === origQid));
     });
 
     imageGids = Object.keys(groups);
@@ -1218,6 +1447,24 @@ export async function updateExercisesKeepAnswers(code, incoming, baseJson) {
       : e));
 
     const groupsNext = { ...(current.groups || {}) };
+    // 個人題：有欄位被移除或改題型的題目，組裡每個有填的人各存一份自己的快照
+    const personQids = new Set(plan.rows.filter((r) => r.kind === 'update' && r.affected.length).map((r) => r.qid));
+    Object.keys(groupsNext).forEach((gid) => {
+      const g = groupsNext[gid];
+      if (!g || !g.people || !personQids.size) return;
+      const people = { ...g.people };
+      Object.keys(people).forEach((pid) => {
+        const p = people[pid] || {};
+        const add = {};
+        personQids.forEach((qid) => {
+          const raw = (p.answers || {})[qid];
+          if (!answerHasContent(raw)) return;
+          add[randomId(8)] = { label, savedAt: stamp, qid, json: typeof raw === 'string' ? raw : JSON.stringify(raw) };
+        });
+        if (Object.keys(add).length) people[pid] = { ...p, archives: { ...(p.archives || {}), ...add } };
+      });
+      groupsNext[gid] = { ...g, people };
+    });
     plan.snapshots.forEach(({ gid, qid }) => {
       const g = groupsNext[gid];
       if (!g) return;

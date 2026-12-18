@@ -1,0 +1,79 @@
+/* ──────────────────────────────────────────────────────────────────────────────
+   統計圖（modules/stats.js）：投影「統計」模式、學員看全班結果、控制台小圖共用。
+   尺寸全用 em：投影舞台的 .proj-area 已依 --proj-scale 放大（且下限 28px），
+   這裡的文字都不小於 1em，舞台上就不會出現小於 28px 的字。
+   顏色走變數，投影深色底只要換變數。
+   ────────────────────────────────────────────────────────────────────────────── */
+.st-card {
+  --st-bar: #124e73;
+  --st-top: #c9861a;
+  --st-mine: #c9861a;
+  --st-track: rgba(20, 38, 58, .09);
+  --st-muted: #55636f;
+  --st-line: #e1dbcf;
+  display: flex;
+  flex-direction: column;
+  gap: .5em;
+  min-width: 0
+}
+
+.st-eyebrow { color: var(--st-muted); font-weight: 700; font-size: .85em; line-height: 1.4 }
+.st-headline { margin: 0 0 .3em; font-size: 1.25em; line-height: 1.35 }
+.st-empty, .st-more, .st-note { color: var(--st-muted); margin: .2em 0 0; font-size: .85em }
+
+/* 長條／排行 */
+.st-bars { display: flex; flex-direction: column; gap: .45em }
+.st-row { display: grid; grid-template-columns: minmax(5em, 34%) 1fr 2.6em; gap: .6em; align-items: center }
+.st-label { text-align: right; line-height: 1.3; overflow-wrap: anywhere }
+.st-track { height: 1.25em; background: var(--st-track); border-radius: .3em; overflow: hidden }
+.st-fill { display: block; height: 100%; background: var(--st-bar); border-radius: .3em; min-width: 2px }
+.st-row.is-top .st-fill, .st-row.is-mine .st-fill { background: var(--st-top) }
+.st-row.is-mine .st-label { font-weight: 700 }
+.st-num { font-weight: 800; font-variant-numeric: tabular-nums }
+.st-you { font-style: normal; font-size: .75em; font-weight: 700; color: #fff; background: var(--st-mine); border-radius: .4em; padding: 0 .35em; margin-left: .35em; vertical-align: .1em }
+
+/* 程度堆疊 */
+.st-legend { display: flex; flex-wrap: wrap; gap: .3em 1em; font-size: .85em; color: var(--st-muted) }
+.st-legend span { display: inline-flex; align-items: center; gap: .35em }
+.st-legend i { width: .9em; height: .9em; border-radius: .2em; display: inline-block; border: 1px solid rgba(0, 0, 0, .08) }
+.st-scale { display: flex; flex-direction: column; gap: .4em }
+.st-srow { display: grid; grid-template-columns: minmax(4.5em, 26%) 1fr 3.4em; gap: .6em; align-items: center }
+.st-stack { display: flex; height: 1.6em; border-radius: .3em; overflow: hidden; background: var(--st-track) }
+.st-seg { display: flex; align-items: center; justify-content: center; color: #14263a; font-weight: 700; font-size: .85em; min-width: 0; overflow: hidden }
+.st-seg.is-dark { color: #fff }
+.st-seg.is-mine { box-shadow: inset 0 0 0 .18em var(--st-mine) }
+.st-seg.is-empty { width: 100% }
+.st-score { color: var(--st-muted) }
+
+/* 文字牆 */
+.st-wall { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(14em, 1fr)); gap: .5em }
+.st-wall li { border: 1px solid var(--st-line); border-radius: .5em; padding: .5em .7em; display: flex; flex-direction: column; gap: .2em; background: rgba(255, 255, 255, .6) }
+.st-wall-who { color: var(--st-muted); font-size: .8em }
+
+/* 各組平均（熱度表） */
+.st-heat-scroll { overflow-x: auto }
+.st-heat-table { border-collapse: separate; border-spacing: 2px; width: 100% }
+.st-heat-table th, .st-heat-table td { padding: .3em .5em; text-align: center; font-variant-numeric: tabular-nums }
+.st-heat-table thead th { color: var(--st-muted); font-size: .85em }
+.st-heat-table tbody th { text-align: left; white-space: nowrap }
+.st-heat { color: #14263a; font-weight: 700 }
+.st-heat.is-dark { color: #fff }
+.st-heat.is-none { color: var(--st-muted); font-weight: 400 }
+.st-heat-n { color: var(--st-muted) }
+
+/* 統計模式的頂部：作答人數、全班／依小組 */
+.st-meta { color: var(--st-muted, #55636f); font-size: .85em }
+
+/* ── 投影舞台：文字不小於 1em（舞台底字 ≥ 28px） ─────────────────────────── */
+.proj-stage .st-card { --st-muted: var(--muted); --st-line: var(--line); --st-track: rgba(127, 140, 160, .22); gap: .6em }
+.proj-stage[data-proj-theme="dark"] .st-card { --st-bar: #5fa0d3; --st-top: #f0a83a; --st-mine: #f0a83a }
+.proj-stage .st-eyebrow, .proj-stage .st-legend, .proj-stage .st-empty, .proj-stage .st-more, .proj-stage .st-note,
+.proj-stage .st-seg, .proj-stage .st-wall-who, .proj-stage .st-heat-table thead th, .proj-stage .st-you, .proj-stage .st-meta { font-size: 1em }
+.proj-stage .st-headline { font-size: 1.45em }
+.proj-stage .st-track { height: 1.6em }
+.proj-stage .st-stack { height: 1.7em }
+.proj-stage .st-wall li { background: var(--panel) }
+.proj-stage .st-wall { grid-template-columns: repeat(auto-fill, minmax(16em, 1fr)) }
+
+/* 控制台監看（淺色、固定字級） */
+.monitor-body .st-card { font-size: 15px }

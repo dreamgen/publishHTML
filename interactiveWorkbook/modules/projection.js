@@ -15,7 +15,11 @@ import { expandDialog, truncate } from './ui.js';
 import { onLiveChange, hasActivity } from './live.js';
 import { loadJSON, saveJSON } from './storage.js';
 import { rerender } from './render.js';
-import { answerRows, hasContent, sortedGroups } from './teacher.js';
+import { answerRows, hasContent } from './teacher.js';
+import { respondents, isPersonMode } from './data.js';
+import {
+  chartSpecs, computeChart, chartCard, canSplit, groupBreakdown,
+} from './stats.js';
 import { isImageId, thumbHTML, hydrateImages } from './images.js';
 import {
   isProjectorWindow, onProjState, setSnapshotProvider, publishProjState, bindProjectorStatus, startProjectorBeacon,
@@ -77,6 +81,7 @@ const MODES = [
   { key: 'group', label: '單組', hint: '全部欄位 × 一組（發表用）' },
   { key: 'compare', label: '比較', hint: '全部欄位 × 2～3 組' },
   { key: 'all', label: '全覽', hint: '全部欄位 × 全部組別' },
+  { key: 'stats', label: '統計', hint: '選擇題、數字題的統計圖（一張一頁）' },
 ];
 
 const COMPARE_MAX_GROUPS = 3;
@@ -153,9 +158,19 @@ function groupStatus(g, qid) {
  */
 function baseGroups() {
   const qid = S.qid;
-  return sortedGroups()
-    .filter(([gid]) => S.groupFilter === 'all' || gid === S.groupFilter)
+  // 個人題：每個人一筆（id 是 `<gid>~<pid>`），組別篩選看的是他所在的小組
+  return respondents(S.course, qid)
+    .filter(([, r]) => S.groupFilter === 'all' || r.gid === S.groupFilter)
     .filter(([, g]) => !onlyAnswered || groupHasAnswer(g, qid));
+}
+
+/** 目前這一題的作答單位：個人題數「人」，小組題數「組」 */
+const unitOf = (qid) => (isPersonMode(S.course && S.course.byQid[qid]) ? '人' : '組');
+
+/** 用 id 找回作答者（狀態點展開用；個人題的 id 不是小組 gid） */
+function respondentById(id) {
+  const hit = respondents(S.course, S.qid).find(([rid]) => rid === id);
+  return hit ? hit[1] : null;
 }
 
 /** 一個欄位在一組的純文字值（沿用 answerRows，題型的文字化規則只有一套） */
@@ -209,13 +224,18 @@ function cellHTML(title, text, max, extraClass = '') {
 function imageThumb(gid, g, field) {
   const imgId = ((g.answers || {})[S.qid] || {})[field.key];
   if (!isImageId(imgId)) return '';
+  // 圖片路徑掛在小組底下；個人題的 id 是 `<gid>~<pid>`，要用 r.gid
   return thumbHTML({
-    code: S.session.code, gid, qid: S.qid, imgId, title: `${g.name}｜${field.label}`, cls: 'img-thumb-proj',
+    code: S.session.code, gid: g.gid || gid, qid: S.qid, imgId, title: `${g.name}｜${field.label}`, cls: 'img-thumb-proj',
   });
 }
 
 function groupHeadHTML(g) {
   // 完成狀態放在組名下方，不另外用顏色表示：投影距離下四色難辨。
+  // 個人題：姓名為主、組名放小字
+  if (g.pid) {
+    return `<th scope="col"><span class="proj-group-name">${E(g.personName)}</span><span class="proj-group-state">${E(g.groupName)}・${E(groupStatus(g, S.qid))}</span></th>`;
+  }
   return `<th scope="col"><span class="proj-group-name">${E(g.name)}</span><span class="proj-group-state">${E(groupStatus(g, S.qid))}</span></th>`;
 }
 
@@ -369,6 +389,45 @@ function renderSingleField(list, fields) {
 // ──────────────────────────────────────────────────────────────────────────────
 // 投影控制（控制台右欄）
 // ──────────────────────────────────────────────────────────────────────────────
+// ──────────────────────────────────────────────────────────────────────────────
+// 分享階段：統計（選擇題、數字題）——一張圖一頁，← → 翻張
+// ──────────────────────────────────────────────────────────────────────────────
+function statsSpecs() {
+  return chartSpecs(currentEx());
+}
+
+function normalizeChart(specs) {
+  if (!specs.length) { S.projChart = null; return null; }
+  let spec = specs.find((x) => x.id === S.projChart);
+  if (!spec) { spec = specs[0]; S.projChart = spec.id; }
+  return spec;
+}
+
+function renderStats(list) {
+  const ex = currentEx();
+  const specs = statsSpecs();
+  const spec = normalizeChart(specs);
+  if (!spec) return emptyNotice('這一題沒有可以統計的欄位。單選、複選、數字題會自動出圖；文字題要在題目編輯器把「統計圖」設成文字牆。');
+  const unit = unitOf(S.qid);
+  const byGroup = S.projStatsView === 'group' && isPersonMode(ex) && canSplit(spec);
+  const data = computeChart(spec, list, S.qid, unit);
+  const answered = list.filter(([, r]) => groupHasAnswer(r, S.qid)).length;
+  const meta = `<p class="st-meta">已收到 ${answered} ${unit}${byGroup ? '・依小組比較' : ''}・圖 ${specs.indexOf(spec) + 1} / ${specs.length}</p>`;
+  if (byGroup) {
+    return `<section class="st-card st-kind-${spec.kind}"><div class="st-eyebrow">${E(spec.title)}</div><h3 class="st-headline">${E(data.headline)}</h3>${groupBreakdown(spec, list, S.qid)}</section>${meta}`;
+  }
+  return `${chartCard(spec, data, { maxWall: 24 })}${meta}`;
+}
+
+function moveChart(step) {
+  const specs = statsSpecs();
+  const i = Math.max(0, specs.findIndex((x) => x.id === S.projChart));
+  const j = i + step;
+  if (j < 0 || j >= specs.length) return false;
+  S.projChart = specs[j].id;
+  return true;
+}
+
 function switchHTML(on) {
   return `<span class="sw-track${on ? ' is-on' : ''}" aria-hidden="true"><span class="sw-knob"></span></span>`;
 }
@@ -382,6 +441,19 @@ function pickerHTML(fields, list) {
     title = '顯示欄位';
     note = '← → 切換';
     items = fields.map((f) => `<button type="button" class="chip${S.projField === f.key ? ' is-on' : ''}" data-proj-field="${E(f.key)}" aria-pressed="${S.projField === f.key}" title="${E(f.label)}">${E(truncate(f.label, 10).shown)}</button>`).join('');
+  } else if (S.projMode === 'stats') {
+    const specs = statsSpecs();
+    if (!specs.length) return '';
+    normalizeChart(specs);
+    const person = isPersonMode(currentEx());
+    title = '統計圖';
+    note = '← → 切換';
+    items = specs.map((x) => `<button type="button" class="chip${S.projChart === x.id ? ' is-on' : ''}" data-proj-chart="${E(x.id)}" aria-pressed="${S.projChart === x.id}" title="${E(x.title)}">${E(truncate(x.title.replace(/^【[^】]*】\s*/, ''), 10).shown)}</button>`).join('');
+    if (person) {
+      items += `</div><div class="proj-ctl-row"><span class="proj-ctl-name">看法</span><div class="seg" role="group" aria-label="統計看法">${
+        [['all', '全班'], ['group', '依小組']].map(([k, label]) => `<button type="button" data-proj-stats-view="${k}" class="${(S.projStatsView || 'all') === k ? 'is-on' : ''}" aria-pressed="${(S.projStatsView || 'all') === k}">${label}</button>`).join('')
+      }</div>`;
+    }
   } else if (S.projMode === 'group' || S.projMode === 'compare') {
     if (!list.length) return '';
     const isCompare = S.projMode === 'compare';
@@ -505,6 +577,7 @@ function areaBody() {
     const field = fields.find((f) => f.key === S.projField);
     return `${field ? `<div class="proj-field-title">${E(field.label)}</div>` : ''}${renderSingleField(list, fields)}`;
   }
+  if (S.projMode === 'stats') return renderStats(list);
   if (S.projMode === 'group') return renderOneGroup(shown, fields);
   if (S.projMode === 'compare') return renderRowsTable(shown, fields, MAX_COMPARE, 'proj-compare');
   return renderRowsTable(shown, fields, MAX_OVERVIEW, 'proj-overview');
@@ -526,8 +599,10 @@ export { legendHTML as projectionLegend };
 /** 目前題目的各組進度：控制台摘要卡與投影頁尾共用 */
 export function projectionCounts() {
   const qid = S.qid;
-  const counts = { done: 0, draft: 0, none: 0, total: 0 };
-  Object.values(S.course.groups).forEach((g) => {
+  const counts = {
+    done: 0, draft: 0, none: 0, total: 0, unit: unitOf(qid),
+  };
+  respondents(S.course, qid).forEach(([, g]) => {
     counts.total += 1;
     if (g.complete && g.complete[qid]) counts.done += 1;
     else if (g.updated && g.updated[qid]) counts.draft += 1;
@@ -549,9 +624,11 @@ export function projectionStage() {
   const shown = selectedGroups(baseGroups());
   const field = fieldsOf(S.qid).find((f) => f.key === S.projField);
   const fields = fieldsOf(S.qid);
-  let foot = `${shown.length} 組`;
-  if (S.projMode === 'question') foot = `各組要完成 ${fields.length} 個欄位`;
-  else if (S.projMode === 'dots') foot = `已完成 ${c.done} 組 · 草稿 ${c.draft} 組 · 尚未作答 ${c.none} 組`;
+  const unit = c.unit;
+  let foot = `${shown.length} ${unit}`;
+  if (S.projMode === 'question') foot = `${unit === '人' ? '每人' : '各組'}要完成 ${fields.length} 個欄位`;
+  else if (S.projMode === 'dots') foot = `已完成 ${c.done} ${unit} · 草稿 ${c.draft} ${unit} · 尚未作答 ${c.none} ${unit}`;
+  else if (S.projMode === 'stats') foot = `已收到 ${c.done + c.draft} ${unit}（完成 ${c.done}）`;
   else if (S.projMode === 'single') foot = `欄位 ${Math.max(1, fields.indexOf(field) + 1)}／${fields.length}`;
   else if (S.projMode === 'group') foot = shown.length ? `${shown[0][1].name} 發表中` : '';
   return `<div class="proj-stage" data-proj-theme="${E(S.projTheme)}">
@@ -708,6 +785,7 @@ function projSnapshot() {
   return {
     qid: S.qid, projMode: S.projMode, projLastMode: S.projLastMode, projField: S.projField, projGroups: [...(S.projGroups || [])],
     projScreen: S.projScreen || 0, projScale: S.projScale, projTheme: S.projTheme, onlyAnswered,
+    projChart: S.projChart || null, projStatsView: S.projStatsView || 'all',
   };
 }
 
@@ -739,6 +817,8 @@ function applyIncoming(st) {
   if (Array.isArray(st.projGroups)) S.projGroups = st.projGroups.filter((x) => typeof x === 'string');
   if (st.projScale) S.projScale = clampScale(st.projScale);
   if (THEMES.some(([k]) => k === st.projTheme)) S.projTheme = st.projTheme;
+  if (typeof st.projChart === 'string' || st.projChart === null) S.projChart = st.projChart;
+  if (st.projStatsView === 'all' || st.projStatsView === 'group') S.projStatsView = st.projStatsView;
   onlyAnswered = !!st.onlyAnswered;
   if (Number.isInteger(st.projScreen) && st.projScreen >= 0) S.projScreen = st.projScreen;
   if (pageKey() === before) { applyScreen(); return; }
@@ -760,6 +840,14 @@ function setMode(key) {
   if (isAnswerMode(key)) S.projLastMode = key;
   openCell = null;
   resetScreen();
+}
+
+/** 控制台「投影統計圖」按鈕：直接切到統計模式的第一張圖 */
+export function showStats() {
+  setMode('stats');
+  const specs = statsSpecs();
+  S.projChart = specs.length ? specs[0].id : null;
+  commit();
 }
 
 /** 換題、開始投影時呼叫：回到題目頁（「先投影題目，再看答案」） */
@@ -798,6 +886,10 @@ function enterAnswers() {
     const first = baseGroups()[0];
     if (first) S.projGroups = [first[0]];
   }
+  if (mode === 'stats') {
+    const specs = statsSpecs();
+    S.projChart = specs.length ? specs[0].id : null;
+  }
 }
 
 /**
@@ -812,6 +904,7 @@ function stepPage(step) {
   }
   if (S.projMode === 'single' && moveField(step)) return true;
   if (S.projMode === 'group' && moveGroup(step)) return true;
+  if (S.projMode === 'stats' && moveChart(step)) return true;
   if (step > 0) return false;
   showQuestionFirst();
   return true;
@@ -850,7 +943,7 @@ function showDotDetail(root, cell) {
   if (!panel) return;
   const gid = cell && cell.dataset.dotGid;
   const key = cell && cell.dataset.dotKey;
-  const g = gid ? S.course.groups[gid] : null;
+  const g = gid ? respondentById(gid) : null;
   const field = key ? fieldsOf(S.qid).find((f) => f.key === key) : null;
   if (!cell || !g || !field || openCell === `${gid}|${key}`) {
     openCell = null;
@@ -920,6 +1013,12 @@ export function bindProjection() {
   });
   const only = controls.querySelector('#proj-only-answered');
   if (only) only.onchange = () => { onlyAnswered = only.checked; resetScreen(); commit(); };
+  controls.querySelectorAll('[data-proj-chart]').forEach((b) => {
+    b.onclick = () => { S.projChart = b.dataset.projChart; resetScreen(); commit(); };
+  });
+  controls.querySelectorAll('[data-proj-stats-view]').forEach((b) => {
+    b.onclick = () => { S.projStatsView = b.dataset.projStatsView; resetScreen(); commit(); };
+  });
   controls.querySelectorAll('[data-proj-field]').forEach((b) => {
     b.onclick = () => { S.projField = b.dataset.projField; resetScreen(); commit(); };
   });

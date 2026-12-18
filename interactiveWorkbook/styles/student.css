@@ -29,7 +29,7 @@ body.student-mode header {
 body.student-mode header b { font-size: 17px }
 body.student-mode header small { color: #b9c4cf; font-size: 12px }
 body.student-mode #logout { min-height: 44px; padding: 0 14px; border-radius: 9px; border: 1px solid #44607d; background: transparent; color: #f6f4ef; font-size: 14px }
-body.student-mode main.wrap { max-width: 760px; padding: 0 0 180px; display: flex; flex-direction: column }
+body.student-mode main.wrap { max-width: 760px; padding: 0 0 24px; display: flex; flex-direction: column }
 /* 編輯權橫幅在 markup 裡排在身分列前面；視覺上讓身分列緊接深藍頁首，橫幅放到練習切換下方 */
 body.student-mode main.wrap > .identity { order: -3 }
 body.student-mode main.wrap > .tabs-bar { order: -2 }
@@ -188,30 +188,82 @@ body.student-mode .choice + .choice { margin-top: 8px }
 body.student-mode .choice:has(:checked) { background: #e3efe7; border-color: #2f8a57 }
 body.student-mode input[type=radio], body.student-mode input[type=checkbox] { accent-color: #2f8a57 }
 
-/* ── 儲存列：白底固定在最下方，按鈕 52px 高 ─────────────────────────────── */
+/* ── 儲存列：白底固定在最下方；狀態一行，「存草稿／交出」兩顆並排 ──────────── */
 body.student-mode .savebar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  margin: 0;
+  border-radius: 0;
   background: #fff;
   border-top: 1px solid #e1dbcf;
-  padding: 10px 14px calc(14px + env(safe-area-inset-bottom));
+  padding: 8px 14px calc(14px + env(safe-area-inset-bottom));
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr 1.4fr;
   gap: 8px;
   justify-content: stretch
 }
 
-body.student-mode .savebar #save-state { grid-column: 1 / -1; font-size: 13px; font-weight: 700; color: #22663f }
-body.student-mode .savebar button { min-height: 52px; border-radius: 12px; font-size: 15px; padding: 0 12px }
-body.student-mode .savebar #complete { grid-column: 1 / -1; font-size: 16px; font-weight: 700 }
-body.student-mode .savebar #reload { color: #5a6876 }
+body.student-mode .savebar-status { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px }
+body.student-mode .savebar #save-state { font-size: 13px; font-weight: 700; color: #22663f }
+body.student-mode .savebar #reload { min-height: 32px; padding: 0 4px; font-size: 13px; color: #5a6876 }
+body.student-mode .savebar button:not(.link) { min-height: 52px; border-radius: 12px; font-size: 16px; padding: 0 12px; font-weight: 700 }
+body.student-mode .savebar #save { border: 1.5px solid #14263a; background: #fff }
+body.student-mode .savebar.savebar-results { grid-template-columns: 1fr 1fr }
+body.student-mode .savebar.savebar-results > button:only-child { grid-column: 1 / -1 }
+
+/* ── 題目頂端：小組題（藍）／個人題（琥珀）一眼分得出來 ─────────────────── */
+body.student-mode .mode-banner { display: flex; gap: 12px; align-items: center; border-radius: 14px; padding: 12px 14px; margin: 4px 0 14px; font-size: 15px; line-height: 1.45 }
+body.student-mode .mode-banner b { display: block; font-size: 16px }
+body.student-mode .mode-banner .mode-icon { flex: 0 0 auto; display: flex }
+body.student-mode .mode-banner.is-group { background: #e2ecf4; color: #14263a }
+body.student-mode .mode-banner.is-group b, body.student-mode .mode-banner.is-group .mode-icon { color: #124e73 }
+body.student-mode .mode-banner.is-person { background: #fbf0d8; color: #3a2a08 }
+body.student-mode .mode-banner.is-person b, body.student-mode .mode-banner.is-person .mode-icon { color: #7a4f00 }
+
+/* 練習切換膠囊上的「小組／個人」小標 */
+body.student-mode .tabs .tab-mode { font-style: normal; font-size: 12px; font-weight: 700; border-radius: 8px; padding: 0 6px; line-height: 20px }
+body.student-mode .tabs .tab-mode.is-group { background: #e2ecf4; color: #124e73 }
+body.student-mode .tabs .tab-mode.is-person { background: #fbf0d8; color: #7a4f00 }
+body.student-mode .tabs button.active .tab-mode { background: rgba(255, 255, 255, .18); color: #fff }
+
+/* 必填進度 */
+body.student-mode .req-progress { margin: 6px 0 4px }
+body.student-mode .req-progress-row { display: flex; justify-content: space-between; font-size: 14px; font-weight: 700 }
+body.student-mode .req-left { color: #8a5a00 }
+body.student-mode .req-progress[data-left="0"] .req-left { color: #22663f }
+body.student-mode .req-bar { height: 8px; background: #e6e0d4; border-radius: 99px; overflow: hidden; margin-top: 4px }
+body.student-mode .req-bar span { display: block; height: 100%; background: #14263a; border-radius: 99px; transition: width .2s }
+@media (prefers-reduced-motion: reduce) { body.student-mode .req-bar span { transition: none } }
+
+/* 交出後看全班結果 */
+body.student-mode .submitted-banner { display: flex; gap: 12px; align-items: center; background: #e7f4ec; color: #14263a; border-radius: 14px; padding: 12px 14px; margin: 10px 0 14px; font-size: 15px; line-height: 1.45 }
+body.student-mode .submitted-banner b { display: block; color: #1b6b3a; font-size: 16px }
+body.student-mode .submitted-icon { flex: 0 0 auto; width: 34px; height: 34px; border-radius: 50%; border: 2.5px solid #1b6b3a; color: #1b6b3a; display: flex; align-items: center; justify-content: center; font-weight: 900 }
+body.student-mode .results-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: 6px 0 10px }
+body.student-mode .results-head h2 { margin: 0; font-size: 19px }
+body.student-mode .results-list { display: flex; flex-direction: column; gap: 12px }
+body.student-mode .results-list .st-card { background: #fff; border: 1px solid #e1dbcf; border-radius: 14px; padding: 14px 16px; font-size: 15px }
 
 /* 平板以上：儲存列改成一排，內容欄放寬 */
 @media (min-width: 761px) {
   body.student-mode main.wrap { padding-top: 0 }
-  body.student-mode .savebar { display: flex; justify-content: center }
-  body.student-mode .savebar #save-state { margin-right: auto }
+  body.student-mode .savebar { display: flex; justify-content: center; align-items: center }
+  body.student-mode .savebar-status { margin-right: auto }
   body.student-mode .savebar > * { max-width: 760px }
 }
 
 @media print {
   body.student-mode .tabs-bar { position: static }
 }
+
+/* 一題都還沒開放時的等待畫面 */
+body.student-mode .card.join-waiting { background: #fff; border: 1px solid #e1dbcf; border-radius: 16px; margin: 16px; padding: 28px 20px; text-align: center }
+body.student-mode .join-waiting-icon { width: 88px; height: 88px; margin: 0 auto 8px; border-radius: 50%; background: #14263a; color: #fff; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 14px #e2ecf4 }
+body.student-mode .join-waiting h1 { margin-top: 18px }
+body.student-mode .join-waiting-members { text-align: left; background: #f6f4ef; border-radius: 12px; padding: 12px 16px; margin: 14px 0 }
+body.student-mode .join-waiting-members ul { margin: 6px 0 0; padding-left: 1.2em }
+
+/* 選項卡：圓鈕／方框置中對齊，不被 48px 的輸入框最小高度撐高 */
+body.student-mode .choice { display: flex; align-items: center; gap: 12px; min-height: 52px }
+body.student-mode .choice input[type=radio], body.student-mode .choice input[type=checkbox] { min-height: 0; width: 24px; height: 24px; margin: 0; flex: 0 0 auto }

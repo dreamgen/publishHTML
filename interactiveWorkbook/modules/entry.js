@@ -1,17 +1,16 @@
 import { S } from './state.js';
 import { shell } from './ui.js';
 import {
-  LS, loadJSON, saveJSON, rememberCourse, forgetCourse,
+  LS, loadJSON, saveJSON, rememberCourse, forgetCourse, deviceId,
 } from './storage.js';
 import {
   listGroups, joinGroup, verifyTeacher, createCourse,
 } from './data.js';
-import { normalizeGroupName } from './schema.js';
+import { normalizeGroupName, personKey } from './schema.js';
 import { onValue, courseRef } from './firebase.js';
 import { startSession, urlCode } from './session.js';
 import { notify, CODE_LENGTH, E } from './util.js';
 import { downloadTemplate } from './teacher.js';
-import { askConfirm } from './dialog.js';
 
 // ──────────────────────────────────────────────────────────────────────────────
 // 6. 入口畫面（學員 / 講師）
@@ -30,13 +29,6 @@ export function renderEntry(view = 'student', prefill = {}) {
 let entryWatch = null;
 function stopEntryWatch() {
   if (entryWatch) { entryWatch(); entryWatch = null; }
-}
-
-/** 加入前的確認訊息：講清楚「這是加入既有的組」以及後果 */
-function joinExistingMessage(group) {
-  return `這會加入現有的「${group.name}」${
-    group.author ? `（目前填表人：${group.author}）` : '（目前還沒有人加入這一組）'
-  }。同一組共用一份答案，你填的內容同組的人都看得到。確定嗎？`;
 }
 
 /**
@@ -69,151 +61,350 @@ export function renderJoinWaiting(code, courseName) {
     const allowNames = raw.allowStudentGroupNames !== false;
     if (!hasGroups && !allowNames) return; // 還是沒有組別，繼續等
     stopEntryWatch();
-    renderStudentEntry({ code });
+    renderStudentEntry({ code, autoNext: true });
   }, (err) => {
     notify('連線中斷：' + err.message);
   });
 }
 
+/**
+ * 學員加入：一個畫面只做一件事，三步進場。
+ *   1. 代碼：輸入六碼（或掃 QR 帶入），打完自動查課程；這台手機加入過就直接給「回到我的小組」。
+ *   2. 小組：大卡片列出每一組與組員，點選；允許自訂組名時可以新增。
+ *   3. 姓名：填姓名，確認內容直接寫在頁面上（不再跳確認視窗）；組裡已有同名的人時先問清楚。
+ * 講師還沒建立任何小組（且不允許自訂）時，停在等待畫面，即時接上。
+ */
+const STEP_LABEL = { code: 1, group: 2, name: 3 };
+
+function stepHead(step, courseName, backLabel) {
+  const n = STEP_LABEL[step];
+  return `<div class="join-head">
+      <div class="join-head-row">${backLabel ? `<button type="button" class="link join-back" id="join-back">← ${E(backLabel)}</button>` : '<span></span>'}<span class="join-step">步驟 ${n} / 3</span></div>
+      ${courseName ? `<div class="join-course">${E(courseName)}</div>` : ''}
+      <div class="join-progress" aria-hidden="true">${[1, 2, 3].map((i) => `<i class="${i <= n ? 'is-on' : ''}"></i>`).join('')}</div>
+    </div>`;
+}
+
+/** 這台手機上次加入的紀錄（LS.LAST）；舊版只存 code／group／name，新版多存 gid 與時間 */
+function lastJoin() {
+  const last = loadJSON(LS.LAST, {}) || {};
+  return (last && typeof last === 'object') ? last : {};
+}
+
+function rememberJoin(record) {
+  saveJSON(LS.LAST, { ...record, at: Date.now() });
+}
+
+async function finishJoin(code, target, author, info, displayGroup) {
+  const { gid, pid, name } = await joinGroup(code, target, author, { device: deviceId() });
+  rememberJoin({
+    code, group: displayGroup, name: author, gid, courseName: name || (info && info.courseName) || '',
+  });
+  startSession({
+    role: 'student', code, gid, pid, courseName: name, author,
+  });
+}
+
 export function renderStudentEntry(prefill = {}) {
   stopEntryWatch();
-  const last = loadJSON(LS.LAST, {}) || {};
-  const code = prefill.code || urlCode || last.code || '';
-  // courseInfo 是最近一次查詢的結果：{ code, courseName, allowStudentGroupNames, groups:[{gid,name,nameKey,author}] }
-  let courseInfo = null;
-
-  shell(`<div class="login">
-      <div class="eyebrow">互動題本 · 線上小組練習</div>
-      <h1>輸入加入代碼，開始作答</h1>
-      <p>請輸入講師提供的六碼加入代碼（或直接掃描講師投影的 QR Code）。</p>
-      <form id="join-form" class="card">
-        <label for="in-code">加入代碼</label>
-        <input id="in-code" class="code-input" required maxlength="6" autocapitalize="characters" autocomplete="off" placeholder="ABC123" value="${E(code)}">
-        <p id="course-hint" class="muted">輸入代碼後會顯示課程名稱。</p>
-        <div id="group-picker"></div>
-        <label for="in-name">姓名</label>
-        <input id="in-name" required maxlength="100" autocomplete="name" placeholder="填表人姓名" value="${E(last.name || '')}">
-        <p class="muted">同一課程的相同組別會共用一份答案，每組請指定一位填表人操作。</p>
-        <button class="primary" type="submit">進入小組練習</button>
-      </form>
-      <button id="switch-login" class="link">我是講師 →</button>
-    </div>`, { subtitle: '線上小組練習' });
-
-  const codeInput = document.querySelector('#in-code');
-  const hint = document.querySelector('#course-hint');
-  const picker = document.querySelector('#group-picker');
-
-  /**
-   * 組別欄位有兩種樣子：
-   * - 講師預先命名（allowStudentGroupNames === false）→ 下拉選單，只能選現有小組。
-   * - 允許學員自訂（true，也是舊課程的預設）→ 沿用原本的自由輸入 + datalist。
-   * 還沒查到課程時先給自由輸入，避免代碼還沒打完畫面就空一塊。
-   */
-  function renderPicker() {
-    const groups = courseInfo ? courseInfo.groups : [];
-    if (courseInfo && !courseInfo.allowStudentGroupNames) {
-      picker.innerHTML = `<label for="in-group-select">組別</label>
-        <select id="in-group-select" required>
-          <option value="">請選擇你們這一組</option>
-          ${groups.map((g) => `<option value="${E(g.gid)}" ${g.nameKey === normalizeGroupName(last.group || '') ? 'selected' : ''}>${E(g.name)}</option>`).join('')}
-        </select>
-        <p class="muted">這場課程的組別由講師建立，請從清單中選擇。找不到你們這一組時，請告訴講師。</p>`;
-      return;
-    }
-    picker.innerHTML = `<label for="in-group">組別</label>
-      <input id="in-group" list="dl-groups" required maxlength="100" placeholder="例如：第 1 組（沒有就直接新增）" value="${E(last.group || '')}">
-      <datalist id="dl-groups">${groups.map((g) => `<option value="${E(g.name)}">`).join('')}</datalist>`;
-  }
-  renderPicker();
-
-  const lookup = async () => {
-    const value = codeInput.value.trim().toUpperCase();
-    codeInput.value = value;
-    if (value.length !== CODE_LENGTH) {
-      courseInfo = null;
-      hint.textContent = '輸入代碼後會顯示課程名稱。';
-      renderPicker();
-      return;
-    }
-    hint.textContent = '查詢中…';
-    try {
-      const info = await listGroups(value);
-      if (!info) {
-        courseInfo = null;
-        hint.textContent = '找不到這個代碼，請再確認一次。';
-        renderPicker();
-        return;
-      }
-      hint.textContent = `課程：${info.courseName}`;
-      courseInfo = { code: value, ...info };
-      if (!info.allowStudentGroupNames && !info.groups.length) {
-        renderJoinWaiting(value, info.courseName);
-        return;
-      }
-      renderPicker();
-    } catch (e) { hint.textContent = '查詢失敗：' + e.message; }
+  const last = lastJoin();
+  const state = {
+    step: 'code',
+    code: prefill.code || urlCode || last.code || '',
+    info: null, // listGroups() 的結果
+    choice: null, // { gid } 或 { name }
+    newGroup: false,
+    newGroupName: '',
+    filter: '',
+    name: last.name || '',
+    sameNameOk: false,
   };
-  codeInput.addEventListener('change', lookup);
-  codeInput.addEventListener('blur', lookup);
-  if (code.length === CODE_LENGTH && !prefill.skipLookup) lookup();
 
-  document.querySelector('#switch-login').onclick = () => renderEntry('teacher');
-  document.querySelector('#join-form').onsubmit = async (e) => {
-    e.preventDefault();
-    if (S.busy) return;
-    S.busy = true;
-    try {
-      const code2 = codeInput.value.trim().toUpperCase();
-      const author = document.querySelector('#in-name').value.trim();
-      if (code2.length !== CODE_LENGTH) throw Error('加入代碼是六個英數字。');
-      if (!author) throw Error('請填寫姓名。');
-      // 送出當下再查一次：從打開畫面到按下送出之間，講師可能剛建立或刪除了組別。
-      const info = await listGroups(code2);
-      if (!info) throw Error('找不到這個加入代碼，請確認講師提供的代碼。');
-      courseInfo = { code: code2, ...info };
-      if (!info.allowStudentGroupNames && !info.groups.length) {
-        renderJoinWaiting(code2, info.courseName);
+  const groupsOf = () => (state.info ? state.info.groups : []);
+  const chosenGroup = () => (state.choice && state.choice.gid ? groupsOf().find((g) => g.gid === state.choice.gid) : null);
+  const chosenName = () => (state.choice ? (state.choice.gid ? (chosenGroup() || {}).name || '' : state.choice.name) : '');
+
+  // ── 步驟 1：代碼 ─────────────────────────────────────────────────────────
+  function renderCode(message = '') {
+    const resume = last.code && last.gid && last.name && last.group;
+    shell(`<div class="login join">
+        ${stepHead('code', '', '')}
+        <div class="eyebrow">互動題本 · 線上小組練習</div>
+        <h1>輸入加入代碼</h1>
+        ${resume ? `<section class="join-resume card">
+          <div class="join-resume-label">這台手機上次的紀錄</div>
+          <b class="join-resume-course">${E(last.courseName || `加入代碼 ${last.code}`)}</b>
+          <span class="muted">${E(last.group)}・${E(last.name)}${last.at ? `・${E(new Date(last.at).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }))}` : ''}</span>
+          <button type="button" class="primary" id="join-resume">回到我的小組 →</button>
+        </section>
+        <div class="join-or"><span>或加入其他課程</span></div>` : ''}
+        <form id="join-form" class="card join-code-card" novalidate>
+          <label for="in-code">輸入講師給的六碼代碼</label>
+          <input id="in-code" class="code-input join-code-input" required maxlength="6" autocapitalize="characters" autocomplete="off" spellcheck="false" inputmode="text" placeholder="ABC234" value="${E(state.code)}">
+          <p class="muted">不分大小寫；代碼不會出現 0、O、1、I。用手機相機掃講師投影的 QR Code，會自動帶入。</p>
+          <p id="course-hint" class="join-hint" role="status">${message ? E(message) : ''}</p>
+          <button class="primary" type="submit" id="join-next" disabled>下一步：選小組</button>
+        </form>
+        <button id="switch-login" class="link">我是講師 →</button>
+      </div>`, { subtitle: '線上小組練習' });
+    const input = document.querySelector('#in-code');
+    const hint = document.querySelector('#course-hint');
+    const next = document.querySelector('#join-next');
+    const paintFound = () => {
+      const info = state.info;
+      if (!info || info.code !== state.code) { next.disabled = true; return; }
+      hint.className = 'join-hint is-found';
+      hint.innerHTML = `<b>找到課程</b><span>${E(info.courseName)}${info.groups.length ? `・${info.groups.length} 組` : ''}</span>`;
+      next.disabled = false;
+    };
+    let seq = 0;
+    const lookup = async () => {
+      const value = input.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (input.value !== value) input.value = value;
+      state.code = value;
+      if (value.length !== CODE_LENGTH) {
+        state.info = null;
+        hint.className = 'join-hint';
+        hint.textContent = value ? `還差 ${CODE_LENGTH - value.length} 碼` : '';
+        next.disabled = true;
         return;
       }
-
-      // 先問清楚是「加入現有小組」還是「新增小組」，確認之後才寫入。
-      // 使用者按取消就直接回到表單，這裡之前沒有做過任何寫入，不會留下半筆資料。
-      let target = null;
-      let displayName = '';
-      const select = document.querySelector('#in-group-select');
-      if (select) {
-        const hit = info.groups.find((g) => g.gid === select.value);
-        if (!hit) throw Error('請先從清單中選擇你們這一組。');
-        if (!(await askConfirm(joinExistingMessage(hit), { title: '加入現有小組', okLabel: '加入這一組' }))) return;
-        target = { gid: hit.gid };
-        displayName = hit.name;
-      } else {
-        const typed = document.querySelector('#in-group').value.trim();
-        if (!typed) throw Error('請填寫組別。');
-        const hit = info.groups.find((g) => g.nameKey === normalizeGroupName(typed));
-        if (hit) {
-          if (!(await askConfirm(joinExistingMessage(hit), { title: '加入現有小組', okLabel: '加入這一組' }))) return;
-          target = { gid: hit.gid };
-          displayName = hit.name;
-        } else {
-          if (!info.allowStudentGroupNames) {
-            throw Error('這場課程的組別由講師預先建立，找不到你輸入的這一組。請重新整理後從清單中選擇，或請講師新增這一組。');
-          }
-          if (!(await askConfirm(`找不到「${typed}」，要新增一個小組嗎？新增之後其他組員也會在清單上看到這一組，並和你共用同一份答案。`, {
-            title: '新增小組', okLabel: '新增並加入',
-          }))) return;
-          target = { name: typed };
-          displayName = typed;
+      if (state.info && state.info.code === value) { paintFound(); return; }
+      const mine = ++seq;
+      hint.className = 'join-hint';
+      hint.textContent = '查詢中…';
+      try {
+        const info = await listGroups(value);
+        if (mine !== seq) return;
+        if (!info) {
+          state.info = null;
+          hint.className = 'join-hint is-error';
+          hint.textContent = '找不到這個代碼，請再確認一次。';
+          next.disabled = true;
+          return;
         }
+        state.info = { code: value, ...info };
+        paintFound();
+        // 從等待畫面接回來的：代碼早就確認過了，直接到選小組
+        if (prefill.autoNext) { prefill.autoNext = false; goGroup(); }
+      } catch (e) {
+        if (mine !== seq) return;
+        hint.className = 'join-hint is-error';
+        hint.textContent = '查詢失敗：' + e.message;
       }
+    };
+    input.addEventListener('input', lookup);
+    input.addEventListener('change', lookup);
+    if (state.code.length === CODE_LENGTH) lookup();
+    document.querySelector('#switch-login').onclick = () => renderEntry('teacher');
+    document.querySelector('#join-form').onsubmit = async (e) => {
+      e.preventDefault();
+      if (!state.info || state.info.code !== state.code) { await lookup(); if (!state.info) return; }
+      goGroup();
+    };
+    const resumeBtn = document.querySelector('#join-resume');
+    if (resumeBtn) {
+      resumeBtn.onclick = async () => {
+        if (S.busy) return;
+        S.busy = true;
+        resumeBtn.disabled = true;
+        try {
+          await finishJoin(last.code, { gid: last.gid }, last.name, null, last.group);
+        } catch (err) {
+          notify(`${err.message} 請重新選擇小組。`);
+          state.code = last.code;
+          resumeBtn.disabled = false;
+          renderCode();
+        } finally { S.busy = false; }
+      };
+    }
+  }
 
-      const { gid, name } = await joinGroup(code2, target, author);
-      saveJSON(LS.LAST, { code: code2, group: displayName, name: author });
-      startSession({
-        role: 'student', code: code2, gid, courseName: name, author,
+  // ── 步驟 2：小組 ─────────────────────────────────────────────────────────
+  function goGroup() {
+    const info = state.info;
+    if (!info.allowStudentGroupNames && !info.groups.length) {
+      renderJoinWaiting(state.code, info.courseName);
+      return;
+    }
+    // 上次在這門課的小組還在，就先幫忙選起來
+    if (!state.choice && last.code === state.code) {
+      const hit = info.groups.find((g) => g.gid === last.gid)
+        || info.groups.find((g) => g.nameKey === normalizeGroupName(last.group || ''));
+      if (hit) state.choice = { gid: hit.gid };
+    }
+    state.step = 'group';
+    renderGroup();
+  }
+
+  function groupCards() {
+    const q = normalizeGroupName(state.filter);
+    const list = groupsOf().filter((g) => !q || g.nameKey.includes(q)
+      || (g.members || []).some((m) => normalizeGroupName(m.name).includes(q)));
+    if (!list.length) {
+      return `<p class="muted join-empty">${groupsOf().length ? '找不到符合的組別或組員。' : '目前還沒有任何小組。'}</p>`;
+    }
+    return list.map((g) => {
+      const on = state.choice && state.choice.gid === g.gid;
+      const names = (g.members || []).map((m) => m.name);
+      return `<button type="button" class="join-group${on ? ' is-on' : ''}" data-pick-group="${E(g.gid)}" aria-pressed="${on}">
+          <span class="join-group-top"><b>${E(g.name)}</b>${names.length ? `<span class="join-group-n">${names.length} 人</span>` : ''}</span>
+          <span class="join-group-members">${names.length ? E(names.join('、')) : '還沒有人'}</span>
+        </button>`;
+    }).join('');
+  }
+
+  function renderGroup() {
+    const info = state.info;
+    const many = info.groups.length > 8;
+    const canNew = info.allowStudentGroupNames;
+    shell(`<div class="login join">
+        ${stepHead('group', info.courseName, '換代碼')}
+        <h1>你坐哪一組？</h1>
+        <p class="join-sub">看桌上的組牌，或問旁邊的人。點了也還能改。</p>
+        ${many ? `<label class="sr-only" for="join-filter">搜尋組別或組員姓名</label><input id="join-filter" class="join-filter" type="search" placeholder="搜尋組別或組員姓名" value="${E(state.filter)}">` : ''}
+        <div class="join-groups" id="join-groups">${groupCards()}</div>
+        ${canNew ? `<div class="join-new${state.newGroup ? ' is-open' : ''}">
+          ${state.newGroup ? `<label for="in-group">新的小組名稱</label>
+            <input id="in-group" maxlength="100" placeholder="例如：第 ${info.groups.length + 1} 組" value="${E(state.newGroupName)}">
+            <p class="muted">新增之後，其他組員也會在清單上看到這一組。</p>`
+    : `<button type="button" class="join-new-btn" id="join-new">＋ ${info.groups.length ? '找不到？新增一個小組' : '新增一個小組'}</button>`}
+        </div>` : '<p class="muted">找不到你們這一組時，請告訴講師。</p>'}
+        <div class="join-actions"><button type="button" class="primary" id="join-next" disabled>下一步</button></div>
+      </div>`, { subtitle: info.courseName || '線上小組練習' });
+    const next = document.querySelector('#join-next');
+    const paintNext = () => {
+      const typed = state.newGroup ? state.newGroupName.trim() : '';
+      if (state.newGroup && typed) {
+        const hit = groupsOf().find((g) => g.nameKey === normalizeGroupName(typed));
+        state.choice = hit ? { gid: hit.gid } : { name: typed };
+      }
+      const name = chosenName();
+      next.disabled = !name;
+      next.textContent = name ? `下一步：加入${name}` : '下一步';
+    };
+    const bindCards = () => {
+      document.querySelectorAll('[data-pick-group]').forEach((b) => {
+        b.onclick = () => {
+          state.choice = { gid: b.dataset.pickGroup };
+          state.newGroup = false;
+          state.newGroupName = '';
+          state.sameNameOk = false;
+          renderGroup();
+        };
       });
-    } catch (err) { notify(err.message); } finally { S.busy = false; }
-  };
+    };
+    bindCards();
+    const filter = document.querySelector('#join-filter');
+    if (filter) {
+      filter.addEventListener('input', () => {
+        state.filter = filter.value;
+        document.querySelector('#join-groups').innerHTML = groupCards();
+        bindCards();
+      });
+    }
+    const newBtn = document.querySelector('#join-new');
+    if (newBtn) newBtn.onclick = () => { state.newGroup = true; state.choice = null; renderGroup(); document.querySelector('#in-group').focus(); };
+    const newInput = document.querySelector('#in-group');
+    if (newInput) newInput.addEventListener('input', () => { state.newGroupName = newInput.value; state.sameNameOk = false; paintNext(); });
+    document.querySelector('#join-back').onclick = () => { state.step = 'code'; renderCode(); };
+    next.onclick = () => { if (!next.disabled) { state.step = 'name'; renderName(); } };
+    paintNext();
+  }
+
+  // ── 步驟 3：姓名與確認 ───────────────────────────────────────────────────
+  function sameNameMember() {
+    const g = chosenGroup();
+    if (!g) return null;
+    const key = personKey(state.name.trim());
+    if (!key) return null;
+    const hit = (g.members || []).find((m) => m.pid === key);
+    // 同一台裝置之前用這個名字加入過：就是本人，不必問
+    if (!hit || (hit.device && hit.device === deviceId())) return null;
+    return hit;
+  }
+
+  function renderName() {
+    const info = state.info;
+    const g = chosenGroup();
+    const groupName = chosenName();
+    const members = g ? (g.members || []).map((m) => m.name) : [];
+    shell(`<div class="login join">
+        ${stepHead('name', info.courseName, '換小組')}
+        <h1>你的名字</h1>
+        <form id="join-name-form" novalidate>
+          <label for="in-name">姓名（講師和組員會看到）</label>
+          <input id="in-name" class="join-name-input" required maxlength="100" autocomplete="name" placeholder="請寫全名" value="${E(state.name)}">
+          <p class="muted">寫全名，同組有兩位同姓時比較好分辨。</p>
+          <div id="same-name"></div>
+          <section class="card join-confirm">
+            <div class="join-confirm-label">請確認</div>
+            <dl>
+              <dt>課程</dt><dd>${E(info.courseName)}</dd>
+              <dt>小組</dt><dd><b>${E(groupName)}</b>${state.choice && state.choice.name ? '（新增）' : ''}</dd>
+              <dt>組員</dt><dd>${members.length ? E(members.join('、')) : '你是第一位'}</dd>
+              <dt>你</dt><dd><b id="confirm-name">${E(state.name || '—')}</b></dd>
+            </dl>
+            ${info.hasPersonQuestions ? '<p class="join-modes"><b>小組題</b>全組共用一份答案；<b>個人題</b>每個人自己作答。進去之後每一題的頂端都會標出是哪一種。</p>' : '<p class="join-modes">同一組共用一份答案，你填的內容同組的人都看得到。</p>'}
+          </section>
+          <div class="join-actions"><button class="primary" type="submit" id="join-submit">加入${E(groupName)}，開始作答</button></div>
+        </form>
+      </div>`, { subtitle: info.courseName || '線上小組練習' });
+    const input = document.querySelector('#in-name');
+    const box = document.querySelector('#same-name');
+    const submit = document.querySelector('#join-submit');
+    const paint = () => {
+      document.querySelector('#confirm-name').textContent = state.name.trim() || '—';
+      const hit = state.sameNameOk ? null : sameNameMember();
+      input.classList.toggle('is-warn', !!hit);
+      box.innerHTML = hit ? `<section class="join-same" role="alert">
+          <b>${E(groupName)}已經有一位「${E(hit.name)}」</b>
+          <span>${hit.answered ? '他已經交過個人題的答案。' : '他之前用另一台裝置加入過。'}</span>
+          <button type="button" class="primary" id="same-me"><b>是我，我換了手機</b><span>接回我之前的個人答案</span></button>
+          <button type="button" id="same-other"><b>不是我，是另一位同名的人</b><span>請改名分辨，例如「${E(hit.name)}（台中）」</span></button>
+          <p class="muted">小組題是全組共用，同名沒關係；但個人題是照名字存的，選錯了答案會混在一起。</p>
+        </section>` : '';
+      submit.disabled = !state.name.trim() || !!hit;
+      const me = document.querySelector('#same-me');
+      if (me) me.onclick = () => { state.sameNameOk = true; paint(); };
+      const other = document.querySelector('#same-other');
+      if (other) other.onclick = () => { input.focus(); input.select(); };
+    };
+    input.addEventListener('input', () => { state.name = input.value; state.sameNameOk = false; paint(); });
+    document.querySelector('#join-back').onclick = () => { state.step = 'group'; renderGroup(); };
+    document.querySelector('#join-name-form').onsubmit = async (e) => {
+      e.preventDefault();
+      if (S.busy || submit.disabled) return;
+      const author = state.name.trim();
+      if (!author) { notify('請填寫姓名。'); return; }
+      S.busy = true;
+      submit.disabled = true;
+      try {
+        // 送出當下再查一次：從打開畫面到按下送出之間，講師可能剛建立或刪除了組別。
+        const fresh = await listGroups(state.code);
+        if (!fresh) throw Error('找不到這個加入代碼，請確認講師提供的代碼。');
+        state.info = { code: state.code, ...fresh };
+        if (!fresh.allowStudentGroupNames && !fresh.groups.length) { renderJoinWaiting(state.code, fresh.courseName); return; }
+        let target = state.choice;
+        if (target && target.gid && !fresh.groups.some((x) => x.gid === target.gid)) {
+          throw Error('這一組剛剛被講師刪除或合併了，請回上一步重新選擇。');
+        }
+        if (target && target.name) {
+          const hit = fresh.groups.find((x) => x.nameKey === normalizeGroupName(target.name));
+          if (hit) target = { gid: hit.gid };
+          else if (!fresh.allowStudentGroupNames) throw Error('這場課程的組別由講師預先建立，請回上一步從清單中選擇。');
+        }
+        await finishJoin(state.code, target, author, fresh, chosenName());
+      } catch (err) {
+        notify(err.message);
+        submit.disabled = false;
+      } finally { S.busy = false; }
+    };
+    paint();
+    if (!state.name) input.focus();
+  }
+
+  renderCode();
 }
 
 export function renderTeacherEntry(prefill = {}) {

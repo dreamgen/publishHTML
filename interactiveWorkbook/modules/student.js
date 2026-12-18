@@ -1,12 +1,15 @@
 import {
-  S, myGroup, fieldsOf, currentEx, exNumber, firstQid,
+  S, myGroup, fieldsOf, currentEx, exNumber, firstQid, answerSource, isPersonQ, myPid,
 } from './state.js';
 import { E, exLabel, notify } from './util.js';
 import {
   shell, tabs, bindTabs, identityBar, bindIdentityBar, noQuestionsNotice, archiveWindow,
 } from './ui.js';
 import { validateAnswer } from './schema.js';
-import { saveAnswer, archivesFor } from './data.js';
+import {
+  saveAnswer, savePersonAnswer, archivesFor, respondents, respondentId,
+} from './data.js';
+import { chartSpecs, computeChart, chartCard } from './stats.js';
 import { markActivity, markEntered } from './live.js';
 import {
   canEdit, myEditLock, editLockBanner, mountEditLock, unmountEditLock,
@@ -22,6 +25,24 @@ import {
 // ──────────────────────────────────────────────────────────────────────────────
 // 8. 學員作答畫面
 // ──────────────────────────────────────────────────────────────────────────────
+
+/**
+ * 小組題 vs. 個人題的三個差別，集中在這裡：
+ * - 能不能編輯：小組題要有組內編輯權；個人題每台裝置都能填（答案是自己的）。
+ * - live 標記的 key：小組題用 gid；個人題用 `<gid>~<pid>`，投影的狀態點才對得到人。
+ * - 答案來源：answerSource(qid)（state.js）。
+ */
+export function canEditHere() {
+  if (!S.session || !S.session.gid) return false;
+  return isPersonQ(S.qid) || canEdit(S.session.gid);
+}
+
+function liveId() {
+  return isPersonQ(S.qid) ? respondentId(S.session.gid, myPid()) : S.session.gid;
+}
+
+/** 交出後看全班結果時，「修改我的答案」切回作答表單的那一題（換題就回到結果） */
+let editingAfterSubmit = null;
 export function applyDefaults() {
   fieldsOf(S.qid).forEach((f) => {
     if (f.type === 'checkbox' && !Array.isArray(S.draft[f.key])) S.draft[f.key] = [];
@@ -106,7 +127,7 @@ async function onImagePicked(input) {
   const file = input.files && input.files[0];
   input.value = ''; // 同一個檔案再選一次也要觸發 change
   if (!file || !S.session || !S.session.gid) return;
-  if (!canEdit(S.session.gid) || S.course.locks[S.qid]) {
+  if (!canEditHere() || S.course.locks[S.qid]) {
     notify('你目前沒有編輯權（或這一題已關閉），沒辦法上傳圖片。');
     return;
   }
@@ -115,7 +136,7 @@ async function onImagePicked(input) {
   const slot = imgSlot(qid, key);
   if (uploadState.has(slot)) return;
   touchMine();
-  markActivity(code, gid, qid, key);
+  markActivity(code, liveId(), qid, key);
   uploadState.set(slot, '壓縮中…');
   renderStudent();
   try {
@@ -240,10 +261,10 @@ export function renderField(f) {
  * 封存只有該組自己看得到，也不進匯出檔——這一點要寫在畫面上，避免學員以為講師已經收到。
  */
 export function archiveNotice() {
-  const group = myGroup();
-  const records = archivesFor(group, S.qid);
+  const records = archivesFor(answerSource(S.qid), S.qid);
   if (!records.length) return '';
-  return `<div class="notice archive-notice"><b>這一題有 ${records.length} 筆封存內容。</b>這是過去保留下來的答案，只有你們這一組看得到，不會出現在講師的匯出檔裡。需要的話可以複製回目前的作答欄位。<div class="toolbar"><button type="button" id="open-archives">看封存內容</button></div></div>`;
+  const who = isPersonQ(S.qid) ? '只有你自己' : '只有你們這一組';
+  return `<div class="notice archive-notice"><b>這一題有 ${records.length} 筆封存內容。</b>這是過去保留下來的答案，${who}看得到，不會出現在講師的匯出檔裡。需要的話可以複製回目前的作答欄位。<div class="toolbar"><button type="button" id="open-archives">看封存內容</button></div></div>`;
 }
 
 export function bindArchiveNotice() {
@@ -251,8 +272,7 @@ export function bindArchiveNotice() {
   if (!button) return;
   button.onclick = () => {
     const exDef = currentEx();
-    const group = myGroup();
-    const records = archivesFor(group, S.qid).map((rec) => {
+    const records = archivesFor(answerSource(S.qid), S.qid).map((rec) => {
       let parsed = {};
       try { parsed = JSON.parse(rec.json) || {}; } catch { parsed = {}; }
       return {
@@ -330,6 +350,89 @@ function bindTabTouch() {
   });
 }
 
+// ── 作答進度：必填（或有數量條件）的欄位填了幾個 ───────────────────────────
+const strOf = (v) => String(v ?? '').trim();
+
+function fieldDone(f, v) {
+  if (f.type === 'checkbox') return Array.isArray(v) && v.length >= Math.max(1, f.minSelect || 0);
+  if (f.type === 'list') return Array.isArray(v) && v.filter((x) => strOf(x)).length >= Math.max(1, f.minItems || 0);
+  if (f.type === 'table') {
+    return Array.isArray(v) && v.filter((r) => r && Object.values(r).some((x) => strOf(x))).length >= Math.max(1, f.minRows || 0);
+  }
+  return !!strOf(v);
+}
+
+/** { done, total }：total 是必填或有最少數量條件的欄位數 */
+export function requiredProgress(exDef, draft) {
+  const need = (exDef.fields || []).filter((f) => f.required || f.minSelect || f.minItems || f.minRows);
+  return { done: need.filter((f) => fieldDone(f, (draft || {})[f.key])).length, total: need.length };
+}
+
+function progressHTML(exDef) {
+  const { done, total } = requiredProgress(exDef, S.draft);
+  if (!total) return '';
+  const left = total - done;
+  return `<div class="req-progress" id="req-progress" data-left="${left}">
+      <div class="req-progress-row"><span>必填 <b id="req-done">${done}</b> / ${total}</span><span class="req-left" id="req-left">${left ? `還差 ${left} 題` : '必填都完成了'}</span></div>
+      <div class="req-bar"><span id="req-fill" style="width:${((done / total) * 100).toFixed(1)}%"></span></div>
+    </div>`;
+}
+
+/** 輸入時只更新進度條，不重畫整頁（避免輸入框失去焦點） */
+function paintProgress() {
+  const box = document.querySelector('#req-progress');
+  const exDef = currentEx();
+  if (!box || !exDef) return;
+  const { done, total } = requiredProgress(exDef, S.draft);
+  const left = total - done;
+  box.dataset.left = String(left);
+  const d = box.querySelector('#req-done');
+  const l = box.querySelector('#req-left');
+  const fill = box.querySelector('#req-fill');
+  if (d) d.textContent = String(done);
+  if (l) l.textContent = left ? `還差 ${left} 題` : '必填都完成了';
+  if (fill) fill.style.width = `${total ? ((done / total) * 100).toFixed(1) : 0}%`;
+}
+
+/** 題目頂端：這題是小組一起答，還是每個人自己答 */
+function modeBanner(exDef) {
+  if (exDef.answerMode === 'person') {
+    return `<div class="mode-banner is-person" role="note"><span class="mode-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.5 3-6 7-6s7 2.5 7 6"/></svg></span><span><b>每人各自作答</b>這題是你自己的答案，組員看不到，也不用等別人。</span></div>`;
+  }
+  const mine = canEdit(S.session.gid);
+  return `<div class="mode-banner is-group" role="note"><span class="mode-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 19c0-3 3-5 6-5s6 2 6 5M15 14.5c3 0 6 1.5 6 4.5"/></svg></span><span><b>小組一起作答</b>${
+    mine ? '全組共用一份答案，你是本組的填寫者。' : '全組共用一份答案，同時只有一台手機能填寫。'}</span></div>`;
+}
+
+/** 交出後看全班結果（題目設了 showResults）：同一套統計圖，自己的選項標成橘色 */
+function resultsView(exDef, src) {
+  const qid = exDef.qid;
+  const list = respondents(S.course, qid);
+  const person = exDef.answerMode === 'person';
+  const unit = person ? '人' : '組';
+  const done = list.filter(([, r]) => r.complete && r.complete[qid]).length;
+  const specs = chartSpecs(exDef);
+  const mine = src.answers[qid] || {};
+  const when = src.updated[qid] ? new Date(src.updated[qid]).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' }) : '';
+  const charts = specs.map((spec) => chartCard(spec, computeChart(spec, list, qid, unit), { mine, maxWall: 12 })).join('');
+  return `<div class="submitted-banner" role="status"><span class="submitted-icon" aria-hidden="true">✓</span><span><b>已交出${when ? `・${E(when)}` : ''}</b>要改還是可以改，改完記得再交一次。</span></div>
+    <div class="results-head"><h2>全班結果</h2><span class="muted">${done} / ${list.length} ${unit}已交・即時更新</span></div>
+    <div class="results-list">${charts || '<p class="muted">這一題沒有可以統計的欄位。</p>'}</div>`;
+}
+
+/** 一題都還沒開放時的等待畫面：確認自己進對地方、看到同組的人 */
+function waitingCard(group) {
+  const names = Object.values(group.people || {}).map((p) => p.name).filter(Boolean);
+  const me = (S.session && S.session.author) || '';
+  return `<section class="card join-waiting">
+      <div class="join-waiting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+      <h1>你已經進來了</h1>
+      <p>講師還沒開放題目。開放之後畫面會自動跳過去，不用重新整理。</p>
+      <div class="join-waiting-members"><b>${E(group.name)}</b>${names.length ? `<ul>${names.map((n) => `<li>${E(n)}${n === me ? '<span class="muted">（你）</span>' : ''}</li>`).join('')}</ul>` : ''}</div>
+      <p class="muted">可以先按上方的「小組記事本」和組員討論。</p>
+    </section>`;
+}
+
 export function renderStudent() {
   const group = myGroup();
   if (!group) return;
@@ -352,11 +455,26 @@ export function renderStudent() {
     return;
   }
   const n = exNumber(S.qid);
+  const person = isPersonQ(S.qid);
+  // 編輯權是小組題的事：個人題不顯示橫幅（但不交出編輯權，切回小組題時仍是自己）
+  const lockBanner = person ? '' : editLockBanner(S.session.gid);
+  const mountLock = () => {
+    if (person) unmountEditLock();
+    else mountEditLock(S.session.code, S.session.gid, { onChange: handleEditLockChange });
+  };
+  // 剛加入、講師一題都還沒開放：給一個「你已經進來了」的等待畫面，不要一進來就看到「練習一尚未開放」
+  if (!S.dirty && !S.course.exercises.some((e) => !S.course.locks[e.qid])) {
+    unmountEditLock();
+    shell(`${identityBar()}${waitingCard(group)}`);
+    bindIdentityBar();
+    bindLeaveRelease();
+    return;
+  }
   if (S.course.locks[S.qid]) {
     // 鎖是**整組共用、不綁題目**，所以未開放畫面也要留著編輯權橫幅：
     // 講師關掉這一題時，持有者才還能主動交出、同組其他人才看得到狀態。
     // 橫幅拿掉的話，課程只有一題時這段空窗會整堂課存在，同組只能等閒置 5 分鐘。
-    shell(`${editLockBanner(S.session.gid)}${identityBar()}${tabs()}<section class="card waiting">
+    shell(`${lockBanner}${identityBar()}${tabs()}<section class="card waiting">
       <div class="eyebrow">依課程進度開放</div><h1>${exLabel(n)}尚未開放</h1>
       <p>請等候講師開放，再進入本題作答。</p><p>其他已開放的練習，可從上方按鈕進入。</p>
       ${S.dirty ? '<div class="notice warn">本題未儲存的修改暫留在此頁；請勿重新整理或離開，待講師重新開放後儲存。</div>' : ''}
@@ -367,19 +485,43 @@ export function renderStudent() {
     bindArchiveNotice();
     bindLeaveRelease();
     bindTabTouch();
-    mountEditLock(S.session.code, S.session.gid, { onChange: handleEditLockChange });
+    mountLock();
     return;
   }
   // 「已進入」標記：規劃文件的判準是「進入即視為正在作答，不論有沒有輸入」，
   // 所以寫在這裡（真的看到作答畫面）而不是在欄位 focus 時。同一組同一題只會寫一次（live.js 自己去重）。
-  markEntered(S.session.code, S.session.gid, S.qid);
-  const editable = canEdit(S.session.gid);
-  shell(`${editLockBanner(S.session.gid)}${identityBar()}${tabs()}
+  markEntered(S.session.code, liveId(), S.qid);
+  const src = answerSource(S.qid);
+  if (editingAfterSubmit && editingAfterSubmit !== S.qid) editingAfterSubmit = null;
+  const showResults = exDef.showResults && src.complete[S.qid] && !S.dirty && editingAfterSubmit !== S.qid;
+  const head = `<span class="badge">${exLabel(n)}${exDef.time ? ' · ' + E(exDef.time) : ''}</span>
+      <h1>${E(exDef.title)}</h1>`;
+  if (showResults) {
+    shell(`${lockBanner}${identityBar()}${tabs()}
+      <div class="card results-card">${head}${resultsView(exDef, src)}</div>
+      <div class="savebar savebar-results">
+        <button id="edit-again">修改我的答案</button>
+        ${nextQid() ? '<button class="primary" id="next-q">下一題 →</button>' : ''}
+      </div>`);
+    bindTabs();
+    bindIdentityBar();
+    bindLeaveRelease();
+    bindTabTouch();
+    mountLock();
+    document.querySelector('#edit-again').onclick = () => { editingAfterSubmit = S.qid; renderStudent(); };
+    const next = document.querySelector('#next-q');
+    if (next) next.onclick = () => goToQuestion(nextQid());
+    return;
+  }
+  const editable = canEditHere();
+  const savedAt = src.updated[S.qid] ? new Date(src.updated[S.qid]).toLocaleString('zh-TW') : '';
+  shell(`${lockBanner}${identityBar()}${tabs()}
     <div class="card">
-      <span class="badge">${exLabel(n)}${exDef.time ? ' · ' + E(exDef.time) : ''}</span>
-      <h1>${E(exDef.title)}</h1>
+      ${head}
+      ${modeBanner(exDef)}
       ${exDef.goal ? `<p>${E(exDef.goal)}</p>` : ''}
       ${archiveNotice()}
+      ${progressHTML(exDef)}
       <fieldset id="fields"${editable ? '' : ' disabled'} style="border:0;padding:0;margin:0;min-width:0">
         ${exDef.notice ? `<div class="notice">${E(exDef.notice)}</div>` : ''}
         ${renderReference(exDef.reference)}
@@ -387,12 +529,11 @@ export function renderStudent() {
       </fieldset>
     </div>
     <div class="savebar">
-      <span id="save-state">${S.dirty ? '尚未儲存' : (group.updated[S.qid] ? '已儲存 ' + new Date(group.updated[S.qid]).toLocaleString('zh-TW') : '尚未作答')}${
-    group.complete[S.qid] ? ' · 已完成' : ''
-  }</span>
-      <button id="reload">重新載入本題</button>
-      <button id="save"${editable ? '' : ' disabled'}>儲存草稿</button>
-      <button class="primary" id="complete"${editable ? '' : ' disabled'}>標記完成並儲存</button>
+      <div class="savebar-status"><span id="save-state">${S.dirty ? '尚未儲存' : (savedAt ? '已儲存 ' + savedAt : '尚未作答')}${
+    src.complete[S.qid] ? ' · 已完成' : ''
+  }・不會自動儲存</span><button id="reload" class="link">重新載入本題</button></div>
+      <button id="save"${editable ? '' : ' disabled'}>存草稿</button>
+      <button class="primary" id="complete"${editable ? '' : ' disabled'}>${person ? '交出我的答案' : '完成並交出'}</button>
     </div>`);
   bindTabs();
   bindIdentityBar();
@@ -400,7 +541,7 @@ export function renderStudent() {
   bindFieldEvents();
   bindLeaveRelease();
   bindTabTouch();
-  mountEditLock(S.session.code, S.session.gid, { onChange: handleEditLockChange });
+  mountLock();
   document.querySelector('#save').onclick = () => saveDraft(false);
   document.querySelector('#complete').onclick = () => saveDraft(true);
   document.querySelector('#reload').onclick = async () => {
@@ -410,14 +551,34 @@ export function renderStudent() {
     }))) return;
     // 提示窗開著的期間可能已經離開本組（或組別被講師刪除）。
     if (!S.session || S.session.role !== 'student') return;
-    const g = myGroup();
-    if (!g) return;
+    if (!myGroup()) return;
+    const g = answerSource(S.qid);
     S.draft = structuredClone(g.answers[S.qid] || {});
     S.revision = g.revision[S.qid] || 0;
     S.dirty = false;
     applyDefaults();
     renderStudent();
   };
+}
+
+/** 下一個已開放的題目（看完結果按「下一題」用） */
+function nextQid() {
+  const list = S.course.exercises;
+  const i = list.findIndex((e) => e.qid === S.qid);
+  const next = list.slice(i + 1).find((e) => !S.course.locks[e.qid]);
+  return next ? next.qid : null;
+}
+
+function goToQuestion(qid) {
+  if (!qid || !S.course.byQid[qid]) return;
+  S.qid = qid;
+  S.dirty = false;
+  const g = answerSource(qid);
+  S.draft = structuredClone(g.answers[qid] || {});
+  S.revision = g.revision[qid] || 0;
+  applyDefaults();
+  renderStudent();
+  window.scrollTo(0, 0);
 }
 
 export function bindFieldEvents() {
@@ -473,8 +634,8 @@ export function bindFieldEvents() {
 function bindActivityMarks() {
   if (!S.session || !S.session.gid) return;
   const mark = (key) => {
-    if (!key || !canEdit(S.session.gid)) return;
-    markActivity(S.session.code, S.session.gid, S.qid, key);
+    if (!key || !canEditHere()) return;
+    markActivity(S.session.code, liveId(), S.qid, key);
   };
   [
     ['[data-field]', 'field'],
@@ -499,7 +660,8 @@ export function markDirty() {
   // 欄位輸入、新增／移除清單列或表格列，全部都會先走到這裡，所以閒置歸零放這裡一次就夠。
   touchMine();
   const el = document.querySelector('#save-state');
-  if (el) el.textContent = '尚未儲存，請按儲存草稿';
+  if (el) el.textContent = '尚未儲存，請按「存草稿」';
+  paintProgress();
 }
 
 /**
@@ -516,8 +678,7 @@ function cleanupImagesAfterSave(qid, previousIds, cleaned) {
     if (nowIds.has(p.imgId)) pendingUploads.delete(imgSlot(p.qid, p.key));
     else dropPending(p);
   });
-  const group = myGroup();
-  const archived = Object.values((group && group.archives) || {}).map((rec) => String(rec.json || ''));
+  const archived = Object.values(answerSource(qid).archives || {}).map((rec) => String(rec.json || ''));
   previousIds.forEach((id) => {
     if (nowIds.has(id)) return;
     if (archived.some((json) => json.includes(id))) return;
@@ -528,7 +689,7 @@ function cleanupImagesAfterSave(qid, previousIds, cleaned) {
 export async function saveDraft(complete) {
   if (S.busy || S.course.locks[S.qid]) return;
   // 唯讀狀態直接擋下，不送出任何寫入，並且講清楚為什麼與怎麼辦。
-  if (!canEdit(S.session.gid)) {
+  if (!canEditHere()) {
     const info = myEditLock(S.session.gid);
     notify(info.exists
       ? `本組目前由${info.holderName ? `「${info.holderName}」` : '同組的另一台裝置'}填寫，你的畫面是唯讀的，沒辦法儲存。要換你填請按畫面上方的「接手編輯」，或請對方按「交出編輯權」。`
@@ -546,26 +707,30 @@ export async function saveDraft(complete) {
   try {
     const cleaned = validateAnswer(currentEx(), S.draft, complete);
     const group = myGroup();
+    const person = isPersonQ(S.qid);
     // 存檔成功後要比對：原本已存的答案裡有哪些圖被換掉／移除了（見下方清理）。
     const savedQid = S.qid;
-    const previousIds = imageIdsIn(group.answers[savedQid] || {});
+    const previousIds = imageIdsIn(answerSource(savedQid).answers[savedQid] || {});
     // 記下「這次是誰存的」：同組多人輪流操作時，講師匯出才看得出最後由誰送出。
     const savedBy = (S.session && S.session.author) || group.author;
-    const newRevision = await saveAnswer(S.session.code, S.session.gid, S.qid, cleaned, S.revision, complete, savedBy);
+    const newRevision = person
+      ? await savePersonAnswer(S.session.code, S.session.gid, myPid(), S.qid, cleaned, S.revision, complete, savedBy)
+      : await saveAnswer(S.session.code, S.session.gid, S.qid, cleaned, S.revision, complete, savedBy);
     S.revision = newRevision;
     cleanupImagesAfterSave(savedQid, previousIds, cleaned);
     S.draft = structuredClone(cleaned);
     applyDefaults();
     S.dirty = false;
     S.lastStudentSignature = '';
-    notify(complete ? '已完成並交給講師。' : '草稿已儲存。');
+    if (complete && editingAfterSubmit === savedQid) editingAfterSubmit = null;
+    notify(complete ? (person ? '已交出你的答案。' : '已完成並交給講師。') : '草稿已儲存。');
     renderStudent();
   } catch (e) {
     notify(e.message);
   } finally {
     S.busy = false;
     // 存檔期間可能剛好被接手，所以不是無條件解除停用，而是回到「現在到底能不能編輯」的狀態。
-    const stillEditable = canEdit(S.session.gid);
+    const stillEditable = !!S.session && canEditHere();
     if (fields) fields.disabled = !stillEditable;
     if (saveBtn) saveBtn.disabled = !stillEditable;
     if (completeBtn) completeBtn.disabled = !stillEditable;

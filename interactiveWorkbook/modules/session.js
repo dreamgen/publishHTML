@@ -1,6 +1,6 @@
 import { closeNotebook, refreshNotebook } from './notebook-panel.js';
 import {
-  S, myGroup, exNumber, firstQid,
+  S, myGroup, exNumber, firstQid, answerSource, myPid,
 } from './state.js';
 import { saveSession, clearSession } from './storage.js';
 import { shell } from './ui.js';
@@ -95,13 +95,24 @@ export function applySnapshot(raw) {
   // 以 qid 集合與各題 revision 當簽章：只要這些沒變，畫面就沒有重畫的必要。
   // 組名與封存筆數也放進來：講師改名或合併小組（兩者皆保留）時不會動到 revision，
   // 但身分列與封存提示都要跟著更新，否則學員要切換題目才看得到。
+  // 個人題的答案來源是「我」（answerSource），所以簽章依題目各自取來源；
+  // 組員名單也放進來：交出後看全班結果、身分列的組員人數都要跟著更新。
+  const resultsSig = S.course.exercises.filter((e2) => e2.showResults)
+    .map((e2) => Object.values(S.course.groups).map((g) => [
+      Object.values(g.people || {}).map((p) => p.revision[e2.qid] || 0).join('.'), g.revision[e2.qid] || 0,
+    ]));
   const signature = JSON.stringify([
     group.name,
+    myPid(),
     Object.keys(group.archives || {}).length,
-    S.course.exercises.map((e2) => [
+    Object.keys(group.people || {}).length,
+    S.course.exercises.map((e2) => {
+      const src = answerSource(e2.qid);
       // e2.rev：講師修改題目或用 JSON 更新題目（欄位變了、標題沒變）時也要重畫
-      e2.qid, e2.title, e2.rev || 0, !!S.course.locks[e2.qid], group.revision[e2.qid] || 0, !!group.complete[e2.qid],
-    ]),
+      return [e2.qid, e2.title, e2.rev || 0, e2.answerMode || '', !!S.course.locks[e2.qid], src.revision[e2.qid] || 0,
+        !!src.complete[e2.qid], Object.keys(src.archives || {}).length];
+    }),
+    resultsSig,
   ]);
   if (signature === S.lastStudentSignature && !structural) return;
   S.lastStudentSignature = signature;
@@ -111,9 +122,10 @@ export function applySnapshot(raw) {
       : '講師調整了題目。');
   }
 
-  const remoteRevision = group.revision[S.qid] || 0;
+  const src = answerSource(S.qid);
+  const remoteRevision = src.revision[S.qid] || 0;
   if (!S.dirty && (remoteRevision !== S.revision || structural)) {
-    S.draft = structuredClone(group.answers[S.qid] || {});
+    S.draft = structuredClone(src.answers[S.qid] || {});
     S.revision = remoteRevision;
     applyDefaults();
   }

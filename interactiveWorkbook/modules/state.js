@@ -1,3 +1,5 @@
+import { personKey } from './schema.js';
+
 // ──────────────────────────────────────────────────────────────────────────────
 // 5. 畫面狀態
 // ──────────────────────────────────────────────────────────────────────────────
@@ -28,6 +30,8 @@ export const S = {
   projScale: 1.2,   // 投影字級倍率；1.2 讓簡潔投影的 24px 基準達到 28px 門檻（見 projection.js）
   projField: null,
   projGroups: [],
+  projChart: null,     // 統計模式目前投影哪一張圖（stats.js 的 spec.id）
+  projStatsView: 'all', // 統計模式：'all' 全班｜'group' 依小組（只有個人題有）
   projTheme: 'dark',  // 投影底色 'dark'|'light'，存 localStorage（見 projection.js）
   teacherMode: null,  // 講師控制台：'prep' 課前準備｜'live' 上課中；null 表示依題目數自動決定
   prepTab: 'q',       // 課前準備的分頁：'q' 題目｜'g' 小組｜'d' 匯入／匯出｜'s' 課程設定
@@ -48,3 +52,30 @@ export const fieldsOf = (qid) => (((S.course && S.course.byQid[qid]) || {}).fiel
 
 /** 第一個已開放（active）題目的 qid，沒有題目時為 null */
 export const firstQid = () => ((S.course && S.course.exercises.length) ? S.course.exercises[0].qid : null);
+
+// ──────────────────────────────────────────────────────────────────────────────
+// 個人題（answerMode: 'person'）
+// 學員端讀寫答案前一律先問 answerSource(qid)：小組題回傳小組本身，個人題回傳「我」在組裡的那一筆。
+// 兩者都有 answers／complete／updated／revision／archives，畫面程式不必分兩套。
+// ──────────────────────────────────────────────────────────────────────────────
+const EMPTY_SOURCE = Object.freeze({
+  answers: {}, complete: {}, updated: {}, revision: {}, archives: {},
+});
+
+/** 這一題是不是「每人各自作答」 */
+export const isPersonQ = (qid) => !!(S.course && S.course.byQid[qid] && S.course.byQid[qid].answerMode === 'person');
+
+/** 這台裝置的作答者 pid：加入時算好存在 session；舊的 session 沒有就由姓名現算（同一套規則） */
+export const myPid = () => (S.session ? (S.session.pid || personKey(S.session.author || '')) : '');
+
+export const myPerson = () => {
+  const g = myGroup();
+  const pid = myPid();
+  return (g && pid && g.people && g.people[pid]) || null;
+};
+
+/** 某一題的答案來源（學員端） */
+export const answerSource = (qid) => {
+  if (isPersonQ(qid)) return myPerson() || EMPTY_SOURCE;
+  return myGroup() || EMPTY_SOURCE;
+};

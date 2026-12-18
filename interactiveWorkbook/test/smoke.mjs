@@ -166,6 +166,44 @@ function attachErrorCollectors(page, bucket, label) {
   });
 }
 
+/**
+ * 學員加入流程（三步：代碼 → 小組 → 姓名）。
+ * groupName 存在就點那一張卡片；找不到且允許自訂時，走「新增一個小組」。
+ * expectSameName：預期組裡已有同名的人，先確認提示出現、送出鈕被擋，再按「是我，我換了手機」。
+ */
+async function joinFlow(page, { code, courseName, groupName, name, expectSameName = false }) {
+  await page.locator('#in-code').waitFor({ timeout: 15000 });
+  await page.locator('#in-code').fill(code);
+  await waitForText(page, '#course-hint', courseName);
+  await page.locator('#join-next:not([disabled])').click();
+  const card = page.locator('[data-pick-group]', { hasText: groupName });
+  await page.locator('#join-groups').waitFor({ timeout: 8000 });
+  if (await card.count()) await card.first().click();
+  else {
+    await page.locator('#join-new').click();
+    await page.locator('#in-group').fill(groupName);
+  }
+  await waitForText(page, '#join-next', groupName);
+  await page.locator('#join-next').click();
+  await page.locator('#in-name').fill(name);
+  if (expectSameName) {
+    await page.locator('#same-name .join-same').waitFor({ timeout: 5000 });
+    if (!(await page.locator('#join-submit').isDisabled())) throw Error('組裡已有同名的人，送出鈕卻沒有被擋下。');
+    await page.locator('#same-me').click();
+  }
+  await page.locator('#join-submit:not([disabled])').click();
+  await page.locator('.identity').waitFor({ timeout: 10000 });
+  await waitForText(page, '.identity', name);
+}
+
+/** 在頁面裡直接呼叫資料層（測試佈置用）：與 App 用的是同一份模組實例（含假 RTDB） */
+async function callData(page, fn, ...args) {
+  return page.evaluate(async ([name, a]) => {
+    const m = await import('./modules/data.js');
+    return m[name](...a);
+  }, [fn, args]);
+}
+
 // 涵蓋 text/textarea/number/date/radio/checkbox/list/table 八種欄位型別的最小題本
 const QUESTIONS = {
   exercises: [
@@ -283,17 +321,11 @@ async function main() {
       trackNativeDialogs(studentPage, errors, 'student');
 
       await studentPage.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
-      await studentPage.locator('#in-code').waitFor({ timeout: 15000 });
-      await studentPage.locator('#in-code').fill(courseCode);
-      await studentPage.locator('#in-code').press('Tab'); // 觸發 change/blur 查詢課程名稱
-      await waitForText(studentPage, '#course-hint', courseName);
-      // 組別欄位有兩種樣子：講師預先命名時是下拉選單，允許學員自訂時是自由輸入。
-      const sel = studentPage.locator('#in-group-select');
-      if (await sel.count()) await sel.selectOption({ label: '測試組' });
-      else await studentPage.locator('#in-group').fill('測試組');
-      await studentPage.locator('#in-name').fill('小美');
-      await studentPage.locator('#join-form button.primary').click();
+      await joinFlow(studentPage, {
+        code: courseCode, courseName, groupName: '測試組', name: '小美',
+      });
       await waitForText(studentPage, 'main', '全欄位型別測試');
+      if (!(await studentPage.locator('.mode-banner.is-group').count())) throw Error('小組題頂端沒有「小組一起作答」標示。');
       await waitForText(studentPage, '.identity', '測試組');
       await waitForText(studentPage, '.identity', '小美');
     });
@@ -1132,6 +1164,111 @@ async function main() {
         .catch(() => { throw Error('投影視窗的全覽模式沒有載入出圖片。'); });
       return `${info1}；第三張 ${rec3.w}×${rec3.h}、${Math.round(rec3.data.length / 1024)}KB；未儲存的換圖立即刪、儲存後舊圖刪；全覽／單題縮圖與放大正常；投影視窗載得出圖片；匯出不含圖片`;
     });
+
+    // ── S18 個人題、統計圖與同名加入 ─────────────────────────────────────────
+    // 同一門課混用小組題與個人題：個人題答案存在 people/<pid>，同組兩人各自作答、互不鎖；
+    // 交出後看全班結果；講師投影「統計」模式出圖；同名加入要先問清楚，選「是我」接回自己的答案。
+    let secondCtx;
+    let thirdCtx;
+    await step('S18 個人題與統計', async () => {
+      const PERSON_Q = {
+        title: '個人投票：最想學的段落',
+        answerMode: 'person',
+        showResults: true,
+        scaleTitle: '目前的程度',
+        fields: [
+          { key: 'lv_a', label: '音檔', type: 'radio', required: true, chart: 'scale', options: ['0 沒聽過', '1 聽過', '2 做過', '3 能教'] },
+          { key: 'lv_b', label: '字幕', type: 'radio', required: true, chart: 'scale', options: ['0 沒聽過', '1 聽過', '2 做過', '3 能教'] },
+          { key: 'want', label: '最想學哪兩段', type: 'checkbox', required: true, options: ['字幕', '產圖', '動畫', '完整做一支'], minSelect: 1, maxSelect: 2 },
+        ],
+      };
+      const qid = await callData(teacherPage, 'addExercise', courseCode, PERSON_Q);
+      await callData(teacherPage, 'setLock', courseCode, qid, false);
+
+      // 學員一（小美）：切到個人題，看得到「每人各自作答」，作答並交出
+      const tab = studentPage.locator(`.tabs [data-qid="${qid}"]`);
+      await tab.waitFor({ timeout: 8000 });
+      await tab.click();
+      await studentPage.locator('.mode-banner.is-person').waitFor({ timeout: 5000 });
+      if (await studentPage.locator('#editlock-banner').count()) throw Error('個人題不該顯示組內編輯權橫幅。');
+      await studentPage.locator('input[data-radio="lv_a"][value="2 做過"]').check();
+      await studentPage.locator('input[data-radio="lv_b"][value="0 沒聽過"]').check();
+      await studentPage.locator('[data-checkbox="want"][data-idx="0"]').check();
+      await waitForText(studentPage, '#req-progress', '必填都完成了');
+      await studentPage.locator('#complete').click();
+      await waitForText(studentPage, '#message', '已交出你的答案');
+      await waitForText(studentPage, '.results-head', '全班結果');
+      if (!(await studentPage.locator('.results-list .st-card').count())) throw Error('交出後沒有出現全班結果的統計圖。');
+      if (!(await studentPage.locator('.results-list .st-row.is-mine').count())) throw Error('全班結果沒有標出自己的選項。');
+
+      // 學員二（小明）：另一台裝置加入同一組，不需要編輯權就能填個人題
+      secondCtx = await browser.newContext();
+      await stubExternal(secondCtx);
+      await installAskAutoAccept(secondCtx);
+      const second = await secondCtx.newPage();
+      attachErrorCollectors(second, errors, 'student2');
+      trackNativeDialogs(second, errors, 'student2');
+      await second.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
+      await joinFlow(second, {
+        code: courseCode, courseName, groupName: '測試組', name: '小明',
+      });
+      await second.locator(`.tabs [data-qid="${qid}"]`).click();
+      await second.locator('.mode-banner.is-person').waitFor({ timeout: 5000 });
+      if (await second.locator('#fields[disabled]').count()) throw Error('個人題被組內編輯權鎖成唯讀了。');
+      await second.locator('input[data-radio="lv_a"][value="0 沒聽過"]').check();
+      await second.locator('input[data-radio="lv_b"][value="1 聽過"]').check();
+      await second.locator('[data-checkbox="want"][data-idx="0"]').check();
+      await second.locator('[data-checkbox="want"][data-idx="3"]').check();
+      await second.locator('#complete').click();
+      await waitForText(second, '.results-head', '2 / 2 人已交');
+
+      // 資料：兩個人各一份，小組本身在這一題沒有答案
+      const raw = await callData(teacherPage, 'fetchCourse', courseCode);
+      const group = Object.values(raw.groups).find((g) => g.name === '測試組');
+      const people = Object.values(group.people || {});
+      const answered = people.filter((p) => p.answers && p.answers[qid]);
+      if (answered.length !== 2) throw Error(`個人答案應有 2 份，實際 ${answered.length} 份。`);
+      if (group.answers && group.answers[qid]) throw Error('個人題的答案被寫到小組底下了。');
+
+      // 講師：控制台顯示人數，投影「統計」模式出圖
+      await teacherMode(teacherPage, 'live');
+      await teacherPage.locator(`[data-select-ex="${qid}"]`).click();
+      await waitForText(teacherPage, '.summary-cards', '2 人');
+      await teacherPage.locator('[data-proj-mode="stats"]').click();
+      await waitForText(teacherPage, '#proj-area', '最多人還在');
+      await teacherPage.locator('[data-proj-chart^="rank-"]').click();
+      await waitForText(teacherPage, '#proj-area', '最多人選「字幕」：2 票');
+      await teacherPage.locator('[data-proj-chart^="scale-"]').click();
+      await teacherPage.locator('[data-proj-stats-view="group"]').click();
+      await teacherPage.locator('#proj-area .st-heat-table').waitFor({ timeout: 5000 });
+
+      // 同名加入：第三台裝置也叫「小美」，要先問清楚；選「是我」後接回小美的個人答案
+      thirdCtx = await browser.newContext();
+      await stubExternal(thirdCtx);
+      await installAskAutoAccept(thirdCtx);
+      const third = await thirdCtx.newPage();
+      attachErrorCollectors(third, errors, 'student3');
+      trackNativeDialogs(third, errors, 'student3');
+      await third.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
+      await joinFlow(third, {
+        code: courseCode, courseName, groupName: '測試組', name: '小美', expectSameName: true,
+      });
+      await third.locator(`.tabs [data-qid="${qid}"]`).click();
+      await waitForText(third, '.results-head', '全班結果');
+      const after = await callData(teacherPage, 'fetchCourse', courseCode);
+      const n = Object.keys(Object.values(after.groups).find((g) => g.name === '測試組').people || {}).length;
+      if (n !== 2) throw Error(`同名「是我」後組員應仍是 2 人，實際 ${n} 人。`);
+
+      // 匯出 CSV 帶「個人」作答方式
+      await teacherMode(teacherPage, 'prep');
+      await teacherPage.locator('[data-prep-tab="d"]').click();
+      const [dl] = await Promise.all([teacherPage.waitForEvent('download'), teacherPage.locator('#export-csv').click()]);
+      const csv = fs.readFileSync(await dl.path(), 'utf8');
+      if (!csv.includes('"個人"') || !csv.includes('"小明"')) throw Error('CSV 沒有個人題的列。');
+      return '兩人各自作答、互不鎖；交出後看結果並標出自己；投影統計（程度堆疊、排行、依小組）正常；同名加入先確認並接回答案；CSV 含個人列';
+    });
+    if (secondCtx) await secondCtx.close().catch(() => {});
+    if (thirdCtx) await thirdCtx.close().catch(() => {});
   } finally {
     if (studentCtx) await studentCtx.close().catch(() => {});
     if (teacherCtx) await teacherCtx.close().catch(() => {});

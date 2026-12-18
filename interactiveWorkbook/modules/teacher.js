@@ -15,17 +15,21 @@ import {
   deleteExercise, setLock, migrateCourseIfNeeded, answerHasContent, courseHasAnswers,
   createGroups, renameGroup, deleteGroup, mergeGroups, setAllowStudentGroupNames, changeTeacherPassword,
   clearLiveCourse, clearLiveGroup, orphanAnswerUpdates, MERGE_KEEP, MERGE_DROP, MERGE_BOTH,
-  fetchCourse, normalizeCourse, planExerciseUpdate, updateExercisesKeepAnswers,
+  fetchCourse, normalizeCourse, planExerciseUpdate, updateExercisesKeepAnswers, respondents, isPersonMode,
 } from './data.js';
 import {
-  TEMPLATE, validateExercisesPayload, validateAnswer, normalizeGroupName, parseGroupNames, MAX_GROUPS,
+  TEMPLATE, validateExercisesPayload, validateAnswer, normalizeGroupName, parseGroupNames, MAX_GROUPS, personKey,
 } from './schema.js';
 import { forgetCourse } from './storage.js';
 import { clearActivityForQuestion, clearEnteredForQuestion } from './live.js';
 import {
   projectionArea, projectionControls, projectionStage, projectionCounts, projectionLegend, projModeLabel, showQuestionFirst,
-  bindProjection, disposeProjection, syncProjection,
+  bindProjection, disposeProjection, syncProjection, showStats,
 } from './projection.js';
+import { chartSpecs } from './stats.js';
+
+/** 這一題有沒有可以出統計圖的欄位 */
+const hasCharts = (exDef) => chartSpecs(exDef).length > 0;
 import {
   isProjectorWindow, onJoinQR, openProjectorWindow, projectorConnected, publishJoinQR, startProjectorBeacon,
 } from './projwin.js';
@@ -81,10 +85,20 @@ export function hasContent(value) {
   return !!String(value).trim();
 }
 
-/** 某一題目前有幾組填過（用來在刪除前提醒講師） */
+/** 某一題目前有幾組（個人題：幾人）填過（用來在刪除前提醒講師） */
 export function answeredCount(qid) {
-  return Object.values(S.course.groups)
-    .filter((g) => Object.values(g.answers[qid] || {}).some(hasContent)).length;
+  return respondents(S.course, qid)
+    .filter(([, g]) => Object.values(g.answers[qid] || {}).some(hasContent)).length;
+}
+
+/** 這一題的作答單位 */
+export const unitFor = (qid) => (isPersonMode(S.course.byQid[qid]) ? '人' : '組');
+
+/** 題目列上的「小組／個人」標籤 */
+export function modeChip(exDef) {
+  const person = isPersonMode(exDef);
+  return `<span class="mode-chip ${person ? 'is-person' : 'is-group'}">${person ? '每人各自作答' : '小組一起作答'}</span>${
+    exDef.showResults ? '<span class="mode-chip is-results">交出後看結果</span>' : ''}`;
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -128,7 +142,11 @@ export function groupManageSection() {
       const archives = Object.keys(g.archives || {}).length;
       return `<div class="group-row group-card">
           <div class="group-card-head"><b>${E(g.name)}</b><span>已作答 ${groupAnsweredCount(g)}／${total}</span></div>
-          <span class="group-card-meta">${g.author ? `加入者：${E(g.author)}` : '尚未有人加入'}${archives ? ` · 封存內容 ${archives} 筆` : ''}</span>
+          <span class="group-card-meta">${(() => {
+    const names = Object.values(g.people || {}).map((p) => p.name).filter(Boolean);
+    if (names.length) return `組員 ${names.length} 人：${E(names.join('、'))}`;
+    return g.author ? `加入者：${E(g.author)}` : '尚未有人加入';
+  })()}${archives ? ` · 封存內容 ${archives} 筆` : ''}</span>
           <div class="group-card-actions">
             <button type="button" class="ghost-btn" data-rename-group="${E(gid)}">改名</button>
             ${entries.length >= 2 ? `<button type="button" class="ghost-btn" data-merge-from="${E(gid)}">合併到…</button>` : ''}
@@ -460,7 +478,7 @@ function exHeadLabel(i, exDef) {
 }
 
 function completedCount(qid) {
-  return Object.values(S.course.groups).filter((g) => g.complete && g.complete[qid]).length;
+  return respondents(S.course, qid).filter(([, g]) => g.complete && g.complete[qid]).length;
 }
 
 function teacherHeaderExtra() {
@@ -497,15 +515,16 @@ function bindGates() {
 
 // ── 上課中 ──────────────────────────────────────────────────────────────────
 function liveLayout() {
-  const total = Object.keys(S.course.groups).length;
   const gates = S.course.exercises.map((t, i) => {
     const open = !S.course.locks[t.qid];
     const sel = t.qid === S.qid;
+    const total = respondents(S.course, t.qid).length;
+    const unit = unitFor(t.qid);
     return `<div class="ex-row${sel ? ' is-selected' : ''}">
         <button type="button" class="ex-row-main" data-select-ex="${E(t.qid)}" aria-current="${sel ? 'true' : 'false'}">
-          <span class="ex-row-label">${exHeadLabel(i, t)}</span>
+          <span class="ex-row-label">${exHeadLabel(i, t)}<span class="mode-dot ${isPersonMode(t) ? 'is-person' : 'is-group'}">${isPersonMode(t) ? '個人' : '小組'}</span></span>
           <b class="ex-row-title">${E(t.title)}</b>
-          <span class="ex-row-meta${open ? ' is-open' : ''}">${open ? `${completedCount(t.qid)}／${total} 組完成` : '學員看不到'}</span>
+          <span class="ex-row-meta${open ? ' is-open' : ''}">${open ? `${completedCount(t.qid)}／${total} ${unit}完成` : '學員看不到'}</span>
         </button>
         ${gateButton(t.qid, i, open)}
       </div>`;
@@ -529,11 +548,13 @@ function liveLayout() {
         <div class="center-title"><div class="center-eyebrow">${exHeadLabel(n, current)}</div><h2>${E(current.title)}</h2></div>
         <span class="state-pill${open ? ' is-open' : ''}">${open ? '開放中 · 學員可作答' : '關閉中'}</span>
       </div>
+      <div class="center-modes">${modeChip(current)}${S.projMode !== 'stats' && hasCharts(current) ? '<button type="button" class="ghost-btn small-btn" id="go-stats">投影統計圖</button>' : ''}</div>
       <div class="summary-cards">
-        <div class="summary-card"><span>已完成</span><b>${c.done}<small> ／ ${c.total} 組</small></b></div>
-        <div class="summary-card"><span>草稿中</span><b>${c.draft}<small> 組</small></b></div>
-        <div class="summary-card"><span>尚未作答</span><b>${c.none}<small> 組</small></b></div>
+        <div class="summary-card"><span>已完成</span><b>${c.done}<small> ／ ${c.total} ${c.unit}</small></b></div>
+        <div class="summary-card"><span>草稿中</span><b>${c.draft}<small> ${c.unit}</small></b></div>
+        <div class="summary-card"><span>尚未作答</span><b>${c.none}<small> ${c.unit}</small></b></div>
       </div>
+      <div class="progress-strip" aria-hidden="true"><span class="is-done" style="flex:${c.done}"></span><span class="is-draft" style="flex:${c.draft}"></span><span class="is-none" style="flex:${c.none || (c.total ? 0 : 1)}"></span></div>
       <div class="monitor-card">
         <div class="monitor-head"><b>${dots ? '作答監看' : `投影預覽 · ${E(projModeLabel())}`}</b>${dots ? projectionLegend() : ''}</div>
         <div class="monitor-body">${projectionArea()}</div>
@@ -549,12 +570,12 @@ function prepQuestions(importLocked) {
     const open = !S.course.locks[t.qid];
     const answered = answeredCount(t.qid);
     const t2 = shortTime(t);
-    const meta = `${(t.fields || []).length} 個欄位${t2 ? ` · ${E(t2)}` : ''}${answered ? ` · ${answered} 組已作答` : ' · 尚無作答'}`;
+    const meta = `${(t.fields || []).length} 個欄位${t2 ? ` · ${E(t2)}` : ''}${answered ? ` · ${answered} ${unitFor(t.qid)}已作答` : ' · 尚無作答'}`;
     const note = open ? '先把開關關掉才能編輯' : (answered ? '編輯時會先封存原題' : '');
     const menuOpen = S.prepMenu === t.qid;
     return `<div class="prep-q">
         <div class="prep-q-num">${i + 1}</div>
-        <div class="prep-q-body"><b>${E(t.title)}</b><span>${meta}</span></div>
+        <div class="prep-q-body"><b>${E(t.title)}</b><span class="prep-q-chips">${modeChip(t)}</span><span>${meta}</span></div>
         ${gateButton(t.qid, i, open)}
         <div class="prep-q-actions">
           <div class="prep-q-buttons">
@@ -721,16 +742,28 @@ async function clearQuestionAnswers(button, qid) {
   try {
     const updates = {};
     Object.keys(S.course.groups).forEach((gid) => {
+      const g = S.course.groups[gid];
       updates[`groups/${gid}/answers/${qid}`] = '{}';
       updates[`groups/${gid}/complete/${qid}`] = false;
       updates[`groups/${gid}/updated/${qid}`] = 0;
-      updates[`groups/${gid}/revision/${qid}`] = (S.course.groups[gid].revision[qid] || 0) + 1;
+      updates[`groups/${gid}/revision/${qid}`] = (g.revision[qid] || 0) + 1;
+      // 個人題的答案在每個人身上，一起清（revision 進位，讓還停在舊畫面的裝置存檔時撞到樂觀鎖）
+      Object.entries(g.people || {}).forEach(([pid, p]) => {
+        if (!answerHasContent(p.answers[qid]) && !p.updated[qid]) return;
+        updates[`groups/${gid}/people/${pid}/answers/${qid}`] = '{}';
+        updates[`groups/${gid}/people/${pid}/complete/${qid}`] = false;
+        updates[`groups/${gid}/people/${pid}/updated/${qid}`] = 0;
+        updates[`groups/${gid}/people/${pid}/revision/${qid}`] = (p.revision[qid] || 0) + 1;
+      });
     });
     await update(courseRef(S.session.code), updates);
     // 答案清掉了，這一題的圖片也不再被任何答案引用；只留下本組封存紀錄（archives）還引用的那幾張。
     const keep = new Set();
-    Object.values(S.course.groups).forEach((g) => Object.values(g.archives || {})
-      .forEach((rec) => imageIdsIn(rec.json).forEach((id) => keep.add(id))));
+    Object.values(S.course.groups).forEach((g) => {
+      Object.values(g.archives || {}).forEach((rec) => imageIdsIn(rec.json).forEach((id) => keep.add(id)));
+      Object.values(g.people || {}).forEach((p) => Object.values(p.archives || {})
+        .forEach((rec) => imageIdsIn(rec.json).forEach((id) => keep.add(id))));
+    });
     await deleteImagesForQuestion(S.session.code, qid, { gids: Object.keys(S.course.groups), keep }).catch(() => {});
     // 答案清掉了，活動標記也要跟著清：否則橘點會留在一個已經沒有答案的欄位上，變成假訊號。
     await clearActivityForQuestion(S.session.code, qid);
@@ -775,6 +808,7 @@ function bindFullscreenExit() {
 export function renderTeacher() {
   // 重畫會換掉整棵 DOM：先解除上一輪投影區的 live 訂閱與鍵盤監聽，否則殭屍訂閱會對已移除的節點動手。
   disposeProjection();
+  refreshJoinRoster(); // QR 頁掛在 body 上，不會被重畫波及，名單要自己跟著更新
   ensureMigrated(S.session.code);
   const hasEx = S.course.exercises.length > 0;
   // 匯入降級為開課前的準備動作：一旦有任何答案就停用（理由寫在題目分頁的警示裡）。
@@ -846,6 +880,8 @@ export function renderTeacher() {
     if (openProjectorWindow() === false) notify('瀏覽器擋下了新視窗。請允許這個網站開啟彈出式視窗，或改用「本機全螢幕」。');
   };
   document.querySelector('#project').onclick = enterLocalProjection;
+  const goStats = document.querySelector('#go-stats');
+  if (goStats) goStats.onclick = showStats;
 
   // 投影區的綁定放在最後：它會重新登記 live 訂閱，必須在這一輪 DOM 都建好之後。
   bindProjection();
@@ -1116,6 +1152,38 @@ export async function importAnswersFile(event) {
         updated[exDef.qid] = typeof u === 'number' ? u : (u ? Date.parse(u) || 0 : 0);
         revision[exDef.qid] = 0;
       });
+      // 個人題的答案（新版備份才有 people）：以 qid 對應，只收目前仍是個人題的題目；圖片一樣清成未上傳
+      const people = {};
+      Object.entries((g.people && typeof g.people === 'object') ? g.people : {}).forEach(([, p]) => {
+        const pname = String((p && p.name) || '').trim();
+        const pid = personKey(pname);
+        if (!pid || pname.length > 100) return;
+        const pa = {};
+        const pc = {};
+        const pu = {};
+        const pr = {};
+        list.filter((exDef) => isPersonMode(exDef)).forEach((exDef) => {
+          const raw = matchByQid ? ((p.answers || {})[exDef.qid]) : undefined;
+          if (!raw || typeof raw !== 'object') return;
+          const wantComplete = !!(p.complete || {})[exDef.qid];
+          let clean = {};
+          let ok = wantComplete;
+          try { clean = validateAnswer(exDef, raw, wantComplete); } catch {
+            try { clean = validateAnswer(exDef, raw, false); ok = false; } catch { return; }
+          }
+          (exDef.fields || []).forEach((f) => {
+            if (f.type === 'image' && clean[f.key]) { clean[f.key] = ''; imagesDropped += 1; }
+          });
+          pa[exDef.qid] = JSON.stringify(clean);
+          pc[exDef.qid] = ok;
+          const u = (p.updated || {})[exDef.qid];
+          pu[exDef.qid] = typeof u === 'number' ? u : (u ? Date.parse(u) || 0 : 0);
+          pr[exDef.qid] = 0;
+        });
+        people[pid] = {
+          name: pname, joinedAt: Date.now(), answers: pa, complete: pc, updated: pu, revision: pr,
+        };
+      });
       return {
         name,
         // 備份檔沒有 nameKey（或來自舊版），一律重算：小組的名稱比對一律走正規化後的 nameKey。
@@ -1126,6 +1194,7 @@ export async function importAnswersFile(event) {
         updated,
         revision,
         createdAt: Date.now(),
+        ...(Object.keys(people).length ? { people } : {}),
       };
     });
     const names = new Set(prepared.map((g) => g.nameKey));
@@ -1195,8 +1264,23 @@ export function exportData(format) {
           complete[exDef.qid] = !!g.complete[exDef.qid];
           updated[exDef.qid] = g.updated[exDef.qid] ? new Date(g.updated[exDef.qid]).toISOString() : '';
         });
+        // 個人題的答案：依人列出（只放個人題，小組題沒有個人答案）
+        const people = {};
+        Object.entries(g.people || {}).forEach(([pid, p]) => {
+          const pa = {};
+          const pc = {};
+          const pu = {};
+          list.filter((exDef) => isPersonMode(exDef)).forEach((exDef) => {
+            pa[exDef.qid] = p.answers[exDef.qid] || {};
+            pc[exDef.qid] = !!p.complete[exDef.qid];
+            pu[exDef.qid] = p.updated[exDef.qid] ? new Date(p.updated[exDef.qid]).toISOString() : '';
+          });
+          people[pid] = {
+            name: p.name, answers: pa, complete: pc, updated: pu,
+          };
+        });
         groups[gid] = {
-          name: g.name, author: g.author, answers, complete, updated,
+          name: g.name, author: g.author, answers, complete, updated, ...(Object.keys(people).length ? { people } : {}),
         };
       });
       downloadBlob(
@@ -1207,12 +1291,15 @@ export function exportData(format) {
         'application/json',
       );
     } else {
-      const rows = [['組別', '最後儲存者', '練習', '狀態', '更新時間', '欄位', '答案']];
-      Object.values(S.course.groups).forEach((g) => {
-        list.forEach((exDef, i) => {
+      // 「作答者」欄：小組題是最後儲存者；個人題是那個人（每人一列）
+      const rows = [['組別', '作答者', '作答方式', '練習', '狀態', '更新時間', '欄位', '答案']];
+      list.forEach((exDef, i) => {
+        const person = isPersonMode(exDef);
+        respondents(S.course, exDef.qid).forEach(([, g]) => {
           answerRows(exDef.fields || [], g.answers[exDef.qid] || {}).forEach(([k, v]) => {
             rows.push([
-              g.name, g.author, `${exLabel(i)} ${exDef.title || ''}`,
+              person ? g.groupName : g.name, person ? g.personName : g.author, person ? '個人' : '小組',
+              `${exLabel(i)} ${exDef.title || ''}`,
               g.complete[exDef.qid] ? '已完成' : '草稿',
               g.updated[exDef.qid] ? new Date(g.updated[exDef.qid]).toLocaleString('zh-TW') : '',
               k, v || '',
@@ -1269,14 +1356,16 @@ export async function openJoinQR(options = {}) {
   const dialog = document.createElement('dialog');
   dialog.className = 'join-screen';
   dialog.setAttribute('aria-labelledby', 'join-title');
-  dialog.innerHTML = `<div class="join-top"><strong>${E(S.course.name)}</strong><button id="close-join">${E(options.backLabel || '返回講師控制台')}</button></div>
-    <div class="join-body">
-      <h1 id="join-title">請掃碼，進入小組練習</h1>
-      <p>① 用手機相機掃碼，或到下方網址輸入代碼</p>
-      <div id="qr-picture"><canvas id="qr-canvas"></canvas></div>
-      <div class="code-display">${E(S.session.code)}</div>
-      <p class="join-address">${E(url)}</p>
-      <p>② 選擇（或新增）組別、填寫姓名即可開始</p>
+  dialog.innerHTML = `<div class="join-top"><strong>${E(S.course.name)}</strong><span class="join-top-actions"><button type="button" id="roster-names" aria-pressed="false">隱藏姓名</button><button id="close-join">${E(options.backLabel || '返回講師控制台')}</button></span></div>
+    <div class="join-split">
+      <div class="join-body">
+        <h1 id="join-title">手機掃描加入</h1>
+        <div id="qr-picture"><canvas id="qr-canvas"></canvas></div>
+        <div class="code-display">${E(S.session.code)}</div>
+        <p class="join-address">或打開 ${E(url.replace(/\?c=.*$/, ''))} 輸入代碼</p>
+        <p class="join-steps">輸入代碼 → 選小組 → 填姓名，就能開始</p>
+      </div>
+      <aside class="join-roster" id="join-roster" aria-live="polite"></aside>
     </div>`;
   document.body.appendChild(dialog);
   dialog.showModal();
@@ -1290,6 +1379,14 @@ export async function openJoinQR(options = {}) {
   };
   closeJoinDialog = close;
   dialog.querySelector('#close-join').onclick = close;
+  const namesBtn = dialog.querySelector('#roster-names');
+  namesBtn.onclick = () => {
+    rosterHideNames = !rosterHideNames;
+    namesBtn.textContent = rosterHideNames ? '顯示姓名' : '隱藏姓名';
+    namesBtn.setAttribute('aria-pressed', String(rosterHideNames));
+    refreshJoinRoster();
+  };
+  refreshJoinRoster();
   dialog.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
   try {
     // eslint-disable-next-line no-new, no-undef
@@ -1300,6 +1397,23 @@ export async function openJoinQR(options = {}) {
 }
 
 export function closeJoinQR() { if (closeJoinDialog) closeJoinDialog(); }
+
+/** QR 頁右側的即時加入名單：課程資料每次更新（renderTeacher）都重畫這一塊 */
+let rosterHideNames = false;
+export function refreshJoinRoster() {
+  const box = document.querySelector('#join-roster');
+  if (!box || !S.course) return;
+  const entries = sortedGroups();
+  const people = entries.reduce((sum, [, g]) => sum + Object.keys(g.people || {}).length, 0);
+  const withPeople = entries.filter(([, g]) => Object.keys(g.people || {}).length).length;
+  box.innerHTML = `<div class="roster-head"><span>即時加入名單</span><b>已到 ${people} 人・${withPeople} / ${entries.length} 組有人</b></div>
+    ${entries.length ? `<div class="roster-grid">${entries.map(([, g]) => {
+    const names = Object.values(g.people || {}).map((p) => p.name).filter(Boolean);
+    return `<div class="roster-card${names.length ? '' : ' is-empty'}"><div class="roster-card-top"><b>${E(g.name)}</b><b class="roster-n">${names.length}</b></div><div class="roster-names">${
+      names.length ? (rosterHideNames ? `${names.length} 人` : E(names.join('、'))) : '還沒有人'}</div></div>`;
+  }).join('')}</div><p class="roster-note">橘框＝還沒有人加入。學員加入後幾秒內就會出現在這裡。</p>`
+    : '<p class="roster-note">還沒有任何小組。學員自行輸入組名加入後，會出現在這裡。</p>'}`;
+}
 
 // ── 控制台的「顯示 QR」：有投影視窗就顯示在投影視窗，否則在本機開 ─────────────
 let projQrOpen = false;
