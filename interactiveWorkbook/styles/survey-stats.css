@@ -62,7 +62,7 @@ body.ss-proj header, body.ss-proj .ss-top { display: none }
 body.ss-proj { background: white }
 body.ss-proj .wrap { max-width: none; padding: 4vh 5vw 90px }
 body.ss-proj .ss-grid { display: block }
-body.ss-proj .ss-card { display: none; border: 0; padding: 0; font-size: clamp(22px, 2.1vw, 34px) }
+body.ss-proj .ss-card { display: none; border: 0; padding: 0; font-size: clamp(18px, min(2.1vw, 3.2vh), 34px) }
 body.ss-proj .ss-card.current { display: block }
 body.ss-proj .ss-card h2 { font-size: 1.6em; margin-bottom: .2em }
 body.ss-proj .ss-sub { font-size: .7em; margin-bottom: 1em }
