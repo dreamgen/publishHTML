@@ -27,6 +27,7 @@
 .group-add-item label { margin-top: 0 }
 .group-add-item .toolbar { flex-wrap: nowrap }
 .group-add-item input { min-width: 0; flex: 1 }
+.group-add-item textarea { min-width: 0; flex: 1; min-height: 76px }
 .group-add-item button { flex-shrink: 0 }
 .group-add-item input[type=number] { max-width: 140px }
 

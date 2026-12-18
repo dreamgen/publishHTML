@@ -37,6 +37,17 @@ export function normalizeGroupName(s) {
     .toUpperCase();
 }
 
+/**
+ * 解析「新增小組」輸入框的文字，支援單筆或多筆以換行、Tab、逗號、頓號、分號分隔。
+ * 空白不當成分隔符，以保留「第 1 組」「Team A」這類含空白的組名。
+ */
+export function parseGroupNames(raw) {
+  return String(raw ?? '')
+    .split(/[\r\n\t,，、;；]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 export const TEMPLATE = {
   courseTitle: '範例課程（下載後可依需求增刪練習與欄位）',
   exercises: [

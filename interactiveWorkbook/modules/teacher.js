@@ -18,7 +18,7 @@ import {
   fetchCourse, normalizeCourse, planExerciseUpdate, updateExercisesKeepAnswers,
 } from './data.js';
 import {
-  TEMPLATE, validateExercisesPayload, validateAnswer, normalizeGroupName, MAX_GROUPS,
+  TEMPLATE, validateExercisesPayload, validateAnswer, normalizeGroupName, parseGroupNames, MAX_GROUPS,
 } from './schema.js';
 import { forgetCourse } from './storage.js';
 import { clearActivityForQuestion, clearEnteredForQuestion } from './live.js';
@@ -156,12 +156,17 @@ export function groupManageSection() {
       <div class="group-rows">${cards}</div>
       <div class="group-add">
         <div class="prep-card group-add-item">
-          <label for="new-group-name">新增一個小組</label>
-          <div class="inline-row"><input id="new-group-name" maxlength="100" placeholder="例如：第 ${entries.length + 1} 組"><button type="button" class="navy-btn" id="add-group">新增</button></div>
+          <label for="new-group-name">新增小組</label>
+          <div class="inline-row group-add-row">
+            <textarea id="new-group-name" class="group-names-input" rows="2" placeholder="例如：第 ${entries.length + 1} 組&#10;多筆請用換行、逗號、頓號或分號分隔"></textarea>
+            <button type="button" class="navy-btn" id="add-group">新增</button>
+          </div>
+          <span class="prep-card-note">單筆直接輸入；多筆可用換行、逗號、頓號或分號分隔一次新增。</span>
         </div>
         <div class="prep-card group-add-item">
           <label for="new-group-count">一次產生多組</label>
           <div class="inline-row"><span>第 1 組 ～ 第</span><input id="new-group-count" class="count-input" type="number" min="1" max="${MAX_GROUPS}" value="6"><span>組</span><span class="flex-spacer"></span><button type="button" class="ghost-btn" id="add-group-batch">產生</button></div>
+          <span class="prep-card-note">依序建立「第 1 組」到「第 N 組」，已存在的會自動跳過。</span>
         </div>
       </div>
       <label class="prep-card switch-card group-allow"><span class="switch-card-text"><b>允許學員自行輸入組別名稱</b><span>關閉時，學員只能從上面的組別中選擇；還沒有任何組別時，學員會停在等待畫面，你一建立組別就會自動更新。</span></span><input type="checkbox" role="switch" class="switch-input" id="allow-student-names" ${allow ? 'checked' : ''}></label>
@@ -210,18 +215,52 @@ export function bindGroupManage() {
   });
 
   const addButton = document.querySelector('#add-group');
-  if (addButton) {
+  const input = document.querySelector('#new-group-name');
+  if (addButton && input) {
+    const syncAddLabel = () => {
+      const names = parseGroupNames(input.value);
+      const unique = new Set(names.map(normalizeGroupName).filter(Boolean)).size;
+      addButton.textContent = unique > 1 ? `新增 ${unique} 組` : '新增';
+    };
+    input.oninput = syncAddLabel;
+    input.onkeydown = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+        e.preventDefault();
+        addButton.click();
+      }
+    };
     addButton.onclick = async () => {
-      const input = document.querySelector('#new-group-name');
-      const name = input.value.trim();
-      if (!name) { notify('請先輸入要新增的組別名稱。'); input.focus(); return; }
+      const names = parseGroupNames(input.value);
+      if (!names.length) { notify('請先輸入要新增的組別名稱。'); input.focus(); return; }
+      const uniqueCount = new Set(names.map(normalizeGroupName).filter(Boolean)).size;
+      const dupInInput = names.length - uniqueCount;
       addButton.disabled = true;
       try {
-        const result = await createGroups(S.session.code, [name]);
-        if (result.created.length) { notify(`已新增「${result.created[0]}」。`); input.value = ''; } else if (result.overflow) {
-          notify(`組別數已達上限 ${MAX_GROUPS} 組，這一組沒有建立。請先刪除或合併用不到的組別。`);
+        const result = await createGroups(S.session.code, names);
+        if (result.created.length > 0) {
+          input.value = '';
+          syncAddLabel();
+        }
+        if (names.length === 1) {
+          if (result.created.length) {
+            notify(`已新增「${result.created[0]}」。`);
+          } else if (result.overflow) {
+            notify(`組別數已達上限 ${MAX_GROUPS} 組，這一組沒有建立。請先刪除或合併用不到的組別。`);
+          } else {
+            notify(`「${names[0]}」與現有的組別會被當成同一組（比對時忽略空白與全形半形差異），因此沒有重複建立。`);
+          }
+        } else if (result.created.length > 0) {
+          const parts = [`已新增 ${result.created.length} 組`];
+          if (dupInInput > 0) parts.push(`略過輸入中重複的 ${dupInInput} 筆`);
+          if (result.skipped.length) parts.push(`跳過 ${result.skipped.length} 組（同名的組別已經存在）`);
+          if (result.overflow) parts.push(`其餘沒有建立，因為組別數已達上限 ${MAX_GROUPS} 組`);
+          notify(`${parts.join('，')}。`);
+        } else if (result.overflow && !result.skipped.length) {
+          notify(`組別數已達上限 ${MAX_GROUPS} 組，沒有建立新的組別。請先刪除或合併用不到的組別。`);
+        } else if (result.overflow && result.skipped.length) {
+          notify(`沒有建立新的組別：跳過 ${result.skipped.length} 組（同名的組別已經存在），其餘因組別數已達上限 ${MAX_GROUPS} 組而未建立。`);
         } else {
-          notify(`「${name}」與現有的組別會被當成同一組（比對時忽略空白與全形半形差異），因此沒有重複建立。`);
+          notify(`這 ${names.length} 筆組別名稱都與現有組別重複（比對時忽略空白與全形半形差異），因此沒有新增。`);
         }
       } catch (e) { notify(e.message); } finally { addButton.disabled = false; }
     };
