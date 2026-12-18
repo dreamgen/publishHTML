@@ -83,7 +83,7 @@ export function findSurvey(raw) {
 }
 
 /**
- * 每一組＝一個人。把 radio 的文字換成選項序號、checkbox 的序號換成選項文字，統計時就不必再看題目定義。
+ * 每一份答案＝一個人（一人一組的小組題，或個人題）。把 radio 的文字換成選項序號、checkbox 的序號換成選項文字，統計時就不必再看題目定義。
  * 回傳 [{ name, complete, levels: {key: 0–3}, picks: {key: [選項文字]} }]
  */
 export function collectResponses(raw, survey) {
@@ -91,8 +91,14 @@ export function collectResponses(raw, survey) {
   const fields = {};
   survey.fields.forEach((f) => { fields[f.key] = f; });
   const out = [];
+  // 問卷可能是小組題（一人一組），也可能是個人題（answerMode: 'person'，存在 groups/<gid>/people/<pid>）：兩種都收
+  const holders = [];
   Object.values(raw.groups || {}).forEach((g) => {
     if (!g) return;
+    holders.push(g);
+    Object.values(g.people || {}).forEach((p) => { if (p) holders.push({ ...p, name: p.name || g.name }); });
+  });
+  holders.forEach((g) => {
     const answers = g.answers || {};
     const stored = answers[survey.qid] ?? (survey.legacyIndex != null ? answers[String(survey.legacyIndex)] : undefined);
     const answer = parseJson(stored, {});
