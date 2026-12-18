@@ -241,9 +241,9 @@ function chartExperience(st) {
     return `<div class="ss-stage"><div class="ss-stage-name">${E(stage.name)}</div><div>${its.map((it) => {
       const segs = it.counts.map((c, i) => {
         const pct = it.answered ? (c / it.answered) * 100 : 0;
-        return pct > 0 ? `<span class="seg lv${i}" style="width:${pct}%" title="${E(LEVELS[i])}：${c} 人">${pct >= 7 ? c : ''}</span>` : '';
+        return pct > 0 ? `<span class="ss-seg lv${i}" style="width:${pct}%" title="${E(LEVELS[i])}：${c} 人">${pct >= 7 ? c : ''}</span>` : '';
       }).join('');
-      return `<div class="ss-row"><span class="ss-label">${E(it.label)}</span><span class="ss-stack">${segs || '<span class="seg empty"></span>'}</span><span class="ss-tail">還沒做過 ${it.notDone}</span></div>`;
+      return `<div class="ss-row"><span class="ss-label">${E(it.label)}</span><span class="ss-stack">${segs || '<span class="ss-seg empty"></span>'}</span><span class="ss-tail">還沒做過 ${it.notDone}</span></div>`;
     }).join('')}</div></div>`;
   }).join('');
   return card('chart-exp', title, '每一列是 100%，數字是人數；「還沒做過」＝ 0 分加 1 分。', legend + rows);
@@ -253,7 +253,7 @@ function chartStages(st) {
   const valid = st.stages.filter((s) => s.avg != null);
   const low = valid.length ? valid.reduce((a, b) => (b.avg < a.avg ? b : a)) : null;
   const title = low ? `「${E(low.name)}」平均最低：${fmt(low.avg)} 分（滿分 3 分）` : '三個階段的平均程度';
-  const bars = st.stages.map((s) => `<div class="ss-row"><span class="ss-label">${E(s.name)}</span><span class="ss-track"><span class="bar ${low && s.name === low.name ? 'accent' : ''}" style="width:${s.avg == null ? 0 : (s.avg / 3) * 100}%"></span></span><span class="ss-tail big">${fmt(s.avg)}</span></div>`).join('');
+  const bars = st.stages.map((s) => `<div class="ss-row"><span class="ss-label">${E(s.name)}</span><span class="ss-track"><span class="ss-bar ${low && s.name === low.name ? 'accent' : ''}" style="width:${s.avg == null ? 0 : (s.avg / 3) * 100}%"></span></span><span class="ss-tail big">${fmt(s.avg)}</span></div>`).join('');
   const tiers = `<div class="ss-tiers">${st.tiers.map((t) => `<div class="ss-tier"><b>${t.count}</b><span>${E(t.name)}</span><small>${E(t.note)}</small></div>`).join('')}</div>`;
   return card('chart-stage', title, '每人八項程度的平均，分成三群：入門的人多，就先帶基本步驟；小幫手可以協助同桌。', bars + tiers);
 }
@@ -264,7 +264,7 @@ function chartTools(st) {
   const panels = st.panels.map((p) => {
     const max = Math.max(1, ...p.rows.map((r) => r.count));
     const rows = p.rows.length
-      ? p.rows.map((r, i) => `<div class="ss-row"><span class="ss-label">${E(r.label)}</span><span class="ss-track"><span class="bar ${i === 0 ? 'accent' : ''}" style="width:${(r.count / max) * 100}%"></span></span><span class="ss-tail">${r.count}</span></div>`).join('')
+      ? p.rows.map((r, i) => `<div class="ss-row"><span class="ss-label">${E(r.label)}</span><span class="ss-track"><span class="ss-bar ${i === 0 ? 'accent' : ''}" style="width:${(r.count / max) * 100}%"></span></span><span class="ss-tail">${r.count}</span></div>`).join('')
       : '<p class="ss-empty">還沒有人用過</p>';
     return `<div class="ss-panel"><h3>${E(p.title)}</h3>${rows}</div>`;
   }).join('');
@@ -276,7 +276,7 @@ function chartWant(st) {
   const title = top ? `最多人想學「${E(top.label)}」：${top.count} 票` : '最想學的段落';
   const max = Math.max(1, ...st.want.map((w) => w.count));
   const rows = st.want.length
-    ? st.want.map((w, i) => `<div class="ss-row"><span class="ss-label wide">${E(w.label)}</span><span class="ss-track"><span class="bar ${i < 2 ? 'accent' : ''}" style="width:${(w.count / max) * 100}%"></span></span><span class="ss-tail">${w.count}</span></div>`).join('')
+    ? st.want.map((w, i) => `<div class="ss-row"><span class="ss-label wide">${E(w.label)}</span><span class="ss-track"><span class="ss-bar ${i < 2 ? 'accent' : ''}" style="width:${(w.count / max) * 100}%"></span></span><span class="ss-tail">${w.count}</span></div>`).join('')
     : '<p class="ss-empty">還沒有人投票</p>';
   return card('chart-want', title, '每人最多選 2 項，依票數排序；前兩名會多花時間講。', rows);
 }

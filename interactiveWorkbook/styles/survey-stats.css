@@ -36,15 +36,15 @@
 .ss-tail.big { font-size: 1.05rem; font-weight: 700; color: #163047 }
 
 .ss-stack, .ss-track { display: flex; height: 26px; border-radius: 5px; overflow: hidden; background: #f3f6f8 }
-.ss-stack .seg { display: flex; align-items: center; justify-content: center; font-size: .78rem; font-weight: 700; color: #163047; border-right: 2px solid white }
-.ss-stack .seg:last-child { border-right: 0 }
-.ss-stack .seg.empty { flex: 1 }
+.ss-stack .ss-seg { display: flex; height: 100%; margin: 0; border-radius: 0; align-items: center; justify-content: center; font-size: .78rem; font-weight: 700; color: #163047; border-right: 2px solid white }
+.ss-stack .ss-seg:last-child { border-right: 0 }
+.ss-stack .ss-seg.empty { flex: 1 }
 .lv0 { background: var(--ss-lv0) }
 .lv1 { background: var(--ss-lv1) }
 .lv2 { background: var(--ss-lv2); color: white !important }
 .lv3 { background: var(--ss-lv3); color: white !important }
-.ss-track .bar { background: var(--ss-bar); border-radius: 0 5px 5px 0 }
-.ss-track .bar.accent { background: var(--ss-accent) }
+.ss-track .ss-bar { background: var(--ss-bar); border-radius: 0 5px 5px 0 }
+.ss-track .ss-bar.accent { background: var(--ss-accent) }
 
 .ss-tiers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 18px }
 .ss-tier { background: #f3f6f8; border-radius: 10px; padding: 12px; text-align: center }
@@ -68,7 +68,7 @@ body.ss-proj .ss-card h2 { font-size: 1.6em; margin-bottom: .2em }
 body.ss-proj .ss-sub { font-size: .7em; margin-bottom: 1em }
 body.ss-proj .ss-row { font-size: 1em; margin: .45em 0 }
 body.ss-proj .ss-stack, body.ss-proj .ss-track { height: 1.45em }
-body.ss-proj .ss-stack .seg { font-size: .8em }
+body.ss-proj .ss-stack .ss-seg { font-size: .8em }
 body.ss-proj .ss-legend { font-size: .7em }
 body.ss-proj .ss-panel h3 { font-size: 1em }
 body.ss-proj .ss-tail { font-size: .8em }
