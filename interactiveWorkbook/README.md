@@ -214,6 +214,8 @@ https://publish-html.vercel.app/interactiveWorkbook/            ← Vercel 鏡�
 
 範例：`surveys/AI的MV生成-課前問卷.json`（12/19「AI 的 MV 生成」課前小調查，17 題、音樂／畫面／產出三階段）。
 
+課中互動題本：`surveys/AI的MV生成-課中互動題本.json`（12/19 課堂上用，7 題跟著課程流程走：開場、三步驟、一鍵生成、歌詞變畫面、選片、注意事項情境、帶回單位）。第 1 題每人各答，其餘每桌合答一份；搭配各桌小組 QR Code，學員掃了填姓名就進到自己那桌。這份題本另開一門課程匯入，不要和課前問卷放在同一門課。
+
 ### 講師課前準備
 
 1. 建立新課程，在控制台按「匯入題目 JSON」，選 `surveys/AI的MV生成-課前問卷.json`。
@@ -268,7 +270,7 @@ Service Worker 只快取介面本身（HTML／JS／圖示／CDN 函式庫），*
 | `manifest.webmanifest` | PWA 安裝設定 |
 | `icons/` | 192／512 SVG 圖示 |
 | `題目範本.json` | 範例題目，可直接匯入 |
-| `surveys/` | 課前問卷題目檔（可直接匯入，一人當一組填寫） |
+| `surveys/` | 課前問卷與課中互動題本的題目檔（可直接匯入） |
 | `survey-stats.html` | 課前問卷統計頁（唯讀，邏輯在 `modules/survey-stats.js`，樣式在 `styles/survey-stats.css`） |
 | `tools/drive-proxy/` | 共享檔案區的雲端代收程式（Google Apps Script）與部署說明 |
 | `database.rules.json` | Firebase Realtime Database 規則（部署用） |
