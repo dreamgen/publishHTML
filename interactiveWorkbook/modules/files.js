@@ -23,14 +23,12 @@ export const KEEP_DAYS = 30;
 export const MAX_ITEMS_PER_SCOPE = 60;
 
 /**
- * 平台提供的共用根目錄。講師可以直接用，也可以換成自己的帳號與資料夾。
- * proxyUrl 是用 zi.app.service 帳號部署 tools/drive-proxy 之後得到的網址；部署前留空，
- * 講師在「共享檔案」分頁貼上即可（會存進這門課的設定）。
+ * 平台提供的共用根目錄與已部署的 zi.app.service 代收程式網址。講師可以直接用，也可以換成自己的帳號與資料夾。
  */
 export const SHARED_STORAGE = Object.freeze({
   account: 'zi.app.service@1-kuan-tao.org.tw',
   rootId: '1DFoQdDTF_Bc80zilFrQ5B_x8jmUtKIVK',
-  proxyUrl: '',
+  proxyUrl: 'https://script.google.com/macros/s/AKfycbzdySNnL2AA1k915dXg_LIDYQ5wMdWhECzVuJQOp531ZINoFK1MaAMn8C7eEiolc34cCA/exec',
 });
 
 export const folderUrl = (id) => `https://drive.google.com/drive/folders/${id}`;

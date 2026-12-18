@@ -7,7 +7,7 @@
  * - Scope: /interactiveWorkbook/
  */
 
-const SW_VERSION = 'v26';
+const SW_VERSION = 'v27';
 const CACHE_NAME = `interactiveWorkbook-${SW_VERSION}`;
 const SHARED_CACHE = `interactiveWorkbook-shared-${SW_VERSION}`;
 const ALL_CACHES = [CACHE_NAME, SHARED_CACHE];
