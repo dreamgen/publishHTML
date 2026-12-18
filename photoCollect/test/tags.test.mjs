@@ -93,6 +93,49 @@ export async function tagsUnitTests() {
   const tp = T.tagsPublic({ ...cfg, tag_sets: [...cfg.tag_sets, { id: 's4', name: '隱藏', values: [{ id: 'v1', label: 'x' }], show: 'hide', balance: { mode: 'none' } }] });
   eq(tp.tag_sets.map((s) => [s.id, s.show]), [['s1', 'opt'], ['s2', 'opt'], ['s3', 'req'], ['s4', 'hide']], '公開設定也帶隱藏集合（急徵時要能顯示）');
   ok(!('balance' in tp.tag_sets[0]), '公開設定不帶平衡規則');
+
+  console.log('[標籤：批次新增解析]');
+  const { parseBatchLabels } = await import('../public/assets/admin-tags.js');
+  eq(
+    parseBatchLabels(' 北區, 中區，南區 , , ', { existing: ['東區'], maxCount: 20, maxLen: 12 }),
+    { added: ['北區', '中區', '南區'], duplicates: [], overflow: [], truncated: 0 },
+    '支援半形與全形逗號分隔並忽略空白項目',
+  );
+  eq(
+    parseBatchLabels('選項二, 甲, 乙, 甲', { existing: ['選項二'], maxCount: 20, maxLen: 12 }),
+    { added: ['甲', '乙'], duplicates: ['選項二', '甲'], overflow: [], truncated: 0 },
+    '自動略過與既有項目或同批次重複的標籤',
+  );
+  eq(
+    parseBatchLabels('A, B, C', { existing: ['1', '2'], maxCount: 4, maxLen: 12 }),
+    { added: ['A', 'B'], duplicates: [], overflow: ['C'], truncated: 0 },
+    '達上限時僅加入至上限並回傳 overflow',
+  );
+  eq(
+    parseBatchLabels('X', { existing: ['1', '2'], maxCount: 2, maxLen: 12 }),
+    { added: [], duplicates: [], overflow: ['X'], truncated: 0 },
+    '已達上限時不再新增',
+  );
+  eq(
+    parseBatchLabels('一二三四五六七八九十甲乙丙丁, 😀😀😀😀😀😀😀😀😀😀😀😀😀', { maxCount: 20, maxLen: 12 }),
+    { added: ['一二三四五六七八九十甲乙', '😀😀😀😀😀😀😀😀😀😀😀😀'], duplicates: [], overflow: [], truncated: 2 },
+    '單筆超過 12 字（含 emoji）依碼點截斷並計入 truncated',
+  );
+  eq(
+    parseBatchLabels('甲;乙=丙|丁', { maxCount: 20, maxLen: 12 }),
+    { added: ['甲 乙 丙 丁'], duplicates: [], overflow: [], truncated: 0 },
+    '清理不合法字元（;=|）與後端 cleanLabel 一致',
+  );
+  eq(
+    parseBatchLabels('#笑容, # 感動, 笑容', { maxCount: 30, maxLen: 12, stripHash: true }),
+    { added: ['笑容', '感動'], duplicates: ['笑容'], overflow: [], truncated: 0 },
+    '一般標籤支援移除前導 # 並去重',
+  );
+  eq(
+    parseBatchLabels(' , ， , ', { maxCount: 20, maxLen: 12 }),
+    { added: [], duplicates: [], overflow: [], truncated: 0 },
+    '純空白或僅逗號輸入不新增任何項目',
+  );
 }
 
 export async function tagsTests() {

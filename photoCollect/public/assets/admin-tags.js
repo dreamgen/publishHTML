@@ -12,6 +12,49 @@ const SHOW_HINT = {
 const clone = (x) => JSON.parse(JSON.stringify(x));
 const nextId = (prefix, used) => { for (let i = 1; ; i++) { const id = prefix + i.toString(36); if (!used.has(id)) return id; } };
 
+/** 解析以逗號（, 或 ，）分隔的批次標籤輸入，清理字元、去重並依上限截斷 */
+export function parseBatchLabels(raw, { existing = [], maxCount = 20, maxLen = 12, stripHash = false } = {}) {
+  const seen = new Set(existing);
+  const added = [];
+  const duplicates = [];
+  const overflow = [];
+  let truncated = 0;
+
+  for (const part of String(raw ?? '').split(/[,，]/)) {
+    let s = part.replace(/[\u0000-\u001f\u007f\u2028\u2029;=|]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (stripHash) s = s.replace(/^#\s*/, '').trim();
+    if (!s) continue;
+
+    const chars = Array.from(s);
+    if (chars.length > maxLen) {
+      s = chars.slice(0, maxLen).join('').trim();
+      truncated++;
+    }
+    if (!s) continue;
+
+    if (seen.has(s)) { duplicates.push(s); continue; }
+    if (existing.length + added.length >= maxCount) { overflow.push(s); continue; }
+    seen.add(s);
+    added.push(s);
+  }
+  return { added, duplicates, overflow, truncated };
+}
+
+function notifyBatchResult(res, unit, maxCount) {
+  if (!res.added.length) {
+    if (res.overflow.length && !res.duplicates.length) toast(`最多 ${maxCount} 個${unit}`, 'err');
+    else if (res.duplicates.length && !res.overflow.length) toast(res.duplicates.length === 1 ? `這個${unit}已經有了` : `輸入的${unit}都已經有了`, 'err');
+    else if (res.duplicates.length && res.overflow.length) toast(`已達上限 ${maxCount} 個${unit}（另有 ${res.duplicates.length} 個重複）`, 'err');
+    return;
+  }
+  const notes = [];
+  if (res.duplicates.length) notes.push(`略過 ${res.duplicates.length} 個重複`);
+  if (res.overflow.length) notes.push(`達上限 ${maxCount} 個，未加入 ${res.overflow.length} 個`);
+  if (res.truncated) notes.push(`${res.truncated} 個超過 12 字已截斷`);
+  if (notes.length) toast(`已新增 ${res.added.length} 個${unit}（${notes.join('、')}）`, res.overflow.length ? 'err' : '');
+  else if (res.added.length > 1) toast(`已新增 ${res.added.length} 個${unit}`);
+}
+
 // 範本：只加上還沒有的集合名稱
 function templates(cfg) {
   const stations = [];
@@ -230,19 +273,23 @@ export function renderTags(ctx, panel) {
     }
     const name = h('input', { id: 'tg-name', class: 'input', value: s.name, maxlength: '12' });
     name.addEventListener('change', () => { s.name = name.value.trim() || s.name; touch(); });
-    const add = h('input', { class: 'input', placeholder: '＋ 輸入後按 Enter', 'aria-label': '新增選項', maxlength: '12', style: 'width:170px' });
+    const add = h('input', { class: 'input', placeholder: '＋ 輸入後按 Enter，逗號分隔批次新增', 'aria-label': '新增選項', style: 'width:270px;max-width:100%' });
     add.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter' || e.isComposing) return;
       e.preventDefault();
-      const label = add.value.trim();
-      if (!label) return;
-      if (s.values.some((v) => v.label === label)) { toast('這個選項已經有了', 'err'); return; }
-      if (s.values.length >= 20) { toast('最多 20 個選項', 'err'); return; }
-      const id = nextId('v', new Set(s.values.map((v) => v.id)));
-      s.values.push({ id, label });
-      if (s.balance && s.balance.mode === 'ratio') s.balance.targets = { ...(s.balance.targets || {}), [id]: 0 };
-      touch();
-      panel.querySelector('[aria-label="新增選項"]')?.focus();
+      const res = parseBatchLabels(add.value, { existing: s.values.map((v) => v.label), maxCount: 20, maxLen: 12 });
+      if (res.added.length) {
+        const used = new Set(s.values.map((v) => v.id));
+        for (const label of res.added) {
+          const id = nextId('v', used);
+          used.add(id);
+          s.values.push({ id, label });
+          if (s.balance && s.balance.mode === 'ratio') s.balance.targets = { ...(s.balance.targets || {}), [id]: 0 };
+        }
+        touch();
+        panel.querySelector('[aria-label="新增選項"]')?.focus();
+      }
+      notifyBatchResult(res, '選項', 20);
     });
     const valueChips = s.values.map((v) => h('span', { class: 'grp-chip' }, v.label, h('button', {
       type: 'button', class: 'chip-x', 'aria-label': `移除選項 ${v.label}`,
@@ -274,7 +321,10 @@ export function renderTags(ctx, panel) {
             touch();
           },
         }, '刪除')),
-      h('div', { class: 'stack', style: 'gap:6px' }, h('b', { text: '選項' }), h('div', { class: 'chips' }, valueChips, add)),
+      h('div', { class: 'stack', style: 'gap:6px' },
+        h('b', { text: '選項' }),
+        h('div', { class: 'chips' }, valueChips, add),
+        h('span', { class: 'small muted', text: '可用「,」分隔一次新增多個選項（單一選項最多 12 字，上限 20 個）。' })),
       h('div', { class: 'grid2' },
         h('div', { class: 'stack', style: 'gap:6px' }, h('b', { text: '選取方式' }), seg([['single', '單選'], ['multi', '複選']], s.multi ? 'multi' : 'single', (v) => { s.multi = v === 'multi'; touch(); }, '選取方式')),
         h('div', { class: 'stack', style: 'gap:6px' }, h('b', { text: '上傳頁顯示' }), seg(SHOW, s.show || 'opt', (v) => { s.show = v; touch(); }, '上傳頁顯示'))),
@@ -285,16 +335,17 @@ export function renderTags(ctx, panel) {
 
   function freeCard() {
     const f = draft.free_tags;
-    const add = h('input', { class: 'input', placeholder: '＋ 例如：笑容、感動', 'aria-label': '新增一般標籤', maxlength: '12', style: 'width:200px' });
+    const add = h('input', { class: 'input', placeholder: '＋ 例如：笑容, 感動（逗號批次新增）', 'aria-label': '新增一般標籤', style: 'width:270px;max-width:100%' });
     add.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter' || e.isComposing) return;
       e.preventDefault();
-      const t = add.value.trim().replace(/^#\s*/, '');
-      if (!t || f.list.includes(t)) return;
-      if (f.list.length >= 30) { toast('最多 30 個', 'err'); return; }
-      f.list.push(t);
-      touch();
-      panel.querySelector('[aria-label="新增一般標籤"]')?.focus();
+      const res = parseBatchLabels(add.value, { existing: f.list, maxCount: 30, maxLen: 12, stripHash: true });
+      if (res.added.length) {
+        f.list.push(...res.added);
+        touch();
+        panel.querySelector('[aria-label="新增一般標籤"]')?.focus();
+      }
+      notifyBatchResult(res, '一般標籤', 30);
     });
     const custom = h('input', { type: 'checkbox', checked: f.allow_custom !== false ? true : null });
     custom.addEventListener('change', () => { f.allow_custom = custom.checked; touch(); });
