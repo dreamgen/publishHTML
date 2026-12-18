@@ -1,0 +1,404 @@
+{
+  "courseTitle": "AI 的 MV 生成：課中互動題本",
+  "exercises": [
+    {
+      "title": "1．看完兩支影片，你最想做哪一種？",
+      "time": "1 分鐘｜開場影片播完就作答（每人各答）",
+      "goal": "開場就知道全班想學的方向，講師可以決定主題一、主題二哪邊多講一點。",
+      "answerMode": "person",
+      "showResults": true,
+      "fields": [
+        {
+          "key": "want",
+          "label": "如果回單位只能先做一支，你會做哪一種？",
+          "type": "radio",
+          "required": true,
+          "options": [
+            "一首歌配 AI 畫面的 MV",
+            "活動照片做成回顧影片",
+            "兩種都想做"
+          ],
+          "chart": "bar",
+          "chartLabel": "最想做"
+        },
+        {
+          "key": "occasion",
+          "label": "想用在單位的什麼場合？（一句話）",
+          "type": "text",
+          "required": false,
+          "hint": "例如：班期結業、法會回顧、讀經班成果、年終感恩",
+          "chart": "wall",
+          "chartLabel": "想用的場合"
+        }
+      ]
+    },
+    {
+      "title": "2．MV 三步驟：我們這桌卡在哪？",
+      "time": "3 分鐘｜講完三步驟後小組討論",
+      "goal": "把音樂、畫面、產出三步驟對到這桌的經驗，找出全班最需要多講的環節。",
+      "notice": "一桌合答一份。先輪流說自己做過哪一步，再一起選最卡的三個。",
+      "reference": {
+        "caption": "MV 三步驟（講綱主軸）",
+        "columns": [
+          "步驟",
+          "包含的環節"
+        ],
+        "rows": [
+          [
+            "音樂",
+            "音檔、歌詞、字幕"
+          ],
+          [
+            "畫面",
+            "快速產圖、照片回憶、動畫"
+          ],
+          [
+            "產出",
+            "音畫同步、硬字幕、KTV 字幕"
+          ]
+        ]
+      },
+      "fields": [
+        {
+          "key": "stuck",
+          "label": "這桌最卡、最想學的環節（最多選 3 個）",
+          "type": "checkbox",
+          "required": true,
+          "options": [
+            "音檔（AI 作曲／改編）",
+            "歌詞",
+            "字幕檔（SRT）",
+            "快速產圖",
+            "照片回憶",
+            "動畫",
+            "音畫同步",
+            "硬字幕",
+            "KTV 字幕"
+          ],
+          "minSelect": 1,
+          "maxSelect": 3,
+          "chart": "rank",
+          "chartLabel": "最卡的環節"
+        },
+        {
+          "key": "tools",
+          "label": "這桌已經有人會用的工具",
+          "type": "textarea",
+          "required": false,
+          "hint": "例如：Suno、剪映、Canva、Gemini、CapCut",
+          "chart": "wall",
+          "chartLabel": "已會的工具"
+        }
+      ]
+    },
+    {
+      "title": "3．一鍵生成：能直接用在道場嗎？",
+      "time": "2 分鐘｜A1 Freebeat 示範後",
+      "goal": "看完一鍵生成，判斷它適合的場合與要注意的地方。",
+      "showResults": true,
+      "fields": [
+        {
+          "key": "usable",
+          "label": "剛剛一鍵生成的 MV，這桌覺得能直接用在道場嗎？",
+          "type": "radio",
+          "required": true,
+          "options": [
+            "可以直接用",
+            "改一下就能用",
+            "只適合當草稿",
+            "不適合用在道場"
+          ],
+          "chart": "scale",
+          "chartLabel": "能直接用嗎"
+        },
+        {
+          "key": "concern",
+          "label": "最大的優點或疑慮（一句話）",
+          "type": "text",
+          "required": true,
+          "chart": "wall",
+          "chartLabel": "優點或疑慮"
+        }
+      ]
+    },
+    {
+      "title": "4．三步驟走一次：把歌詞變成畫面",
+      "time": "4 分鐘｜A2《願眾生平安》示範後",
+      "goal": "親手把歌詞寫成畫面提示詞，體會「一句歌詞一張圖」怎麼做。",
+      "notice": "從《願眾生平安》或自己單位常唱的歌挑兩句。提示詞寫畫面裡有什麼、什麼風格、什麼氣氛，不用寫得很長。",
+      "reference": {
+        "caption": "示範的做法（講綱 A2）",
+        "columns": [
+          "步驟",
+          "示範用的工具"
+        ],
+        "rows": [
+          [
+            "音樂",
+            "Suno 或 MuseScore 做音檔、Gemini Flash 整理歌詞、Antigravity 產 SRT 字幕"
+          ],
+          [
+            "畫面",
+            "Gemini NoteBook 依 12 句歌詞產 14 張水墨圖、Vids／Flow 做動畫"
+          ],
+          [
+            "產出",
+            "Antigravity 音畫同步，選硬字幕或 KTV 字幕"
+          ]
+        ]
+      },
+      "fields": [
+        {
+          "key": "song",
+          "label": "選的歌",
+          "type": "text",
+          "required": true,
+          "hint": "例如：願眾生平安"
+        },
+        {
+          "key": "prompts",
+          "label": "歌詞與畫面提示詞",
+          "type": "table",
+          "required": true,
+          "columns": [
+            {
+              "key": "lyric",
+              "label": "歌詞（一句）",
+              "type": "text"
+            },
+            {
+              "key": "prompt",
+              "label": "畫面提示詞",
+              "type": "text"
+            }
+          ],
+          "itemLabel": "句",
+          "minRows": 2
+        },
+        {
+          "key": "subtitle",
+          "label": "這首歌你們會選哪種字幕？",
+          "type": "radio",
+          "required": true,
+          "options": [
+            "硬字幕（整句出現）",
+            "KTV 字幕（逐字變色）",
+            "不放字幕"
+          ],
+          "chart": "bar",
+          "chartLabel": "字幕選擇"
+        }
+      ]
+    },
+    {
+      "title": "5．照片做回顧：選片練習",
+      "time": "3 分鐘｜主題二選片原則講完後",
+      "goal": "用選片原則算出自己單位一支回顧影片要準備多少照片、怎麼排。",
+      "notice": "先想一個你們單位最近辦過的活動，再回答。",
+      "reference": {
+        "caption": "選片原則（講綱主題二）",
+        "columns": [
+          "原則",
+          "說明"
+        ],
+        "rows": [
+          [
+            "每張停留",
+            "2–3 秒"
+          ],
+          [
+            "3 分鐘的歌",
+            "約 60–90 張"
+          ],
+          [
+            "排列順序",
+            "照活動流程走"
+          ],
+          [
+            "連拍",
+            "只留最好的一張"
+          ],
+          [
+            "方向",
+            "橫式優先"
+          ]
+        ]
+      },
+      "fields": [
+        {
+          "key": "event",
+          "label": "要做回顧的活動",
+          "type": "text",
+          "required": true,
+          "chart": "wall",
+          "chartLabel": "回顧的活動"
+        },
+        {
+          "key": "seconds",
+          "label": "配的歌大約幾秒？",
+          "type": "number",
+          "required": true,
+          "hint": "3 分鐘＝180 秒",
+          "chart": "off"
+        },
+        {
+          "key": "photos",
+          "label": "照上面的原則，大約要選幾張照片？",
+          "type": "number",
+          "required": true,
+          "chart": "bar",
+          "chartLabel": "要選幾張"
+        },
+        {
+          "key": "order",
+          "label": "照片的排列順序（依活動流程寫 4–6 段）",
+          "type": "list",
+          "itemType": "text",
+          "itemLabel": "段落",
+          "minItems": 3,
+          "required": true
+        }
+      ]
+    },
+    {
+      "title": "6．注意事項：這樣做可以嗎？",
+      "time": "3 分鐘｜注意事項講完後",
+      "goal": "用道場常見的情境，練習判斷版權、肖像與個資、雲端上傳與 AI 標示。",
+      "notice": "每個情境選一個答案，有不同意見就在最後一格寫下來，等一下全班對答案。",
+      "showResults": true,
+      "scaleTitle": "各情境判斷",
+      "fields": [
+        {
+          "key": "c1",
+          "label": "情境一：用流行歌當背景音樂，做好的 MV 上傳到公開的 YouTube",
+          "type": "radio",
+          "required": true,
+          "options": [
+            "可以照做",
+            "先處理再做",
+            "不建議這樣做"
+          ],
+          "chart": "scale",
+          "chartLabel": "流行歌上傳"
+        },
+        {
+          "key": "c2",
+          "label": "情境二：讀經班孩子的活動照片，做成回顧影片公開分享",
+          "type": "radio",
+          "required": true,
+          "options": [
+            "可以照做",
+            "先處理再做",
+            "不建議這樣做"
+          ],
+          "chart": "scale",
+          "chartLabel": "孩子照片公開"
+        },
+        {
+          "key": "c3",
+          "label": "情境三：把整批活動照片上傳到 AI 雲端服務評分挑片",
+          "type": "radio",
+          "required": true,
+          "options": [
+            "可以照做",
+            "先處理再做",
+            "不建議這樣做"
+          ],
+          "chart": "scale",
+          "chartLabel": "照片上傳雲端"
+        },
+        {
+          "key": "c4",
+          "label": "情境四：AI 產生的畫面放進影片，片尾沒有註明是 AI 生成",
+          "type": "radio",
+          "required": true,
+          "options": [
+            "可以照做",
+            "先處理再做",
+            "不建議這樣做"
+          ],
+          "chart": "scale",
+          "chartLabel": "沒標 AI 生成"
+        },
+        {
+          "key": "c5",
+          "label": "情境五：AI 產生的仙佛或道場畫面，沒檢查細節就放進影片",
+          "type": "radio",
+          "required": true,
+          "options": [
+            "可以照做",
+            "先處理再做",
+            "不建議這樣做"
+          ],
+          "chart": "scale",
+          "chartLabel": "AI 圖沒檢查"
+        },
+        {
+          "key": "note",
+          "label": "這桌有不同意見的地方",
+          "type": "textarea",
+          "required": false
+        }
+      ]
+    },
+    {
+      "title": "7．帶回單位：這桌的第一支 MV",
+      "time": "4 分鐘｜問答前",
+      "goal": "把今天學的三步驟排成這桌回單位要做的第一支作品，並整理想問講師的問題。",
+      "showResults": true,
+      "fields": [
+        {
+          "key": "theme",
+          "label": "作品主題",
+          "type": "text",
+          "required": true,
+          "chart": "wall",
+          "chartLabel": "作品主題"
+        },
+        {
+          "key": "route",
+          "label": "走哪一條路？",
+          "type": "radio",
+          "required": true,
+          "options": [
+            "一首歌做 MV",
+            "照片做回顧",
+            "兩種結合"
+          ],
+          "chart": "bar",
+          "chartLabel": "做法"
+        },
+        {
+          "key": "plan",
+          "label": "三步驟各用什麼",
+          "type": "table",
+          "required": true,
+          "columns": [
+            {
+              "key": "step",
+              "label": "步驟",
+              "type": "text"
+            },
+            {
+              "key": "tool",
+              "label": "要用的工具或素材",
+              "type": "text"
+            }
+          ],
+          "itemLabel": "步驟",
+          "minRows": 3
+        },
+        {
+          "key": "questions",
+          "label": "想問講師的問題",
+          "type": "list",
+          "itemType": "text",
+          "itemLabel": "問題",
+          "required": false,
+          "chart": "wall",
+          "chartLabel": "想問的問題"
+        }
+      ]
+    }
+  ]
+}
