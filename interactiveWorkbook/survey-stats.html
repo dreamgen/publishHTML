@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-Hant">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>互動題本 — 課前問卷統計</title>
+  <meta name="description" content="把互動題本的課前問卷答案彙整成統計圖表，課堂上投影分享">
+  <meta name="theme-color" content="#123c58">
+  <link rel="icon" href="./icons/interactiveWorkbook-192.svg">
+  <link rel="stylesheet" href="./styles/base.css">
+  <link rel="stylesheet" href="./styles/survey-stats.css">
+</head>
+
+<body>
+  <header>
+    <div><b>互動題本</b><small>課前問卷統計</small></div>
+    <a class="ss-home" href="./">回到互動題本</a>
+  </header>
+  <main class="wrap" id="ss-app">
+    <div class="card login">
+      <p>載入中…</p>
+    </div>
+  </main>
+  <script type="module">
+    import { boot } from './modules/survey-stats.js';
+    boot();
+  </script>
+</body>
+
+</html>

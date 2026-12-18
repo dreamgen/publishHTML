@@ -1,0 +1,425 @@
+{
+  "courseTitle": "AI 的 MV 生成｜課前小調查（12/19）",
+  "exercises": [
+    {
+      "title": "AI 的 MV 生成｜課前小調查",
+      "time": "約 5 分鐘｜請在下午 2:00 前填好",
+      "goal": "了解大家在「音樂、畫面、產出」三個階段做過什麼、用過哪些工具，上課一開始會和大家分享統計結果。",
+      "notice": "一人一份：加入時的「組別」請填自己的名字。沒做過的就選「沒做過」，照實填就好。全部填完後，請按最下方的「標記完成並儲存」，看到儲存成功才算交出。",
+      "reference": {
+        "caption": "程度怎麼選",
+        "columns": [
+          "分數",
+          "意思"
+        ],
+        "rows": [
+          [
+            "0",
+            "沒聽過"
+          ],
+          [
+            "1",
+            "聽過，但沒做過"
+          ],
+          [
+            "2",
+            "做過 1 到 2 次"
+          ],
+          [
+            "3",
+            "常做，能教別人"
+          ]
+        ]
+      },
+      "fields": [
+        {
+          "key": "unit",
+          "label": "【基本】1. 你的所屬單位",
+          "type": "radio",
+          "required": true,
+          "options": [
+            "瑞周全真",
+            "瑞周天惠",
+            "先天",
+            "瑞周天曉",
+            "益新",
+            "啟化",
+            "天仁",
+            "瑞周天達",
+            "瑞周天定",
+            "瑞周金剛",
+            "瑞周精德",
+            "瑞周天罡",
+            "天嘉",
+            "天庭",
+            "天任",
+            "天新",
+            "大光寺",
+            "其他"
+          ]
+        },
+        {
+          "key": "unit_other",
+          "label": "　其他單位（選了「其他」請寫單位名稱）",
+          "type": "text",
+          "hint": "上一題選了「其他」再寫；沒有就留空。"
+        },
+        {
+          "key": "device",
+          "label": "【基本】2. 你平常用哪些裝置？（可複選）",
+          "type": "checkbox",
+          "required": true,
+          "options": [
+            "手機（iPhone）",
+            "手機（Android）",
+            "平板",
+            "Windows 電腦",
+            "Mac 電腦",
+            "其他"
+          ],
+          "minSelect": 1
+        },
+        {
+          "key": "device_other",
+          "label": "　其他裝置",
+          "type": "text",
+          "hint": "上一題選了「其他」再寫；沒有就留空。"
+        },
+        {
+          "key": "ai_freq",
+          "label": "【基本】3. 你平常用 AI 的頻率",
+          "type": "radio",
+          "required": true,
+          "options": [
+            "幾乎沒用過",
+            "偶爾試試",
+            "每週會用",
+            "幾乎每天用"
+          ]
+        },
+        {
+          "key": "ai_tools",
+          "label": "【基本】4. 你用過哪些 AI 助理？（可複選）",
+          "type": "checkbox",
+          "required": true,
+          "options": [
+            "ChatGPT",
+            "Gemini",
+            "Claude",
+            "Copilot",
+            "NotebookLM",
+            "都沒用過",
+            "其他"
+          ],
+          "minSelect": 1
+        },
+        {
+          "key": "ai_tools_other",
+          "label": "　其他 AI 助理",
+          "type": "text",
+          "hint": "上一題選了「其他」再寫；沒有就留空。"
+        },
+        {
+          "key": "lv_audio",
+          "label": "【音樂】5-1. 音檔：用 AI 生成歌曲或配樂",
+          "type": "radio",
+          "required": true,
+          "options": [
+            "0 沒聽過",
+            "1 聽過，但沒做過",
+            "2 做過 1 到 2 次",
+            "3 常做，能教別人"
+          ]
+        },
+        {
+          "key": "lv_lyrics",
+          "label": "【音樂】5-2. 歌詞：用 AI 寫歌詞或改歌詞",
+          "type": "radio",
+          "required": true,
+          "options": [
+            "0 沒聽過",
+            "1 聽過，但沒做過",
+            "2 做過 1 到 2 次",
+            "3 常做，能教別人"
+          ]
+        },
+        {
+          "key": "lv_srt",
+          "label": "【音樂】5-3. 字幕：做出對好時間的字幕檔（SRT）",
+          "type": "radio",
+          "required": true,
+          "options": [
+            "0 沒聽過",
+            "1 聽過，但沒做過",
+            "2 做過 1 到 2 次",
+            "3 常做，能教別人"
+          ]
+        },
+        {
+          "key": "tool_audio",
+          "label": "【音樂】6. 做音檔用過哪些工具？（可複選）",
+          "type": "checkbox",
+          "required": true,
+          "options": [
+            "Suno",
+            "Udio",
+            "MuseScore",
+            "GarageBand 等編曲 App",
+            "Audacity 等錄音軟體",
+            "只用現成的歌曲",
+            "沒做過",
+            "其他"
+          ],
+          "minSelect": 1
+        },
+        {
+          "key": "tool_audio_other",
+          "label": "　其他音檔工具",
+          "type": "text",
+          "hint": "上一題選了「其他」再寫；沒有就留空。"
+        },
+        {
+          "key": "tool_lyrics",
+          "label": "【音樂】7. 寫歌詞用過哪些工具？（可複選）",
+          "type": "checkbox",
+          "required": true,
+          "options": [
+            "ChatGPT",
+            "Gemini",
+            "Claude",
+            "Suno 內建寫詞",
+            "自己寫",
+            "沒做過",
+            "其他"
+          ],
+          "minSelect": 1
+        },
+        {
+          "key": "tool_lyrics_other",
+          "label": "　其他歌詞工具",
+          "type": "text",
+          "hint": "上一題選了「其他」再寫；沒有就留空。"
+        },
+        {
+          "key": "tool_srt",
+          "label": "【音樂】8. 做字幕用過哪些工具？（可複選）",
+          "type": "checkbox",
+          "required": true,
+          "options": [
+            "YouTube 自動字幕",
+            "剪映／CapCut 自動字幕",
+            "Premiere Pro 或威力導演",
+            "請 ChatGPT／Gemini／Claude 產生 SRT",
+            "Antigravity／Codex 等寫程式工具",
+            "手動對時",
+            "沒做過",
+            "其他"
+          ],
+          "minSelect": 1
+        },
+        {
+          "key": "tool_srt_other",
+          "label": "　其他字幕工具",
+          "type": "text",
+          "hint": "上一題選了「其他」再寫；沒有就留空。"
+        },
+        {
+          "key": "lv_image",
+          "label": "【畫面】9-1. 快速產圖：用 AI 生成插圖或封面",
+          "type": "radio",
+          "required": true,
+          "options": [
+            "0 沒聽過",
+            "1 聽過，但沒做過",
+            "2 做過 1 到 2 次",
+            "3 常做，能教別人"
+          ]
+        },
+        {
+          "key": "lv_photo",
+          "label": "【畫面】9-2. 照片回憶：把活動照片排成影片",
+          "type": "radio",
+          "required": true,
+          "options": [
+            "0 沒聽過",
+            "1 聽過，但沒做過",
+            "2 做過 1 到 2 次",
+            "3 常做，能教別人"
+          ]
+        },
+        {
+          "key": "lv_anim",
+          "label": "【畫面】9-3. 動畫：讓圖片動起來或用 AI 生成影片",
+          "type": "radio",
+          "required": true,
+          "options": [
+            "0 沒聽過",
+            "1 聽過，但沒做過",
+            "2 做過 1 到 2 次",
+            "3 常做，能教別人"
+          ]
+        },
+        {
+          "key": "tool_image",
+          "label": "【畫面】10. 產圖用過哪些工具？（可複選）",
+          "type": "checkbox",
+          "required": true,
+          "options": [
+            "Gemini",
+            "ChatGPT",
+            "NotebookLM",
+            "Canva AI",
+            "Midjourney",
+            "Copilot 產圖",
+            "沒做過",
+            "其他"
+          ],
+          "minSelect": 1
+        },
+        {
+          "key": "tool_image_other",
+          "label": "　其他產圖工具",
+          "type": "text",
+          "hint": "上一題選了「其他」再寫；沒有就留空。"
+        },
+        {
+          "key": "tool_photo",
+          "label": "【畫面】11. 照片排成影片用過哪些工具？（可複選）",
+          "type": "checkbox",
+          "required": true,
+          "options": [
+            "Google 相簿",
+            "剪映／CapCut",
+            "威力導演",
+            "Canva",
+            "iMovie",
+            "沒做過",
+            "其他"
+          ],
+          "minSelect": 1
+        },
+        {
+          "key": "tool_photo_other",
+          "label": "　其他照片工具",
+          "type": "text",
+          "hint": "上一題選了「其他」再寫；沒有就留空。"
+        },
+        {
+          "key": "tool_anim",
+          "label": "【畫面】12. 做動畫用過哪些工具？（可複選）",
+          "type": "checkbox",
+          "required": true,
+          "options": [
+            "Google Vids",
+            "Google Flow（Veo）",
+            "可靈 Kling",
+            "Runway",
+            "剪映圖片轉影片",
+            "Canva 動畫",
+            "沒做過",
+            "其他"
+          ],
+          "minSelect": 1
+        },
+        {
+          "key": "tool_anim_other",
+          "label": "　其他動畫工具",
+          "type": "text",
+          "hint": "上一題選了「其他」再寫；沒有就留空。"
+        },
+        {
+          "key": "lv_sync",
+          "label": "【產出】13-1. 音畫同步：讓畫面跟著音樂節奏切換",
+          "type": "radio",
+          "required": true,
+          "options": [
+            "0 沒聽過",
+            "1 聽過，但沒做過",
+            "2 做過 1 到 2 次",
+            "3 常做，能教別人"
+          ]
+        },
+        {
+          "key": "lv_ktv",
+          "label": "【產出】13-2. 硬字幕或 KTV 字幕：把字幕燒進影片、逐字變色",
+          "type": "radio",
+          "required": true,
+          "options": [
+            "0 沒聽過",
+            "1 聽過，但沒做過",
+            "2 做過 1 到 2 次",
+            "3 常做，能教別人"
+          ]
+        },
+        {
+          "key": "tool_edit",
+          "label": "【產出】14. 剪接輸出用過哪些工具？（可複選）",
+          "type": "checkbox",
+          "required": true,
+          "options": [
+            "剪映／CapCut",
+            "威力導演",
+            "Premiere Pro",
+            "DaVinci Resolve",
+            "iMovie 或 Final Cut",
+            "Canva",
+            "請 AI 寫程式自動合成",
+            "沒做過",
+            "其他"
+          ],
+          "minSelect": 1
+        },
+        {
+          "key": "tool_edit_other",
+          "label": "　其他剪接工具",
+          "type": "text",
+          "hint": "上一題選了「其他」再寫；沒有就留空。"
+        },
+        {
+          "key": "want",
+          "label": "【想學】15. 這堂課你最想學哪一段？（最多選 2 項）",
+          "type": "checkbox",
+          "required": true,
+          "options": [
+            "音檔",
+            "歌詞",
+            "字幕",
+            "快速產圖",
+            "照片回憶",
+            "動畫",
+            "音畫同步",
+            "硬字幕或 KTV 字幕",
+            "從頭到尾完整做出一支"
+          ],
+          "minSelect": 1,
+          "maxSelect": 2
+        },
+        {
+          "key": "goal",
+          "label": "【想學】16. 學會之後，你想做出什麼？（可複選）",
+          "type": "checkbox",
+          "required": true,
+          "options": [
+            "一首歌的 MV",
+            "活動照片回顧影片",
+            "班程或課程教學影片",
+            "帶 KTV 字幕的歌唱影片",
+            "其他"
+          ],
+          "minSelect": 1
+        },
+        {
+          "key": "goal_other",
+          "label": "　其他想做的影片",
+          "type": "text",
+          "hint": "上一題選了「其他」再寫；沒有就留空。"
+        },
+        {
+          "key": "ask",
+          "label": "【想學】17. 有什麼想先問講師的？（選填）",
+          "type": "textarea"
+        }
+      ]
+    }
+  ]
+}

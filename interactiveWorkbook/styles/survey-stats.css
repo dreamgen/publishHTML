@@ -1,0 +1,88 @@
+/* 課前問卷統計頁（survey-stats.html）。只給這一頁用，不影響互動題本主畫面。 */
+:root {
+  --ss-lv0: #e3e9ee;
+  --ss-lv1: #a9c4d6;
+  --ss-lv2: #4f88ad;
+  --ss-lv3: #124e73;
+  --ss-bar: #5d8fb0;
+  --ss-accent: #d0911d;
+}
+
+.ss-home { color: #d4e5ed; font-size: .9rem }
+.ss-error { color: #a32626; font-weight: 600; margin: 12px 0 0 }
+.ss-top { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; flex-wrap: wrap; margin-bottom: 18px }
+.ss-top h1 { margin: 4px 0 }
+.ss-meta { margin: 4px 0 0; color: #3b566a }
+.ss-tag { display: inline-block; background: #fdf0d8; color: #8a5a0a; border: 1px solid #e8c27a; border-radius: 6px; padding: 0 8px; margin-right: 8px; font-size: .85rem; font-weight: 700 }
+.ss-wait { text-align: center }
+
+.ss-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(540px, 1fr)); gap: 22px }
+.ss-card { background: white; border: 1px solid #d7e0e7; border-radius: 13px; padding: 24px 26px }
+.ss-card h2 { font-size: 1.25rem; line-height: 1.4; margin: 0 0 4px }
+.ss-sub { color: #526b7b; font-size: .85rem; margin: 0 0 16px }
+.ss-empty { color: #7a8d9a; margin: 6px 0 }
+
+.ss-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: .8rem; color: #3b566a; margin-bottom: 12px }
+.ss-legend i { display: inline-block; width: 14px; height: 14px; border-radius: 3px; margin-right: 6px; vertical-align: -2px }
+
+.ss-stage { display: grid; grid-template-columns: 3.2em 1fr; gap: 8px; padding: 6px 0; border-top: 1px solid #edf1f4 }
+.ss-stage:first-of-type { border-top: 0 }
+.ss-stage-name { font-weight: 700; color: #176184; padding-top: 6px }
+
+.ss-row { display: grid; grid-template-columns: 7.5em 1fr 4.6em; align-items: center; gap: 10px; margin: 6px 0; font-size: .92rem }
+.ss-label { text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.ss-label.wide { min-width: 0 }
+.ss-tail { color: #3b566a; font-size: .82rem; white-space: nowrap }
+.ss-tail.big { font-size: 1.05rem; font-weight: 700; color: #163047 }
+
+.ss-stack, .ss-track { display: flex; height: 26px; border-radius: 5px; overflow: hidden; background: #f3f6f8 }
+.ss-stack .seg { display: flex; align-items: center; justify-content: center; font-size: .78rem; font-weight: 700; color: #163047; border-right: 2px solid white }
+.ss-stack .seg:last-child { border-right: 0 }
+.ss-stack .seg.empty { flex: 1 }
+.lv0 { background: var(--ss-lv0) }
+.lv1 { background: var(--ss-lv1) }
+.lv2 { background: var(--ss-lv2); color: white !important }
+.lv3 { background: var(--ss-lv3); color: white !important }
+.ss-track .bar { background: var(--ss-bar); border-radius: 0 5px 5px 0 }
+.ss-track .bar.accent { background: var(--ss-accent) }
+
+.ss-tiers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 18px }
+.ss-tier { background: #f3f6f8; border-radius: 10px; padding: 12px; text-align: center }
+.ss-tier b { display: block; font-size: 1.9rem; line-height: 1.2; color: #124e73 }
+.ss-tier span { display: block; font-weight: 700 }
+.ss-tier small { color: #526b7b; font-size: .78rem }
+
+.ss-panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 24px }
+.ss-panel h3 { margin: 4px 0 6px; font-size: 1rem; color: #176184 }
+.ss-panel .ss-row { grid-template-columns: 8.6em 1fr 2.2em }
+
+/* 投影：一次一張，放大 */
+.ss-projbar { display: none }
+body.ss-proj header, body.ss-proj .ss-top { display: none }
+body.ss-proj { background: white }
+body.ss-proj .wrap { max-width: none; padding: 4vh 5vw 90px }
+body.ss-proj .ss-grid { display: block }
+body.ss-proj .ss-card { display: none; border: 0; padding: 0; font-size: clamp(22px, 2.1vw, 34px) }
+body.ss-proj .ss-card.current { display: block }
+body.ss-proj .ss-card h2 { font-size: 1.6em; margin-bottom: .2em }
+body.ss-proj .ss-sub { font-size: .7em; margin-bottom: 1em }
+body.ss-proj .ss-row { font-size: 1em; margin: .45em 0 }
+body.ss-proj .ss-stack, body.ss-proj .ss-track { height: 1.45em }
+body.ss-proj .ss-stack .seg { font-size: .8em }
+body.ss-proj .ss-legend { font-size: .7em }
+body.ss-proj .ss-panel h3 { font-size: 1em }
+body.ss-proj .ss-tail { font-size: .8em }
+body.ss-proj .ss-tail.big { font-size: 1.1em }
+body.ss-proj .ss-tier b { font-size: 2.2em }
+body.ss-proj .ss-tier small { font-size: .65em }
+body.ss-proj .ss-projbar { display: flex; gap: 10px; align-items: center; position: fixed; right: 18px; bottom: 14px; background: rgba(255, 255, 255, .92); padding: 6px 10px; border-radius: 10px; border: 1px solid #d7e0e7 }
+body.ss-proj .ss-projbar button { min-height: 42px; padding: 4px 14px }
+
+@media (max-width: 640px) {
+  .ss-grid { grid-template-columns: 1fr }
+  .ss-card { padding: 18px 14px }
+  .ss-row { grid-template-columns: 5.6em 1fr 4.2em; gap: 6px; font-size: .82rem }
+  .ss-stage { grid-template-columns: 1fr }
+  .ss-stage-name { padding-top: 0 }
+  .ss-panels { grid-template-columns: 1fr }
+}

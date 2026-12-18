@@ -154,6 +154,34 @@ https://publish-html.vercel.app/interactiveWorkbook/            ← Vercel 鏡�
 
 共編元件隨專案提供固定版本，建置方式見 [`tools/README.md`](tools/README.md)。同步使用獨立 `notebooks/<CODE>/<gid>` 與 `notebookPresence/<CODE>/<gid>` 節點；資料不會自動過期，刪組、重置與刪課程時一併清理。
 
+## 課前問卷（一人一份）與統計頁
+
+互動題本原本是「一組一份答案」。拿來做課前問卷時，改成**每個人自己當一組**，統計頁再把所有人的答案彙整成圖表。
+
+範例：`surveys/AI的MV生成-課前問卷.json`（12/19「AI 的 MV 生成」課前小調查，17 題、音樂／畫面／產出三階段）。
+
+### 講師課前準備
+
+1. 建立新課程，在控制台按「匯入題目 JSON」，選 `surveys/AI的MV生成-課前問卷.json`。
+2. 打開「允許學員自行輸入組別名稱」，讓每個人用自己的名字當組別。一場課程上限 60 組，也就是 60 人。
+3. 開放這一題，按「學員加入 QR Code」投影或印出來。
+
+### 學員填寫
+
+掃 QR Code → 組別欄填自己的名字（新增一組）→ 姓名欄也填自己的名字 → 填完按最下方「標記完成並儲存」。
+
+### 統計頁
+
+```
+https://dreamgen.github.io/publishHTML/interactiveWorkbook/survey-stats.html?code=六碼代碼
+https://dreamgen.github.io/publishHTML/interactiveWorkbook/survey-stats.html?demo=1   ← 示意數據，先看版面
+```
+
+- 只讀取答案、不寫入任何資料；有人存檔時圖表自動更新。按過「儲存草稿」的也會算進去，頁首另外標出「標記完成」的份數。
+- 四張圖：八項做過的程度（100% 堆疊）、三階段平均與入門／有基礎／小幫手人數、各階段最多人用的工具（各取前 4 名）、最想學的段落（前兩名標色）。
+- 「投影（逐張）」一次放大一張，← →／PageUp／PageDown 換張，Esc 結束。
+- 統計認的是欄位 `key`（`lv_audio`、`tool_edit`、`want`…），不是題號；在控制台改題目文字不影響統計，但不要改 key。
+
 ## 舊課程自動遷移
 
 這次改版把答案、題目開關、revision 的 key 從題號索引改成穩定 ID（qid）。**既有的線上課程資料不會壞**：讀取時會依題目在陣列中的順序自動、決定性地補上 `L0`、`L1`…這樣的 qid，查答案時新舊 key 雙軌 fallback，遷移前舊課程一樣能正常開放、作答。真正把資料改寫成新格式是講師控制台第一次載入某個代碼時觸發的一次性動作，且是**幂等的**（重跑不會壞、不會重複遷移）。
@@ -182,10 +210,12 @@ Service Worker 只快取介面本身（HTML／JS／圖示／CDN 函式庫），*
 | `app.js` | 進入點，只做開機／組裝，不含業務邏輯 |
 | `modules/` | 23 個 ES modules，實際邏輯都在這裡（見下方分工說明） |
 | `styles/` | 10 個樣式檔（`base`／`group`／`editlock`／`projection`／`editor`／`console`／`student`／`dialog`／`image`／`notebook`） |
-| `sw.js` | Service Worker（動態快取，stale-while-revalidate）。改版時要 bump 檔案內的 `SW_VERSION`（目前 `v21`），否則使用者拿到的是舊快取 |
+| `sw.js` | Service Worker（動態快取，stale-while-revalidate）。改版時要 bump 檔案內的 `SW_VERSION`（目前 `v22`），否則使用者拿到的是舊快取 |
 | `manifest.webmanifest` | PWA 安裝設定 |
 | `icons/` | 192／512 SVG 圖示 |
 | `題目範本.json` | 範例題目，可直接匯入 |
+| `surveys/` | 課前問卷題目檔（可直接匯入，一人當一組填寫） |
+| `survey-stats.html` | 課前問卷統計頁（唯讀，邏輯在 `modules/survey-stats.js`，樣式在 `styles/survey-stats.css`） |
 | `database.rules.json` | Firebase Realtime Database 規則（部署用） |
 
 `app.js` 只負責開機與組裝，`modules/` 底下依職責分工：`firebase.js`／`util.js`／`storage.js` 是最底層的共用工具；`schema.js` 定義欄位型別與上限，`data.js` 是資料層，包辦 `normalizeCourse`（含舊資料遷移）與所有題目、小組、答案的資料庫讀寫；`state.js`／`ui.js`／`render.js` 是共用畫面骨架與重繪派發；`session.js`／`entry.js`／`student.js`／`teacher.js` 分別是連線生命週期、入口畫面、學員作答畫面、講師控制台；`live.js` 是活動標記與「已進入」標記的獨立訂閱，`editlock.js` 在它之上實作組內編輯鎖；`projection.js`（投影五模式）與 `editor.js`（頁面上編輯題目）是兩個獨立的新功能模組。詳細的模組邊界與跨模組介面見 `架構與模組規約.md`。
