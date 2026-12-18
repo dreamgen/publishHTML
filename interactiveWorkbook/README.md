@@ -195,16 +195,16 @@ https://publish-html.vercel.app/interactiveWorkbook/            ← Vercel 鏡�
 身分列的「共享檔案」打開側邊面板。學員看得到「講師提供」與自己這一組；講師在控制台上方也有同一個按鈕，可以切換到任何一組或「講師公用」。
 
 - **貼連結**：YouTube、Suno、Google 雲端硬碟等公開連結只存網址，不上傳。只接受 `https://` 連結。
-- **上傳檔案**：音樂、影片、圖片等檔案經由「雲端代收程式」存進講師指定的雲端硬碟資料夾，學員不必登入 Google。單檔上限 100 MB。
+- **上傳檔案**：音樂、影片、圖片等檔案存進講師的雲端硬碟（講師用 Google 登入一次），學員不必登入 Google。單檔上限 100 MB。
 - 學員只能刪自己這台裝置放的項目；講師可以刪任何一筆。
 
 ### 講師課前準備（課前準備 →「共享檔案」分頁）
 
-1. **選擇代收帳號與根目錄**：預設直接用共用根目錄（zi.app.service 帳號的共用資料夾），也可以換成自己的帳號與資料夾。用自己的帳號時，要先照 [`tools/drive-proxy/README.md`](tools/drive-proxy/README.md) 部署一份代收程式，把網址貼進來。
-2. 按「測試連線」，再按「儲存設定」，填上課日期（決定檔案保留到哪天，預設上課後 30 天自動移到垃圾桶）。
-3. 按「建立各組資料夾」：在根目錄下建「<課程名稱>_<代碼>」資料夾，裡面有「00_講師公用」和每組一個資料夾。之後新增小組再按一次補建。
+1. **連結雲端硬碟**：按「用 Google 登入」，同意後檔案就存進自己的雲端硬碟（程式只能碰它自己建立的「互動題本」資料夾）。不想登入可以按「改用共用空間」，存進平台帳號（zi.app.service）的雲端硬碟。講師不用部署任何東西。
+2. 看一下規則（單檔上限、保存期限）。
+3. 填上課日期（決定檔案保留到哪天，預設上課後 30 天自動移到垃圾桶），按「建立資料夾」：在「互動題本」下建「<課程名稱>_<代碼>」資料夾，裡面有「00_講師公用」和每組一個資料夾。之後新增小組再按一次補建。
 
-只放連結不需要代收程式；上傳檔案才需要。資料存在獨立的 `files/<CODE>` 節點，刪組、合併、重置與刪課程時一併清理（重置保留講師公用）。部署需要一併更新資料庫規則及前端（Service Worker v26）。
+只放連結不需要雲端服務；上傳檔案才需要。雲端服務（`tools/drive-worker`，Cloudflare Worker）由平台管理者架設一次，所有講師共用，設定步驟見 [`tools/drive-worker/README.md`](tools/drive-worker/README.md)；還沒架好時題本只顯示貼連結。資料存在獨立的 `files/<CODE>` 節點，刪組、合併、重置與刪課程時一併清理（重置保留講師公用）。部署需要一併更新資料庫規則及前端（Service Worker v27）。
 
 ## 課前問卷（一人一份）與統計頁
 
@@ -264,13 +264,13 @@ Service Worker 只快取介面本身（HTML／JS／圖示／CDN 函式庫），*
 | `app.js` | 進入點，只做開機／組裝，不含業務邏輯 |
 | `modules/` | 28 個 ES modules，實際邏輯都在這裡（見下方分工說明；統計圖在 `stats.js`） |
 | `styles/` | 16 個樣式檔（`base`／`group`／`group-qr`／`editlock`／`projection`／`proj-screens`／`editor`／`console`／`student`／`dialog`／`image`／`notebook`／`stats`／`join`／`files`／`survey-stats`） |
-| `sw.js` | Service Worker（動態快取，stale-while-revalidate）。改版時要 bump 檔案內的 `SW_VERSION`（目前 `v26`），否則使用者拿到的是舊快取 |
+| `sw.js` | Service Worker（動態快取，stale-while-revalidate）。改版時要 bump 檔案內的 `SW_VERSION`（目前 `v27`），否則使用者拿到的是舊快取 |
 | `manifest.webmanifest` | PWA 安裝設定 |
 | `icons/` | 192／512 SVG 圖示 |
 | `題目範本.json` | 範例題目，可直接匯入 |
 | `surveys/` | 課前問卷題目檔（可直接匯入，一人當一組填寫） |
 | `survey-stats.html` | 課前問卷統計頁（唯讀，邏輯在 `modules/survey-stats.js`，樣式在 `styles/survey-stats.css`） |
-| `tools/drive-proxy/` | 共享檔案區的雲端代收程式（Google Apps Script）與部署說明 |
+| `tools/drive-worker/` | 共享檔案區的雲端服務（Cloudflare Worker：講師 Google 登入、開上傳網址、建資料夾、過期清理）與設定說明 |
 | `database.rules.json` | Firebase Realtime Database 規則（部署用） |
 
 `app.js` 只負責開機與組裝，`modules/` 底下依職責分工：`firebase.js`／`util.js`／`storage.js` 是最底層的共用工具；`schema.js` 定義欄位型別與上限，`data.js` 是資料層，包辦 `normalizeCourse`（含舊資料遷移）與所有題目、小組、答案的資料庫讀寫；`state.js`／`ui.js`／`render.js` 是共用畫面骨架與重繪派發；`session.js`／`entry.js`／`student.js`／`teacher.js` 分別是連線生命週期、入口畫面、學員作答畫面、講師控制台；`live.js` 是活動標記與「已進入」標記的獨立訂閱，`editlock.js` 在它之上實作組內編輯鎖；`projection.js`（投影五模式）與 `editor.js`（頁面上編輯題目）是兩個獨立的新功能模組。詳細的模組邊界與跨模組介面見 `架構與模組規約.md`。

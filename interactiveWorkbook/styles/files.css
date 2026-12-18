@@ -39,10 +39,10 @@ body.teacher-console .files-btn{height:44px;padding:0 16px;border:1px solid #446
 /* 課前準備「共享檔案」分頁 */
 .prep-files .fp-prep-card{display:flex;flex-direction:column;gap:10px}
 .prep-files label{font-size:13px;color:#57534e}
-.fp-choice{display:flex;gap:10px;align-items:flex-start;border:1px solid #e7e5e4;border-radius:10px;padding:10px 12px;cursor:pointer;background:#fff}
+.fp-choice{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;border:1px solid #e7e5e4;border-radius:10px;padding:10px 12px;background:#fff}
 .fp-choice.is-on{border:2px solid #0f766e;background:#f0fdfa;padding:9px 11px}
-.fp-choice input{min-height:auto;margin-top:4px;accent-color:#0f766e}
-.fp-choice span{display:flex;flex-direction:column;gap:2px}
+.fp-choice span{display:flex;flex-direction:column;gap:2px;flex:1 1 200px;min-width:0}
+.fp-choice button{flex:0 0 auto}
 .fp-choice small{color:#57534e;font-size:12px}
 .fp-ping{margin:0;font-size:13px;color:#0f766e;min-height:1em}
 .fp-rules{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px;font-size:14px}

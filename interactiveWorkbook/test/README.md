@@ -51,6 +51,7 @@ IW_PORT=9000 IW_SRC=.. ./run.sh
 | `fake-firebase.js` | 假 RTDB 的瀏覽器端，介面與 `modules/firebase.js` 相同 |
 | `serve.mjs` | 靜態伺服器；把 `modules/firebase.js` 的請求換成假的，並代管假資料庫（兩個分頁要共用同一份資料，所以資料存在 node 行程裡，透過 SSE 推播變動） |
 | `smoke.mjs` | Playwright 測試腳本 |
+| `drive-worker.mjs` | 共享檔案雲端服務（`tools/drive-worker`）的單元測試，Google 與 KV 都是假的，不連網：`node test/drive-worker.mjs` |
 | `run.sh` | 一鍵：起伺服器 → 跑測試 → 收伺服器 |
 
 ## 已知的刻意簡化

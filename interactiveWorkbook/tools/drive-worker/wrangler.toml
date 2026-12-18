@@ -1,0 +1,24 @@
+# 互動題本｜共享檔案區的雲端服務
+# 部署步驟見 README.md。名稱可以改，改了之後網址會跟著變。
+name = "iw-drive"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+# 題本網站的來源，多個用逗號分隔
+ALLOWED_ORIGINS = "https://dreamgen.github.io"
+# Google 登入憑證的用戶端 ID（不是密鑰，可以放這裡）
+GOOGLE_CLIENT_ID = ""
+
+# 密鑰用指令設定，不要寫在這個檔案：
+#   npx wrangler secret put GOOGLE_CLIENT_SECRET
+#   npx wrangler secret put STATE_SECRET
+#   npx wrangler secret put ADMIN_KEY
+
+[[kv_namespaces]]
+binding = "TOKENS"
+id = "請貼上 npx wrangler kv namespace create TOKENS 給的 id"
+
+[triggers]
+# 每天台灣時間 03:00 清理過期的課程資料夾
+crons = ["0 19 * * *"]

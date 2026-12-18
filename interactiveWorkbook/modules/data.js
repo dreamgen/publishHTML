@@ -630,7 +630,7 @@ export async function deleteGroup(code, gid) {
   await clearLiveGroup(code, gid).catch(() => {});
   // 圖片欄位的圖在獨立子樹 images/<CODE>/<gid>，同樣要一併清掉，理由同上。
   await deleteImagesForGroup(code, gid).catch(() => {});
-  // 共享檔案的登記（files/<CODE>/items/<gid>）同理；雲端上的檔案留到保存期限由代收程式整批移到垃圾桶。
+  // 共享檔案的登記（files/<CODE>/items/<gid>）同理；雲端上的檔案留到保存期限由雲端服務整批移到垃圾桶。
   await deleteFilesForGroup(code, gid).catch(() => {});
   await deleteNotebook(code, gid);
   await deleteNotebookPresence(code, gid);

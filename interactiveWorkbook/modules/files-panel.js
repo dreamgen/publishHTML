@@ -4,8 +4,8 @@ import { deviceId } from './storage.js';
 import { askConfirm } from './dialog.js';
 import {
   PUBLIC_SCOPE, KEEP_DAYS, MAX_FILE_BYTES, watchFiles, watchAllFiles, addLink, uploadFile, removeItem,
-  storageOf, folderFor, formatBytes, parseFolderId, isProxyUrl, folderUrl,
-  saveStorage, pingStorage, setupFolders, SHARED_STORAGE,
+  folderFor, formatBytes, storageReady, serviceReady,
+  saveStorage, setupFolders, loginWithGoogle, useSharedStorage, PLATFORM_ACCOUNT,
 } from './files.js';
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -51,7 +51,7 @@ function listSection(title, sc, note) {
 }
 
 function canUpload(sc) {
-  return !!folderFor(data.config, sc) && isProxyUrl(storageOf(data.config).proxyUrl);
+  return storageReady(data.config) && !!folderFor(data.config, sc);
 }
 
 function whereNote(sc) {
@@ -164,7 +164,7 @@ async function startUpload(file) {
       onStage: (stage, p) => setProgress(stage === 'upload' ? `上傳中 ${Math.round(p * 100)}%｜${file.name}` : (stage === 'start' ? `準備上傳｜${file.name}` : `完成登記｜${file.name}`), p),
     });
     setProgress(null);
-    notify(result.warnings.length ? `已上傳，但${result.warnings[0]}。請講師檢查雲端分享設定。` : '已上傳到雲端暫存。');
+    notify('已上傳到雲端暫存。');
   } catch (err) {
     setProgress(null);
     notify(err.message);
@@ -227,43 +227,34 @@ export function refreshFilesPanel() {
 let prepOff = null;
 let prepData = { config: null, items: {} };
 let prepCode = '';
-let prepDraft = null; // 還沒存的選擇（模式、網址、根目錄、日期）
-let pingInfo = null;
+let prepDate = ''; // 還沒存的課程日期
 
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-
-function draftFromConfig(c) {
-  const st = storageOf(c);
-  return {
-    mode: st.mode,
-    proxyUrl: (c && c.proxyUrl) || st.proxyUrl || '',
-    root: st.mode === 'own' && c && c.rootId ? folderUrl(c.rootId) : '',
-    account: (c && c.mode === 'own' && c.account) || '',
-    classDate: (c && c.classDate) || todayStr(),
-  };
-}
 
 /** 課前準備分頁的內容（renderTeacher 呼叫）；資料靠 bindFilesPrep 的訂閱補上 */
 export function filesPrepSection() {
   const c = prepData.config;
-  if (!prepDraft) prepDraft = draftFromConfig(c);
-  const d = prepDraft;
+  if (!prepDate) prepDate = (c && c.classDate) || todayStr();
+  const ready = serviceReady();
   const groups = Object.entries(S.course.groups || {});
-  const made = c && c.course && c.course.id;
+  const linked = !!(c && c.mode);
+  const made = !!(c && c.course && c.course.id);
   const missing = groups.filter(([gid]) => !(c && c.groups && c.groups[gid])).length;
-  const sharedProxyFixed = !!SHARED_STORAGE.proxyUrl;
+  const who = !linked ? '' : c.mode === 'shared'
+    ? `目前使用平台共用空間（${E(c.account || PLATFORM_ACCOUNT)}）。`
+    : `目前存到 ${E(c.account)} 的雲端硬碟。`;
   const storageCard = `<div class="prep-card fp-prep-card">
-      <b>步驟 1｜選擇代收帳號與根目錄</b>
-      <span class="prep-card-note">學員不用登入，上傳的檔案由這個帳號代收，存進根目錄底下這門課的資料夾。</span>
-      <label class="fp-choice${d.mode === 'shared' ? ' is-on' : ''}"><input type="radio" name="fp-mode" value="shared"${d.mode === 'shared' ? ' checked' : ''}>
-        <span><b>直接用共用根目錄</b><small>${E(SHARED_STORAGE.account)}・<a href="${E(folderUrl(SHARED_STORAGE.rootId))}" target="_blank" rel="noopener">共用根目錄</a></small></span></label>
-      <label class="fp-choice${d.mode === 'own' ? ' is-on' : ''}"><input type="radio" name="fp-mode" value="own"${d.mode === 'own' ? ' checked' : ''}>
-        <span><b>換成我自己的帳號與資料夾</b><small>用自己的 Google 帳號部署一份代收程式，再貼上資料夾連結</small></span></label>
-      ${d.mode === 'own' ? `<label for="fp-root">根目錄資料夾連結</label><input id="fp-root" type="url" value="${E(d.root)}" placeholder="https://drive.google.com/drive/folders/…">` : ''}
-      ${d.mode === 'own' || !sharedProxyFixed ? `<label for="fp-proxy">代收程式網址${d.mode === 'shared' ? '（共用帳號部署後的網址）' : ''}</label><input id="fp-proxy" type="url" value="${E(d.proxyUrl)}" placeholder="https://script.google.com/macros/s/…/exec">` : ''}
-      <label for="fp-date">課程日期（從這天起算 ${KEEP_DAYS} 天後移到垃圾桶）</label><input id="fp-date" type="date" value="${E(d.classDate)}">
-      <div class="prep-row"><button type="button" class="outline-btn" id="fp-ping">測試連線</button><button type="button" class="navy-btn" id="fp-save">儲存設定</button></div>
-      <p class="fp-ping" id="fp-ping-result" role="status">${pingInfo ? E(pingInfo) : (c && c.account ? `目前使用：${E(c.account)}` : '')}</p>
+      <b>步驟 1｜連結雲端硬碟</b>
+      <span class="prep-card-note">${ready ? '學員不用登入。上傳的檔案存進你選的雲端硬碟，題本只會碰它自己建立的「互動題本」資料夾。' : '共享檔案的雲端服務還沒啟用，目前只能貼連結。'}</span>
+      <div class="fp-choice${linked && c.mode === 'google' ? ' is-on' : ''}">
+        <span><b>用我的 Google 帳號</b><small>按一次登入，檔案存在你自己的雲端硬碟</small></span>
+        <button type="button" class="navy-btn" id="fp-login"${ready ? '' : ' disabled'}>${linked && c.mode === 'google' ? '換帳號重新登入' : '用 Google 登入'}</button>
+      </div>
+      <div class="fp-choice${linked && c.mode === 'shared' ? ' is-on' : ''}">
+        <span><b>用平台共用空間</b><small>不用登入，檔案存在 ${E(PLATFORM_ACCOUNT)}</small></span>
+        <button type="button" class="outline-btn" id="fp-shared"${ready && !(linked && c.mode === 'shared') ? '' : ' disabled'}>${linked && c.mode === 'shared' ? '使用中' : '改用共用空間'}</button>
+      </div>
+      <p class="fp-ping" role="status">${who}</p>
     </div>`;
   const rulesCard = `<div class="prep-card fp-prep-card">
       <b>步驟 2｜規則</b>
@@ -271,12 +262,13 @@ export function filesPrepSection() {
     </div>`;
   const folderTiles = made ? `<div class="fp-folders">
       <a class="fp-folder" href="${E(c.public.url)}" target="_blank" rel="noopener"><b>${E(c.public.name)}</b><small>所有人可看・講師放檔案</small></a>
-      ${groups.map(([gid, g]) => { const f = c.groups && c.groups[gid]; return f ? `<a class="fp-folder" href="${E(f.url)}" target="_blank" rel="noopener"><b>${E(f.name)}</b><small>${E(g.name)}・同組可上傳</small></a>` : `<div class="fp-folder is-missing"><b>${E(g.name)}</b><small>還沒建立</small></div>`; }).join('')}
+      ${groups.map(([gid, g]) => { const f = c.groups && c.groups[gid]; return f ? `<a class="fp-folder" href="${E(f.url)}" target="_blank" rel="noopener"><b>${E(g.name)}</b><small>同組可上傳</small></a>` : `<div class="fp-folder is-missing"><b>${E(g.name)}</b><small>還沒建立</small></div>`; }).join('')}
     </div>` : '';
   const setupCard = `<div class="prep-card fp-prep-card">
       <b>步驟 3｜建立公用與各組資料夾</b>
-      <span class="prep-card-note">${made ? `已建立在「<a href="${E(c.course.url)}" target="_blank" rel="noopener">${E(c.course.name)}</a>」。之後新增小組，再按一次只會補建缺少的。` : `會在根目錄下建「${E(S.course.name)}_${E(S.session.code)}」，裡面放 00_講師公用和各組資料夾。`}</span>
-      <div class="prep-row"><button type="button" class="navy-btn" id="fp-setup"${groups.length ? '' : ' disabled'}>${made ? (missing ? `補建 ${missing} 組資料夾` : '重新檢查資料夾') : `建立公用＋${groups.length} 組資料夾`}</button>${groups.length ? '' : '<span class="prep-card-note">先到「小組」分頁建立小組。</span>'}</div>
+      <span class="prep-card-note">${made ? `已建立在「<a href="${E(c.course.url)}" target="_blank" rel="noopener">${E(c.course.name)}</a>」。之後新增小組，再按一次只會補建缺少的。` : `會在「互動題本」資料夾下建「${E(S.course.name)}_${E(S.session.code)}」，裡面放 00_講師公用和各組資料夾。`}</span>
+      <label for="fp-date">課程日期（從這天起算 ${KEEP_DAYS} 天後移到垃圾桶）</label><input id="fp-date" type="date" value="${E(prepDate)}">
+      <div class="prep-row"><button type="button" class="navy-btn" id="fp-setup"${groups.length && linked && ready ? '' : ' disabled'}>${made ? (missing ? `補建 ${missing} 組資料夾` : '重新檢查資料夾') : `建立公用＋${groups.length} 組資料夾`}</button>${!linked ? '<span class="prep-card-note">先完成步驟 1。</span>' : (groups.length ? '' : '<span class="prep-card-note">先到「小組」分頁建立小組。</span>')}</div>
       ${folderTiles}
     </div>`;
   const counts = groups.map(([gid, g]) => `<li><span>${E(g.name)}</span><b>${Object.keys((prepData.items || {})[gid] || {}).length}</b></li>`).join('');
@@ -289,77 +281,50 @@ export function filesPrepSection() {
   return `<section class="prep-pane prep-files"><h2>共享檔案</h2>${storageCard}${rulesCard}${setupCard}${overview}</section>`;
 }
 
-function readDraft() {
-  const v = (id) => { const el = document.querySelector(id); return el ? el.value.trim() : undefined; };
-  const mode = (document.querySelector('input[name="fp-mode"]:checked') || {}).value || prepDraft.mode;
-  prepDraft = {
-    ...prepDraft,
-    mode,
-    root: v('#fp-root') ?? prepDraft.root,
-    proxyUrl: v('#fp-proxy') ?? prepDraft.proxyUrl,
-    classDate: v('#fp-date') || prepDraft.classDate,
-  };
-  return prepDraft;
-}
-
-function draftStorage(d) {
-  if (d.mode === 'own') {
-    const rootId = parseFolderId(d.root);
-    if (!rootId) throw Error('請貼上雲端硬碟資料夾的連結。');
-    if (!isProxyUrl(d.proxyUrl)) throw Error('代收程式網址要像 https://script.google.com/macros/s/…/exec。');
-    return { mode: 'own', rootId, proxyUrl: d.proxyUrl };
-  }
-  const proxyUrl = SHARED_STORAGE.proxyUrl || d.proxyUrl;
-  if (!isProxyUrl(proxyUrl)) throw Error('共用帳號的代收程式還沒部署。部署後把網址貼在這裡，學員才能上傳檔案；貼連結不受影響。');
-  return { mode: 'shared', rootId: SHARED_STORAGE.rootId, proxyUrl };
-}
-
 /** 綁定課前準備「共享檔案」分頁；rerender 會自己重畫 */
 export function bindFilesPrep(rerenderFn) {
   const code = S.session.code;
   if (prepCode !== code || !prepOff) {
     if (prepOff) prepOff();
-    prepCode = code; prepDraft = null; pingInfo = null;
-    let first = true;
+    prepCode = code; prepDate = '';
     prepOff = watchAllFiles(code, (next) => {
       prepData = next;
-      if (first) { first = false; prepDraft = null; }
       if (S.session && S.session.role === 'teacher' && S.prepTab === 'f') rerenderFn();
     });
   }
-  document.querySelectorAll('input[name="fp-mode"]').forEach((r) => { r.onchange = () => { readDraft(); pingInfo = null; rerenderFn(); }; });
-  ['#fp-root', '#fp-proxy', '#fp-date'].forEach((id) => { const el = document.querySelector(id); if (el) el.oninput = () => readDraft(); });
-  document.querySelector('#fp-ping').onclick = async (ev) => {
+  const dateEl = document.querySelector('#fp-date');
+  if (dateEl) dateEl.oninput = () => { prepDate = dateEl.value; };
+  const busy = (btn, text) => { btn.disabled = true; btn.textContent = text; };
+  document.querySelector('#fp-login').onclick = async (ev) => {
     const btn = ev.currentTarget;
     try {
-      const st = draftStorage(readDraft());
-      btn.disabled = true; btn.textContent = '測試中…';
-      const r = await pingStorage(st.proxyUrl, st.rootId);
-      pingInfo = `連線成功：代收帳號 ${r.account}，根目錄「${(r.root && r.root.name) || ''}」可以使用。`;
-      if (prepDraft.mode === 'own') prepDraft.account = r.account;
-    } catch (err) { pingInfo = err.message; }
+      const pending = loginWithGoogle(code); // 先開視窗，避免被擋
+      busy(btn, '等待登入…');
+      const { email } = await pending;
+      const moved = await saveStorage(code, { mode: 'google', account: email, classDate: prepDate });
+      notify(`已連到 ${email} 的雲端硬碟。${moved ? '帳號換了，' : ''}請按步驟 3 建立資料夾。`);
+    } catch (err) { notify(err.message); }
     rerenderFn();
   };
-  document.querySelector('#fp-save').onclick = async (ev) => {
+  document.querySelector('#fp-shared').onclick = async (ev) => {
     const btn = ev.currentTarget;
     try {
-      const d = readDraft();
-      const st = draftStorage(d);
-      btn.disabled = true;
-      const moved = await saveStorage(code, { ...st, account: d.account, classDate: d.classDate });
-      notify(moved ? '設定已儲存。根目錄換了，請再按一次「建立公用與各組資料夾」。' : '設定已儲存。');
-    } catch (err) { notify(err.message); btn.disabled = false; }
+      busy(btn, '切換中…');
+      const r = await useSharedStorage(code);
+      await saveStorage(code, { mode: 'shared', account: r.account, classDate: prepDate });
+      notify('已改用平台共用空間，請按步驟 3 建立資料夾。');
+    } catch (err) { notify(err.message); }
+    rerenderFn();
   };
   document.querySelector('#fp-setup').onclick = async (ev) => {
     const btn = ev.currentTarget;
     try {
-      const d = readDraft();
-      const st = draftStorage(d);
-      btn.disabled = true; btn.textContent = '建立中…';
-      await saveStorage(code, { ...st, account: d.account, classDate: d.classDate });
+      busy(btn, '建立中…');
+      const c = prepData.config || {};
+      await saveStorage(code, { mode: c.mode, account: c.account, classDate: prepDate });
       const groups = Object.entries(S.course.groups || {}).sort((a, b) => (a[1].createdAt || 0) - (b[1].createdAt || 0)).map(([gid, g]) => ({ gid, name: g.name }));
       const r = await setupFolders(code, S.course.name, groups);
-      notify(r.warnings && r.warnings.length ? `資料夾已建立，但有 ${r.warnings.length} 個無法開啟連結分享，學員可能打不開檔案。請在雲端硬碟手動開啟「知道連結的人可檢視」。` : '公用與各組資料夾都已建立。');
+      notify(r.warnings && r.warnings.length ? '資料夾已建立，但無法開啟「知道連結的人可檢視」，學員可能打不開檔案。請在雲端硬碟手動開啟分享。' : '公用與各組資料夾都已建立。');
     } catch (err) { notify(err.message); }
     rerenderFn();
   };
@@ -369,5 +334,5 @@ export function bindFilesPrep(rerenderFn) {
 /** 離開講師控制台或換課程時收掉課前準備分頁的訂閱 */
 export function disposeFilesPrep() {
   if (prepOff) { prepOff(); prepOff = null; }
-  prepCode = ''; prepDraft = null; pingInfo = null; prepData = { config: null, items: {} };
+  prepCode = ''; prepDate = ''; prepData = { config: null, items: {} };
 }

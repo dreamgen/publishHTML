@@ -933,7 +933,7 @@ function bindPrepPane() {
         await remove(courseRef(code));
         await clearLiveCourse(code).catch(() => { /* live 是易變資料，清不掉不影響課程已被刪除的事實 */ });
         await deleteImagesForCourse(code).catch(() => { /* 同上：課程已刪除，圖片清不掉只是留下垃圾 */ });
-        await deleteFilesForCourse(code).catch(() => { /* 同上；雲端檔案到期由代收程式移到垃圾桶 */ });
+        await deleteFilesForCourse(code).catch(() => { /* 同上；雲端檔案到期由雲端服務移到垃圾桶 */ });
         await deleteNotebook(code, '');
         await deleteNotebookPresence(code);
         forgetCourse(code);

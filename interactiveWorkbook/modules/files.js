@@ -7,14 +7,14 @@ import { randomId } from './util.js';
 // 共享檔案區（2026-12 加入）
 //
 // 資料放在獨立子樹 files/<CODE>，不放在 courses 底下（主監聽不能被它觸發）：
-//   config: { mode, account, rootId, rootUrl, proxyUrl, keepDays, classDate,
+//   config: { mode:'google'|'shared', account, keepDays, classDate, root:{id,url,name},
 //             course:{id,url,name}, public:{id,url,name}, groups:{gid:{id,url,name}}, setupAt, expires }
 //   items/<scope>/<itemId>: { kind:'link'|'file', url, title, host, fileId?, size?, mime?, by, device, createdAt }
 // scope 是 'public'（講師公用，所有人可看）或小組的 gid。
 //
-// 公開連結只存網址；上傳的檔案經由「雲端代收程式」（tools/drive-proxy，Google Apps Script）
-// 存進講師選的雲端硬碟根目錄。學員不必登入 Google。
-// 這一層只負責資料與代收程式的呼叫；畫面在 files-panel.js。
+// 公開連結只存網址；上傳的檔案經由雲端服務（tools/drive-worker，Cloudflare Worker）
+// 存進講師用 Google 登入的雲端硬碟（或平台共用空間）。學員不必登入 Google。
+// 這一層只負責資料與雲端服務的呼叫；畫面在 files-panel.js。
 // ──────────────────────────────────────────────────────────────────────────────
 
 export const PUBLIC_SCOPE = 'public';
@@ -23,44 +23,22 @@ export const KEEP_DAYS = 30;
 export const MAX_ITEMS_PER_SCOPE = 60;
 
 /**
- * 平台提供的共用根目錄。講師可以直接用，也可以換成自己的帳號與資料夾。
- * proxyUrl 是用 zi.app.service 帳號部署 tools/drive-proxy 之後得到的網址；部署前留空，
- * 講師在「共享檔案」分頁貼上即可（會存進這門課的設定）。
+ * 共享檔案的雲端服務（tools/drive-worker，Cloudflare Worker）。
+ * 講師在題本按「用 Google 登入」，檔案就存進講師自己的雲端硬碟；
+ * 不想登入的講師可以用平台共用空間（平台帳號由管理者登入一次）。
+ * 服務部署好之前留空：這時只能貼連結，不能上傳檔案。
  */
-export const SHARED_STORAGE = Object.freeze({
-  account: 'zi.app.service@1-kuan-tao.org.tw',
-  rootId: '1DFoQdDTF_Bc80zilFrQ5B_x8jmUtKIVK',
-  proxyUrl: '',
-});
+export const DRIVE_SERVICE_URL = '';
+export const PLATFORM_ACCOUNT = 'zi.app.service@1-kuan-tao.org.tw';
 
 export const folderUrl = (id) => `https://drive.google.com/drive/folders/${id}`;
 
-/** 從雲端硬碟資料夾連結或直接的 ID 取出資料夾 ID；認不出來回傳 '' */
-export function parseFolderId(input) {
-  const s = String(input || '').trim();
-  const m = s.match(/\/folders\/([A-Za-z0-9_-]{10,})/) || s.match(/[?&]id=([A-Za-z0-9_-]{10,})/);
-  if (m) return m[1];
-  return /^[A-Za-z0-9_-]{10,}$/.test(s) ? s : '';
-}
+/** 雲端服務部署好了嗎 */
+export const serviceReady = () => /^https:\/\/[^/]+/.test(DRIVE_SERVICE_URL);
 
-/** 代收程式網址只接受 Apps Script 網頁應用程式 */
-export function isProxyUrl(input) {
-  try {
-    const u = new URL(String(input || '').trim());
-    return u.protocol === 'https:' && u.hostname === 'script.google.com' && /\/macros\/s\/[^/]+\/exec$/.test(u.pathname);
-  } catch { return false; }
-}
-
-/** 這門課實際使用的儲存設定（沒存過就是平台共用的那一組） */
-export function storageOf(config) {
-  const c = config || {};
-  if (c.mode === 'own') return { mode: 'own', account: c.account || '', rootId: c.rootId || '', proxyUrl: c.proxyUrl || '' };
-  return {
-    mode: 'shared',
-    account: SHARED_STORAGE.account,
-    rootId: SHARED_STORAGE.rootId,
-    proxyUrl: SHARED_STORAGE.proxyUrl || c.proxyUrl || '',
-  };
+/** 這門課有沒有能用的雲端空間（已選帳號且建過資料夾） */
+export function storageReady(config) {
+  return serviceReady() && !!(config && config.mode && config.course && config.course.id);
 }
 
 /** 這一組（或講師公用）的雲端資料夾 ID；還沒建立回傳 '' */
@@ -149,25 +127,24 @@ export async function addLink(code, scope, { url, title, by, device }) {
   return id;
 }
 
-/** 呼叫代收程式。用 text/plain 送出，瀏覽器不會先送預檢請求。 */
-export async function callProxy(proxyUrl, action, payload = {}) {
-  if (!isProxyUrl(proxyUrl)) throw Error('還沒設定雲端代收程式，目前只能貼連結。');
+/** 呼叫雲端服務。用 text/plain 送出，瀏覽器不會先送預檢請求。 */
+export async function callService(action, payload = {}) {
+  if (!serviceReady()) throw Error('共享檔案的雲端服務還沒啟用，目前只能貼連結。');
   let res;
   try {
-    res = await fetch(proxyUrl, {
+    res = await fetch(DRIVE_SERVICE_URL.replace(/\/+$/, '') + '/', {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({ action, ...payload }),
-      redirect: 'follow',
     });
-  } catch { throw Error('連不到雲端代收程式，請確認網路，或請講師檢查代收程式的部署是否開放給「所有人」。'); }
+  } catch { throw Error('連不到雲端服務，請確認網路後再試一次。'); }
   let data;
-  try { data = await res.json(); } catch { throw Error('雲端代收程式沒有正確回應，可能還沒部署完成或需要重新授權。'); }
-  if (!data || !data.ok) throw Error((data && data.error) || '雲端代收程式回報錯誤。');
+  try { data = await res.json(); } catch { throw Error('雲端服務沒有正確回應，請稍後再試。'); }
+  if (!data || !data.ok) throw Error((data && data.error) || '雲端服務回報錯誤。');
   return data;
 }
 
-/** 把檔案 PUT 到代收程式開好的上傳網址，onProgress(0~1) */
+/** 把檔案 PUT 到雲端服務開好的上傳網址，onProgress(0~1) */
 function putFile(uploadUrl, file, onProgress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -193,25 +170,23 @@ export async function uploadFile(code, scope, file, { by, device, onStage } = {}
   if (!file || !file.size) throw Error('請選擇一個檔案。');
   if (file.size > MAX_FILE_BYTES) throw Error(`「${file.name}」有 ${formatBytes(file.size)}，超過 100 MB。大影片請先放到自己的雲端，再貼分享連結。`);
   const config = await readFilesConfig(code);
-  const folderId = folderFor(config, scope);
-  if (!folderId) throw Error('講師還沒建立這一組的雲端資料夾，目前只能貼連結。');
-  const { proxyUrl } = storageOf(config);
+  if (!storageReady(config) || !folderFor(config, scope)) throw Error('講師還沒建立這一組的雲端資料夾，目前只能貼連結。');
   await assertRoom(code, scope);
   onStage && onStage('start', 0);
-  const { uploadUrl } = await callProxy(proxyUrl, 'start', {
-    folderId, name: file.name, mime: file.type || 'application/octet-stream', size: file.size, origin: location.origin,
+  const { uploadUrl } = await callService('start', {
+    course: code, scope, name: file.name, mime: file.type || 'application/octet-stream', size: file.size,
   });
   onStage && onStage('upload', 0);
   const uploaded = await putFile(uploadUrl, file, (p) => onStage && onStage('upload', p));
   onStage && onStage('finish', 1);
-  const done = await callProxy(proxyUrl, 'finish', { fileId: uploaded.id, folderId });
+  const done = await callService('finish', { course: code, scope, fileId: uploaded.id });
   const id = randomId(8);
   await set(filesRef(code, `items/${scope}/${id}`), {
     kind: 'file', url: done.url, title: cleanTitle(done.name || file.name, '檔案'), host: '雲端暫存',
     fileId: done.id, size: Number(done.size) || file.size, mime: String(done.mime || file.type || '').slice(0, 100),
     by: cleanTitle(by, '講師').slice(0, 40), device: String(device || ''), createdAt: Date.now(),
   });
-  return { id, warnings: done.warnings || [] };
+  return { id };
 }
 
 /** 刪除一筆素材；上傳的檔案順便移到雲端垃圾桶（失敗不擋，題本這邊照樣移除） */
@@ -221,69 +196,77 @@ export async function removeItem(code, scope, id) {
   const item = snap.val();
   if (!item) return;
   await remove(filesRef(code, `items/${scope}/${id}`));
-  if (item.kind === 'file' && item.fileId) {
-    const config = await readFilesConfig(code);
-    const { proxyUrl } = storageOf(config);
-    if (isProxyUrl(proxyUrl)) await callProxy(proxyUrl, 'trash', { fileId: item.fileId }).catch(() => {});
+  if (item.kind === 'file' && item.fileId && serviceReady()) {
+    await callService('trash', { course: code, fileId: item.fileId }).catch(() => {});
   }
 }
 
 // ─── 講師：設定與建立資料夾 ──────────────────────────────────────────────────
 
-/** 存儲存設定（換根目錄時清掉舊的資料夾對應，下次建立會在新根目錄底下重建） */
-export async function saveStorage(code, { mode, account, rootId, proxyUrl, classDate }) {
+/** 查雲端服務上這門課的狀態：{ mode:'google'|'shared'|'', account, platform } */
+export async function storageStatus(code) {
+  return callService('status', { course: code });
+}
+
+/** 講師用自己的 Google 帳號登入（開新視窗）；完成時 resolve({ email }) */
+export function loginWithGoogle(code) {
+  if (!serviceReady()) return Promise.reject(Error('共享檔案的雲端服務還沒啟用。'));
+  const base = DRIVE_SERVICE_URL.replace(/\/+$/, '');
+  const url = `${base}/auth/start?course=${encodeURIComponent(code)}&origin=${encodeURIComponent(location.origin)}`;
+  const win = window.open(url, 'iw-drive-auth', 'width=520,height=680');
+  if (!win) return Promise.reject(Error('瀏覽器擋住了登入視窗，請允許這個網站開啟彈出視窗後再按一次。'));
+  const serviceOrigin = new URL(base).origin;
+  return new Promise((resolve, reject) => {
+    const timer = setInterval(() => {
+      if (win.closed) { cleanup(); reject(Error('登入視窗關掉了，還沒完成登入。')); }
+    }, 800);
+    function onMsg(e) {
+      if (e.origin !== serviceOrigin || !e.data || e.data.type !== 'iw-drive-auth' || e.data.course !== code) return;
+      cleanup();
+      if (e.data.ok) resolve({ email: String(e.data.email || '') });
+      else reject(Error(String(e.data.error || '沒有完成登入。')));
+    }
+    function cleanup() { clearInterval(timer); window.removeEventListener('message', onMsg); }
+    window.addEventListener('message', onMsg);
+  });
+}
+
+/** 講師改用平台共用空間 */
+export async function useSharedStorage(code) {
+  return callService('useShared', { course: code });
+}
+
+/** 記下帳號選擇與上課日期（換帳號時清掉舊的資料夾對應，要重新建立） */
+export async function saveStorage(code, { mode, account, classDate }) {
   await authReady;
   const before = (await readFilesConfig(code)) || {};
-  const next = mode === 'own'
-    ? { mode: 'own', account: account || '', rootId, proxyUrl }
-    : { mode: 'shared', account: SHARED_STORAGE.account, rootId: SHARED_STORAGE.rootId, proxyUrl: SHARED_STORAGE.proxyUrl || proxyUrl || '' };
-  const moved = before.rootId && before.rootId !== next.rootId;
+  const moved = !!before.mode && (before.mode !== mode || (before.account || '') !== (account || ''));
   await update(filesRef(code, 'config'), {
-    ...next,
-    rootUrl: folderUrl(next.rootId),
-    classDate: classDate || before.classDate || '',
-    keepDays: KEEP_DAYS,
-    ...(moved ? { course: null, public: null, groups: null, setupAt: null, expires: null } : {}),
+    mode, account: account || '', classDate: classDate || before.classDate || '', keepDays: KEEP_DAYS,
+    ...(moved ? { root: null, course: null, public: null, groups: null, setupAt: null, expires: null } : {}),
   });
   return moved;
 }
 
-/** 測試代收程式：回傳 { account, root:{id,name,url} } */
-export async function pingStorage(proxyUrl, rootId) {
-  return callProxy(proxyUrl, 'ping', { rootId });
-}
-
 /**
- * 建立（或補建）題本資料夾：根目錄／<課程名稱>_<代碼>／00_講師公用＋各組。
+ * 建立（或補建）題本資料夾：<帳號的雲端硬碟>／互動題本／<課程名稱>_<代碼>／00_講師公用＋各組。
  * groups: [{gid, name}]（依小組順序）
  */
 export async function setupFolders(code, courseName, groups) {
   await authReady;
   const config = (await readFilesConfig(code)) || {};
-  const storage = storageOf(config);
-  if (!storage.rootId) throw Error('請先選擇根目錄。');
-  const result = await callProxy(storage.proxyUrl, 'setup', {
-    rootId: storage.rootId,
-    title: `${courseName}_${code}`,
-    classDate: config.classDate || '',
-    keepDays: KEEP_DAYS,
-    existing: {
-      courseId: config.course && config.course.id,
-      publicId: config.public && config.public.id,
-      groups: Object.fromEntries(Object.entries(config.groups || {}).map(([gid, g]) => [gid, g && g.id])),
-    },
-    groups,
+  const result = await callService('setup', {
+    course: code, title: `${courseName}_${code}`, classDate: config.classDate || '', keepDays: KEEP_DAYS, groups,
   });
+  const names = Object.fromEntries(groups.map((g) => [g.gid, g.name]));
   await update(filesRef(code, 'config'), {
-    mode: storage.mode,
-    account: result.account || storage.account,
-    rootId: storage.rootId,
-    rootUrl: folderUrl(storage.rootId),
-    proxyUrl: storage.proxyUrl,
+    mode: result.mode,
+    account: result.account || '',
     keepDays: KEEP_DAYS,
+    root: result.root,
     course: result.course,
     public: result.public,
-    groups: { ...(config.groups || {}), ...result.groups },
+    groups: Object.fromEntries(Object.entries(result.groups || {}).filter(([gid]) => gid in names).map(([gid, g]) => [gid, { ...g, name: names[gid] }])),
     setupAt: Date.now(),
     expires: result.expires || null,
   });
@@ -292,7 +275,7 @@ export async function setupFolders(code, courseName, groups) {
 
 // ─── 清理（刪小組、合併、重置、刪課程） ──────────────────────────────────────
 
-/** 刪小組：題本這邊的素材登記一併移除；雲端檔案留在原資料夾，到期由代收程式整個移到垃圾桶 */
+/** 刪小組：題本這邊的素材登記一併移除；雲端檔案留在原資料夾，到期由雲端服務整個移到垃圾桶 */
 export async function deleteFilesForGroup(code, gid) {
   await authReady;
   await update(filesRef(code), { [`items/${gid}`]: null, [`config/groups/${gid}`]: null });
@@ -317,8 +300,10 @@ export async function resetFilesForCourse(code) {
   await update(filesRef(code), updates);
 }
 
-/** 刪除課程：整個 files/<CODE> 一起刪 */
+/** 刪除課程：整個 files/<CODE> 一起刪，雲端上的課程資料夾移到垃圾桶 */
 export async function deleteFilesForCourse(code) {
   await authReady;
+  const config = (await get(filesRef(code, 'config'))).val();
   await remove(filesRef(code));
+  if (config && config.mode && serviceReady()) await callService('removeCourse', { course: code }).catch(() => {});
 }
