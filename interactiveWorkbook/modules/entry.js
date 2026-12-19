@@ -403,19 +403,19 @@ export function renderStudentEntry(prefill = {}) {
       S.busy = true;
       submit.disabled = true;
       try {
-        // 送出當下再查一次：從打開畫面到按下送出之間，講師可能剛建立或刪除了組別。
-        const fresh = await listGroups(state.code);
-        if (!fresh) throw Error('找不到這個加入代碼，請確認講師提供的代碼。');
-        state.info = { code: state.code, ...fresh };
-        if (!fresh.allowStudentGroupNames && !fresh.groups.length) { renderJoinWaiting(state.code, fresh.courseName); return; }
         let target = state.choice;
-        if (target && target.gid && !fresh.groups.some((x) => x.gid === target.gid)) {
-          throw Error('這一組剛剛被講師刪除或合併了，請回上一步重新選擇。');
-        }
-        if (target && target.name) {
-          const hit = fresh.groups.find((x) => x.nameKey === normalizeGroupName(target.name));
-          if (hit) target = { gid: hit.gid };
-          else if (!fresh.allowStudentGroupNames) throw Error('這場課程的組別由講師預先建立，請回上一步從清單中選擇。');
+        let fresh = state.info;
+        // 只有自訂新組名時才重新查整份課程；點選既有小組直接由 joinGroup 驗證該組葉節點，避免每次加入都下載整份課程。
+        if (!(target && target.gid)) {
+          fresh = await listGroups(state.code);
+          if (!fresh) throw Error('找不到這個加入代碼，請確認講師提供的代碼。');
+          state.info = { code: state.code, ...fresh };
+          if (!fresh.allowStudentGroupNames && !fresh.groups.length) { renderJoinWaiting(state.code, fresh.courseName); return; }
+          if (target && target.name) {
+            const hit = fresh.groups.find((x) => x.nameKey === normalizeGroupName(target.name));
+            if (hit) target = { gid: hit.gid };
+            else if (!fresh.allowStudentGroupNames) throw Error('這場課程的組別由講師預先建立，請回上一步從清單中選擇。');
+          }
         }
         await finishJoin(state.code, target, author, fresh, chosenName());
       } catch (err) {

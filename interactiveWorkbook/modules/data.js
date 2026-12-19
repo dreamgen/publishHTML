@@ -804,34 +804,55 @@ function withPerson(group, who, device) {
   return { ...group, people };
 }
 
+async function joinExistingGroup(code, wantGid, who, device) {
+  const pid = personKey(who);
+  const [nameSnap, groupNameSnap, personSnap] = await Promise.all([
+    get(courseRef(code, 'name')),
+    get(courseRef(code, `groups/${wantGid}/name`)),
+    pid ? get(courseRef(code, `groups/${wantGid}/people/${pid}`)) : Promise.resolve(null),
+  ]);
+  if (!nameSnap.exists()) throw Error('找不到這個加入代碼，請確認講師提供的代碼。');
+  if (!groupNameSnap.exists()) throw Error('這一組已經不存在，可能剛被講師刪除。請回上一步重新選擇組別。');
+  const now = Date.now();
+  const patch = { author: who };
+  if (pid) {
+    const prev = (personSnap && personSnap.exists() && personSnap.val()) || {};
+    patch[`people/${pid}/name`] = prev.name || who;
+    patch[`people/${pid}/joinedAt`] = prev.joinedAt || now;
+    patch[`people/${pid}/lastJoinedAt`] = now;
+    if (device) patch[`people/${pid}/device`] = device;
+  }
+  await update(courseRef(code, `groups/${wantGid}`), patch);
+  return {
+    gid: wantGid, pid, name: nameSnap.val() || '', created: false,
+  };
+}
+
 export async function joinGroup(code, target, author, options = {}) {
   const device = String((options && options.device) || '');
   await authReady;
-  const raw = await fetchCourse(code);
-  if (!raw) throw Error('找不到這個加入代碼，請確認講師提供的代碼。');
-  const courseName = raw.name || '';
-  const allowNames = raw.allowStudentGroupNames !== false;
   const who = String(author ?? '').trim();
   const pick = (target && typeof target === 'object') ? target : { name: target };
   const wantGid = pick.gid ? String(pick.gid) : '';
   const wantName = String(pick.name ?? '').trim();
 
-  if (wantGid) {
-    const outcome = await groupsTransaction(code, (groups) => {
-      const current = groups[wantGid];
-      if (!current) return { missing: true };
-      return { value: { ...groups, [wantGid]: withPerson({ ...current, author: who }, who, device) } };
-    });
-    if (outcome.missing) throw Error('這一組已經不存在，可能剛被講師刪除。請回上一步重新選擇組別。');
-    return {
-      gid: wantGid, pid: personKey(who), name: courseName, created: false,
-    };
-  }
+  if (wantGid) return joinExistingGroup(code, wantGid, who, device);
+
+  const raw = await fetchCourse(code);
+  if (!raw) throw Error('找不到這個加入代碼，請確認講師提供的代碼。');
+  const courseName = raw.name || '';
+  const allowNames = raw.allowStudentGroupNames !== false;
 
   if (!wantName) throw Error('請填寫組別名稱。');
   if (wantName.length > 100) throw Error('組別名稱請控制在 100 字以內。');
   const nameKey = normalizeGroupName(wantName);
   if (!nameKey) throw Error('組別名稱不可以只有空白或標點。');
+
+  const existingGid = Object.keys(raw.groups || {}).find((k) => {
+    const g = (raw.groups || {})[k] || {};
+    return ((g.nameKey || normalizeGroupName(g.name || '')) === nameKey);
+  });
+  if (existingGid) return joinExistingGroup(code, existingGid, who, device);
 
   let gid = null;
   let created = false;
@@ -1011,27 +1032,26 @@ export async function saveAnswer(code, gid, qid, answerObject, expectedRevision,
 /**
  * 儲存個人題的答案。與 saveAnswer 同一套規矩（題目還在、revision 比對、null 不中止），
  * 只是寫在 groups/<gid>/people/<pid> 底下，而且不需要組內編輯權。
- * transaction 開在整個小組節點：小組被刪除時才能明確回報，不會在已刪除的小組底下長出半個人。
+ * transaction 只鎖在個人節點（groups/<gid>/people/<pid>），不與同組或其他組的寫入互相碰撞。
  */
 async function savePersonOnce(code, gid, pid, qid, json, expectedRevision, complete, name) {
   let conflict = false;
   let missing = false;
-  const result = await runTransaction(courseRef(code, `groups/${gid}`), (current) => {
+  const result = await runTransaction(courseRef(code, `groups/${gid}/people/${pid}`), (current) => {
     conflict = false; missing = false;
-    if (current === null) { missing = true; return null; }
-    const people = { ...(current.people || {}) };
-    const me = { ...(people[pid] || {}) };
+    if (current === null && expectedRevision > 0) { missing = true; return null; }
+    const me = current || {};
     const rev = Number((me.revision || {})[qid] || 0);
     if (rev !== expectedRevision) { conflict = true; return undefined; }
-    people[pid] = {
+    return {
       ...me,
       name: me.name || name || '',
+      joinedAt: me.joinedAt || Date.now(),
       answers: { ...(me.answers || {}), [qid]: json },
       complete: { ...(me.complete || {}), [qid]: !!complete },
       revision: { ...(me.revision || {}), [qid]: rev + 1 },
       updated: { ...(me.updated || {}), [qid]: Date.now() },
     };
-    return { ...current, people };
   }, TX_OPTS);
   return { result, conflict, missing };
 }
@@ -1039,15 +1059,19 @@ async function savePersonOnce(code, gid, pid, qid, json, expectedRevision, compl
 export async function savePersonAnswer(code, gid, pid, qid, answerObject, expectedRevision, complete, name) {
   await authReady;
   if (!pid) throw Error('找不到你的姓名紀錄，請按「更正」重新加入。');
-  const exSnap = await get(courseRef(code, 'exercisesJson'));
+  const [exSnap, groupSnap] = await Promise.all([
+    get(courseRef(code, 'exercisesJson')),
+    get(courseRef(code, `groups/${gid}/name`)),
+  ]);
   const list = parseExercises(exSnap.exists() ? exSnap.val() : '');
   if (!list.some((exDef) => exDef.qid === qid)) {
     throw Error('這一題已被講師刪除，無法儲存。請先複製保留畫面上的文字，再重新載入頁面。');
   }
+  if (!groupSnap.exists()) throw Error('此組已被講師刪除或課程已重置，請重新加入。');
   const json = JSON.stringify(answerObject);
   let { result, conflict, missing } = await savePersonOnce(code, gid, pid, qid, json, expectedRevision, complete, name);
   if (missing) {
-    const snap = await get(courseRef(code, `groups/${gid}`));
+    const snap = await get(courseRef(code, `groups/${gid}/name`));
     if (!snap.exists()) throw Error('此組已被講師刪除或課程已重置，請重新加入。');
     ({ result, conflict, missing } = await savePersonOnce(code, gid, pid, qid, json, expectedRevision, complete, name));
     if (missing) throw Error('此組已被講師刪除或課程已重置，請重新加入。');
@@ -1055,7 +1079,7 @@ export async function savePersonAnswer(code, gid, pid, qid, answerObject, expect
   if (conflict) throw Error('你的答案已在另一台裝置更新或由講師清除。請先複製保留畫面上的文字，再按「重新載入本題」。');
   if (!result.committed) throw Error('儲存未完成，請再試一次。');
   const saved = result.snapshot.val() || {};
-  return Number((((saved.people || {})[pid] || {}).revision || {})[qid] || 0);
+  return Number(((saved.revision || {})[qid]) || 0);
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
