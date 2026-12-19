@@ -50,11 +50,22 @@ function notifySubscribers() {
 
 /**
  * 開始訂閱 live/<CODE>。重複呼叫會先取消上一條訂閱，切換課程時不會留下殭屍監聽。
+ * 學員傳入 gid 時只訂閱自己那一組的 editLocks/<gid>，避免把全班的 activity／entered／editLocks 都廣播給每台手機。
  */
-export function watchLive(code) {
+export function watchLive(code, gid = null) {
   stopWatchLive();
   markedCache.clear();
   enteredCache.clear();
+  if (gid) {
+    S.unwatchLive = onValue(liveRef(code, `editLocks/${gid}`), (snap) => {
+      const lock = snap.exists() ? snap.val() : null;
+      S.live = { activity: {}, editLocks: lock ? { [gid]: lock } : {}, entered: {} };
+      notifySubscribers();
+    }, () => {
+      // live 資料是輔助性的：讀不到時畫面仍要能用，不要為了它打斷課程，也不要洗版通知。
+    });
+    return;
+  }
   S.unwatchLive = onValue(liveRef(code), (snap) => {
     const raw = (snap.exists() ? snap.val() : null) || {};
     S.live = { activity: raw.activity || {}, editLocks: raw.editLocks || {}, entered: raw.entered || {} };

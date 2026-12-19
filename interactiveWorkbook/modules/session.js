@@ -50,7 +50,7 @@ export function startSession(next) {
   if (S.unwatch) { S.unwatch(); S.unwatch = null; }
   shell('<div class="card"><p>載入課程中…</p></div>', { subtitle: next.courseName });
   // 活動標記與編輯鎖走另一條訂閱（見 live.js），刻意不讓它們觸發這裡的主監聽。
-  watchLive(next.code);
+  watchLive(next.code, next.role === 'student' ? next.gid : null);
   S.unwatch = onValue(courseRef(next.code), (snap) => {
     applySnapshot(snap.exists() ? snap.val() : null);
   }, (err) => {

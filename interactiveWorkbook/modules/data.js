@@ -1009,24 +1009,32 @@ export async function saveAnswerOnce(code, gid, qid, json, expectedRevision, com
 
 export async function saveAnswer(code, gid, qid, answerObject, expectedRevision, complete, author) {
   await authReady;
-  // 題目可能在作答期間被講師刪除。先確認這個 qid 還在題目清單裡，避免寫出一筆沒有題目的孤兒答案；
-  // 也順便保證不會因為題號位移而把答案存到別題（qid 化之後本來就不會，但錯誤訊息要講得清楚）。
-  const exSnap = await get(courseRef(code, 'exercisesJson'));
+  // 題目可能在作答期間被講師刪除；只讀需要的葉節點，並以多路徑 update 寫回，
+  // 不重寫整個 groups/<gid>（避免覆蓋或碰撞同組的 people/* 個人題與加入紀錄）。
+  const [exSnap, groupSnap, revSnap] = await Promise.all([
+    get(courseRef(code, 'exercisesJson')),
+    get(courseRef(code, `groups/${gid}/name`)),
+    get(courseRef(code, `groups/${gid}/revision/${qid}`)),
+  ]);
   const list = parseExercises(exSnap.exists() ? exSnap.val() : '');
   if (!list.some((exDef) => exDef.qid === qid)) {
     throw Error('這一題已被講師刪除，無法儲存。請先複製保留畫面上的文字，再重新載入頁面。');
   }
-  const json = JSON.stringify(answerObject);
-  let { result, conflict, missing } = await saveAnswerOnce(code, gid, qid, json, expectedRevision, complete, author);
-  if (missing) {
-    const snap = await get(courseRef(code, `groups/${gid}`));
-    if (!snap.exists()) throw Error('此組已被講師刪除或課程已重置，請重新加入。');
-    ({ result, conflict, missing } = await saveAnswerOnce(code, gid, qid, json, expectedRevision, complete, author));
-    if (missing) throw Error('此組已被講師刪除或課程已重置，請重新加入。');
+  if (!groupSnap.exists()) throw Error('此組已被講師刪除或課程已重置，請重新加入。');
+  const rev = Number((revSnap.exists() ? revSnap.val() : 0) || 0);
+  if (rev !== expectedRevision) {
+    throw Error('本題已在其他裝置更新或由講師清除。請先複製保留畫面上的文字，再按「重新載入本題」。');
   }
-  if (conflict) throw Error('本題已在其他裝置更新或由講師清除。請先複製保留畫面上的文字，再按「重新載入本題」。');
-  if (!result.committed) throw Error('儲存未完成，請再試一次。');
-  return revisionOf(result.snapshot.val(), qid);
+  const nextRev = rev + 1;
+  const patch = {
+    [`answers/${qid}`]: JSON.stringify(answerObject),
+    [`complete/${qid}`]: !!complete,
+    [`revision/${qid}`]: nextRev,
+    [`updated/${qid}`]: Date.now(),
+    ...(author ? { author } : {}),
+  };
+  await update(courseRef(code, `groups/${gid}`), patch);
+  return nextRev;
 }
 
 /**
