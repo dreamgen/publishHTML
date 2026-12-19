@@ -60,6 +60,9 @@ export const DB_ROOT = 'artifacts/interactiveWorkbook/public/data';
 export const COURSES = `${DB_ROOT}/courses`;
 export const AUTH_SLOW_MS = 12000;
 export const authReady = Promise.resolve({ uid: 'fake-test-uid' });
+export const isPermissionDenied = (err) => /permission[_ ]denied/i.test(String((err && (err.code || err.message)) || err || ''));
+export const refreshAuth = () => authReady;
+export const withAuthRetry = (fn) => fn();
 
 export function ref(_db, pathStr) {
   return { _path: String(pathStr || '') };

@@ -5,7 +5,9 @@ import {
 } from './state.js';
 import { saveSession, clearSession } from './storage.js';
 import { shell } from './ui.js';
-import { onValue, courseRef } from './firebase.js';
+import {
+  onValue, courseRef, isPermissionDenied, refreshAuth,
+} from './firebase.js';
 import { normalizeCourse } from './data.js';
 import { notify } from './util.js';
 import { renderEntry } from './entry.js';
@@ -50,12 +52,24 @@ export function startSession(next) {
   if (S.unwatch) { S.unwatch(); S.unwatch = null; }
   shell('<div class="card"><p>載入課程中…</p></div>', { subtitle: next.courseName });
   // 活動標記與編輯鎖走另一條訂閱（見 live.js），刻意不讓它們觸發這裡的主監聽。
-  watchLive(next.code, next.role === 'student' ? next.gid : null);
-  S.unwatch = onValue(courseRef(next.code), (snap) => {
-    applySnapshot(snap.exists() ? snap.val() : null);
-  }, (err) => {
-    notify('連線中斷：' + err.message);
-  });
+  const attach = (retried = false) => {
+    if (S.session !== next) return;
+    watchLive(next.code, next.role === 'student' ? next.gid : null);
+    if (S.unwatch) { S.unwatch(); S.unwatch = null; }
+    S.unwatch = onValue(courseRef(next.code), (snap) => {
+      applySnapshot(snap.exists() ? snap.val() : null);
+    }, async (err) => {
+      if (!retried && isPermissionDenied(err)) {
+        try {
+          await refreshAuth();
+          if (S.session === next) attach(true);
+          return;
+        } catch { /* fall through to notify */ }
+      }
+      notify('連線中斷：' + err.message);
+    });
+  };
+  attach(false);
 }
 
 export function applySnapshot(raw) {

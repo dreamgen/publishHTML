@@ -2,7 +2,9 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.6.1/firebas
 import {
   getDatabase, ref, get, set, update, remove, onValue, onChildAdded, onDisconnect, runTransaction,
 } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-database.js';
-import { getAuth, signInAnonymously, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js';
+import {
+  initializeAuth, getAuth, browserLocalPersistence, browserSessionPersistence, inMemoryPersistence, signInAnonymously, signOut,
+} from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js';
 
 // 其他模組共用的 RTDB 函式，統一從這裡取得，不要各自 import firebase-database.js。
 export {
@@ -27,19 +29,63 @@ export const COURSES = `${DB_ROOT}/courses`;
 
 const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
-const auth = getAuth(app);
+// Safari 私密瀏覽／阻擋 Cookie／WebView 下，預設的 IndexedDB 容易異常導致 RTDB 收到 auth == null。
+// 資料庫規則只驗 auth != null，略過 IndexedDB 改用 localStorage → sessionStorage → 記憶體。
+let auth;
+try {
+  auth = initializeAuth(app, {
+    persistence: [browserLocalPersistence, browserSessionPersistence, inMemoryPersistence],
+  });
+} catch {
+  auth = getAuth(app);
+}
 
 /**
- * 匿名登入。務必要有「會失敗」的出口：若登入被拒仍讓 Promise 永遠 pending，
- * 畫面就會停在「載入中…」而使用者不知道發生什麼事。
- * 逾時不在這裡處理 —— 逾時只用來「先顯示訊息」，登入本身繼續嘗試，
- * 這樣教室網路慢一點或短暫斷線時，連上後可以自動恢復，不必要求學員重新整理。
+ * 匿名登入。務必先等 auth.authStateReady() 再決定是否呼叫 signInAnonymously，
+ * 避免 Safari 重複建立匿名帳號撞到同 IP 頻率限制；同時呼叫 getIdToken() 確認 token 有效。
  */
+async function ensureSignedIn(forceRefresh = false) {
+  await auth.authStateReady();
+  let user = auth.currentUser;
+  if (user) {
+    try {
+      await user.getIdToken(forceRefresh);
+      return user;
+    } catch {
+      try { await signOut(auth); } catch { /* ignore */ }
+      user = null;
+    }
+  }
+  const cred = await signInAnonymously(auth);
+  if (cred && cred.user) await cred.user.getIdToken();
+  return cred.user;
+}
+
 export const AUTH_SLOW_MS = 12000;
-export const authReady = new Promise((resolve, reject) => {
-  onAuthStateChanged(auth, (user) => { if (user) resolve(user); });
-  signInAnonymously(auth).catch((e) => reject(Error('無法登入資料庫：' + (e && e.message ? e.message : e))));
+export const authReady = ensureSignedIn(false).catch((e) => {
+  throw Error('無法登入資料庫：' + (e && e.message ? e.message : e));
 });
+
+export const isPermissionDenied = (err) => /permission[_ ]denied/i.test(String((err && (err.code || err.message)) || err || ''));
+
+let refreshing = null;
+export function refreshAuth() {
+  if (!refreshing) {
+    refreshing = ensureSignedIn(true).finally(() => { refreshing = null; });
+  }
+  return refreshing;
+}
+
+export async function withAuthRetry(fn) {
+  await authReady;
+  try {
+    return await fn();
+  } catch (err) {
+    if (!isPermissionDenied(err)) throw err;
+    await refreshAuth();
+    return fn();
+  }
+}
 
 export const courseRef = (code, sub = '') => ref(db, `${COURSES}/${code}${sub ? '/' + sub : ''}`);
 export const liveRef = (code, sub = '') => ref(db, `${DB_ROOT}/live/${code}${sub ? '/' + sub : ''}`);

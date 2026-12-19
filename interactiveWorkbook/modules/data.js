@@ -1,7 +1,7 @@
 import { deleteNotebook, deleteNotebookPresence, withNotebookMerge } from './notebook.js';
 import { deleteFilesForGroup, moveGroupFiles } from './files.js';
 import {
-  authReady, courseRef, liveRef, get, set, update, remove, runTransaction,
+  authReady, withAuthRetry, courseRef, liveRef, get, set, update, remove, runTransaction,
 } from './firebase.js';
 import {
   randomCode, randomId, derivePassword, PBKDF2_ITERATIONS,
@@ -326,9 +326,10 @@ export const activeExercises = (course) => ((course && course.exercises) || []);
 export const exerciseIndex = (course, qid) => activeExercises(course).findIndex((exDef) => exDef.qid === qid);
 
 export async function fetchCourse(code) {
-  await authReady;
-  const snap = await get(courseRef(code));
-  return snap.exists() ? snap.val() : null;
+  return withAuthRetry(async () => {
+    const snap = await get(courseRef(code));
+    return snap.exists() ? snap.val() : null;
+  });
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -805,27 +806,29 @@ function withPerson(group, who, device) {
 }
 
 async function joinExistingGroup(code, wantGid, who, device) {
-  const pid = personKey(who);
-  const [nameSnap, groupNameSnap, personSnap] = await Promise.all([
-    get(courseRef(code, 'name')),
-    get(courseRef(code, `groups/${wantGid}/name`)),
-    pid ? get(courseRef(code, `groups/${wantGid}/people/${pid}`)) : Promise.resolve(null),
-  ]);
-  if (!nameSnap.exists()) throw Error('找不到這個加入代碼，請確認講師提供的代碼。');
-  if (!groupNameSnap.exists()) throw Error('這一組已經不存在，可能剛被講師刪除。請回上一步重新選擇組別。');
-  const now = Date.now();
-  const patch = { author: who };
-  if (pid) {
-    const prev = (personSnap && personSnap.exists() && personSnap.val()) || {};
-    patch[`people/${pid}/name`] = prev.name || who;
-    patch[`people/${pid}/joinedAt`] = prev.joinedAt || now;
-    patch[`people/${pid}/lastJoinedAt`] = now;
-    if (device) patch[`people/${pid}/device`] = device;
-  }
-  await update(courseRef(code, `groups/${wantGid}`), patch);
-  return {
-    gid: wantGid, pid, name: nameSnap.val() || '', created: false,
-  };
+  return withAuthRetry(async () => {
+    const pid = personKey(who);
+    const [nameSnap, groupNameSnap, personSnap] = await Promise.all([
+      get(courseRef(code, 'name')),
+      get(courseRef(code, `groups/${wantGid}/name`)),
+      pid ? get(courseRef(code, `groups/${wantGid}/people/${pid}`)) : Promise.resolve(null),
+    ]);
+    if (!nameSnap.exists()) throw Error('找不到這個加入代碼，請確認講師提供的代碼。');
+    if (!groupNameSnap.exists()) throw Error('這一組已經不存在，可能剛被講師刪除。請回上一步重新選擇組別。');
+    const now = Date.now();
+    const patch = { author: who };
+    if (pid) {
+      const prev = (personSnap && personSnap.exists() && personSnap.val()) || {};
+      patch[`people/${pid}/name`] = prev.name || who;
+      patch[`people/${pid}/joinedAt`] = prev.joinedAt || now;
+      patch[`people/${pid}/lastJoinedAt`] = now;
+      if (device) patch[`people/${pid}/device`] = device;
+    }
+    await update(courseRef(code, `groups/${wantGid}`), patch);
+    return {
+      gid: wantGid, pid, name: nameSnap.val() || '', created: false,
+    };
+  });
 }
 
 export async function joinGroup(code, target, author, options = {}) {
@@ -1008,33 +1011,34 @@ export async function saveAnswerOnce(code, gid, qid, json, expectedRevision, com
 }
 
 export async function saveAnswer(code, gid, qid, answerObject, expectedRevision, complete, author) {
-  await authReady;
-  // 題目可能在作答期間被講師刪除；只讀需要的葉節點，並以多路徑 update 寫回，
-  // 不重寫整個 groups/<gid>（避免覆蓋或碰撞同組的 people/* 個人題與加入紀錄）。
-  const [exSnap, groupSnap, revSnap] = await Promise.all([
-    get(courseRef(code, 'exercisesJson')),
-    get(courseRef(code, `groups/${gid}/name`)),
-    get(courseRef(code, `groups/${gid}/revision/${qid}`)),
-  ]);
-  const list = parseExercises(exSnap.exists() ? exSnap.val() : '');
-  if (!list.some((exDef) => exDef.qid === qid)) {
-    throw Error('這一題已被講師刪除，無法儲存。請先複製保留畫面上的文字，再重新載入頁面。');
-  }
-  if (!groupSnap.exists()) throw Error('此組已被講師刪除或課程已重置，請重新加入。');
-  const rev = Number((revSnap.exists() ? revSnap.val() : 0) || 0);
-  if (rev !== expectedRevision) {
-    throw Error('本題已在其他裝置更新或由講師清除。請先複製保留畫面上的文字，再按「重新載入本題」。');
-  }
-  const nextRev = rev + 1;
-  const patch = {
-    [`answers/${qid}`]: JSON.stringify(answerObject),
-    [`complete/${qid}`]: !!complete,
-    [`revision/${qid}`]: nextRev,
-    [`updated/${qid}`]: Date.now(),
-    ...(author ? { author } : {}),
-  };
-  await update(courseRef(code, `groups/${gid}`), patch);
-  return nextRev;
+  return withAuthRetry(async () => {
+    // 題目可能在作答期間被講師刪除；只讀需要的葉節點，並以多路徑 update 寫回，
+    // 不重寫整個 groups/<gid>（避免覆蓋或碰撞同組的 people/* 個人題與加入紀錄）。
+    const [exSnap, groupSnap, revSnap] = await Promise.all([
+      get(courseRef(code, 'exercisesJson')),
+      get(courseRef(code, `groups/${gid}/name`)),
+      get(courseRef(code, `groups/${gid}/revision/${qid}`)),
+    ]);
+    const list = parseExercises(exSnap.exists() ? exSnap.val() : '');
+    if (!list.some((exDef) => exDef.qid === qid)) {
+      throw Error('這一題已被講師刪除，無法儲存。請先複製保留畫面上的文字，再重新載入頁面。');
+    }
+    if (!groupSnap.exists()) throw Error('此組已被講師刪除或課程已重置，請重新加入。');
+    const rev = Number((revSnap.exists() ? revSnap.val() : 0) || 0);
+    if (rev !== expectedRevision) {
+      throw Error('本題已在其他裝置更新或由講師清除。請先複製保留畫面上的文字，再按「重新載入本題」。');
+    }
+    const nextRev = rev + 1;
+    const patch = {
+      [`answers/${qid}`]: JSON.stringify(answerObject),
+      [`complete/${qid}`]: !!complete,
+      [`revision/${qid}`]: nextRev,
+      [`updated/${qid}`]: Date.now(),
+      ...(author ? { author } : {}),
+    };
+    await update(courseRef(code, `groups/${gid}`), patch);
+    return nextRev;
+  });
 }
 
 /**
@@ -1065,29 +1069,30 @@ async function savePersonOnce(code, gid, pid, qid, json, expectedRevision, compl
 }
 
 export async function savePersonAnswer(code, gid, pid, qid, answerObject, expectedRevision, complete, name) {
-  await authReady;
-  if (!pid) throw Error('找不到你的姓名紀錄，請按「更正」重新加入。');
-  const [exSnap, groupSnap] = await Promise.all([
-    get(courseRef(code, 'exercisesJson')),
-    get(courseRef(code, `groups/${gid}/name`)),
-  ]);
-  const list = parseExercises(exSnap.exists() ? exSnap.val() : '');
-  if (!list.some((exDef) => exDef.qid === qid)) {
-    throw Error('這一題已被講師刪除，無法儲存。請先複製保留畫面上的文字，再重新載入頁面。');
-  }
-  if (!groupSnap.exists()) throw Error('此組已被講師刪除或課程已重置，請重新加入。');
-  const json = JSON.stringify(answerObject);
-  let { result, conflict, missing } = await savePersonOnce(code, gid, pid, qid, json, expectedRevision, complete, name);
-  if (missing) {
-    const snap = await get(courseRef(code, `groups/${gid}/name`));
-    if (!snap.exists()) throw Error('此組已被講師刪除或課程已重置，請重新加入。');
-    ({ result, conflict, missing } = await savePersonOnce(code, gid, pid, qid, json, expectedRevision, complete, name));
-    if (missing) throw Error('此組已被講師刪除或課程已重置，請重新加入。');
-  }
-  if (conflict) throw Error('你的答案已在另一台裝置更新或由講師清除。請先複製保留畫面上的文字，再按「重新載入本題」。');
-  if (!result.committed) throw Error('儲存未完成，請再試一次。');
-  const saved = result.snapshot.val() || {};
-  return Number(((saved.revision || {})[qid]) || 0);
+  return withAuthRetry(async () => {
+    if (!pid) throw Error('找不到你的姓名紀錄，請按「更正」重新加入。');
+    const [exSnap, groupSnap] = await Promise.all([
+      get(courseRef(code, 'exercisesJson')),
+      get(courseRef(code, `groups/${gid}/name`)),
+    ]);
+    const list = parseExercises(exSnap.exists() ? exSnap.val() : '');
+    if (!list.some((exDef) => exDef.qid === qid)) {
+      throw Error('這一題已被講師刪除，無法儲存。請先複製保留畫面上的文字，再重新載入頁面。');
+    }
+    if (!groupSnap.exists()) throw Error('此組已被講師刪除或課程已重置，請重新加入。');
+    const json = JSON.stringify(answerObject);
+    let { result, conflict, missing } = await savePersonOnce(code, gid, pid, qid, json, expectedRevision, complete, name);
+    if (missing) {
+      const snap = await get(courseRef(code, `groups/${gid}/name`));
+      if (!snap.exists()) throw Error('此組已被講師刪除或課程已重置，請重新加入。');
+      ({ result, conflict, missing } = await savePersonOnce(code, gid, pid, qid, json, expectedRevision, complete, name));
+      if (missing) throw Error('此組已被講師刪除或課程已重置，請重新加入。');
+    }
+    if (conflict) throw Error('你的答案已在另一台裝置更新或由講師清除。請先複製保留畫面上的文字，再按「重新載入本題」。');
+    if (!result.committed) throw Error('儲存未完成，請再試一次。');
+    const saved = result.snapshot.val() || {};
+    return Number(((saved.revision || {})[qid]) || 0);
+  });
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
