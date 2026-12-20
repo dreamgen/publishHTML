@@ -33,16 +33,22 @@
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"></path></svg>
       </a>
       <div class="head-title">
-        <div class="muted small">活動照片募集 · 管理</div>
+        <div class="muted small">活動照片募集</div>
         <h1 id="ev-title" class="h1"></h1>
       </div>
       <div class="head-right">
         <span id="role-tag" class="tag tag-role" hidden></span>
-        <span id="stage-tag" class="tag"></span>
-        <span id="head-note" class="muted small"></span>
         <button id="open-toggle" class="pill-toggle" type="button"><span class="dot" aria-hidden="true"></span><span id="open-label"></span></button>
+        <button id="share-btn" class="btn btn-primary" type="button">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7"/><path d="M16 6l-4-4-4 4"/><path d="M12 2v13"/></svg>分享上傳頁
+        </button>
         <div id="acct" class="acct" hidden></div>
       </div>
+    </div>
+    <div class="wrap stage-line">
+      <ol id="stage-steps" class="stage-steps" aria-label="活動階段"></ol>
+      <span id="stage-tag" class="tag" hidden></span>
+      <span id="head-note" class="muted small"></span>
     </div>
   </header>
 
@@ -53,30 +59,65 @@
       <button id="claim-btn" class="btn btn-sm btn-primary" type="button">把這個活動加入我的 Google 帳號</button>
       <span id="claim-msg" class="form-err" role="alert" hidden></span>
     </div>
-    <div class="tabs" role="tablist" aria-label="管理分頁" id="tablist">
-      <button type="button" role="tab" id="tab-setup" aria-controls="panel-setup" data-tab="setup">準備中心</button>
-      <button type="button" role="tab" id="tab-tags" aria-controls="panel-tags" data-tab="tags">標籤設定</button>
-      <button type="button" role="tab" id="tab-progress" aria-controls="panel-progress" data-tab="progress">即時進度</button>
-      <button type="button" role="tab" id="tab-balance" aria-controls="panel-balance" data-tab="balance">拍攝平衡</button>
-      <button type="button" role="tab" id="tab-album" aria-controls="panel-album" data-tab="album">相簿與票選</button>
-      <button type="button" role="tab" id="tab-gphotos" aria-controls="panel-gphotos" data-tab="gphotos">Google 相簿</button>
-      <button type="button" role="tab" id="tab-handoff" aria-controls="panel-handoff" data-tab="handoff">交給 MV 製作者</button>
-      <button type="button" role="tab" id="tab-security" aria-controls="panel-security" data-tab="security">安全與保存</button>
-      <button type="button" role="tab" id="tab-members" aria-controls="panel-members" data-tab="members" hidden>共同管理</button>
-    </div>
   </div>
 
-  <main class="wrap panels">
-    <section id="panel-setup" role="tabpanel" aria-labelledby="tab-setup" tabindex="0" hidden></section>
-    <section id="panel-tags" role="tabpanel" aria-labelledby="tab-tags" tabindex="0" hidden></section>
-    <section id="panel-progress" role="tabpanel" aria-labelledby="tab-progress" tabindex="0" hidden></section>
-    <section id="panel-balance" role="tabpanel" aria-labelledby="tab-balance" tabindex="0" hidden></section>
-    <section id="panel-album" role="tabpanel" aria-labelledby="tab-album" tabindex="0" hidden></section>
-    <section id="panel-gphotos" role="tabpanel" aria-labelledby="tab-gphotos" tabindex="0" hidden></section>
-    <section id="panel-handoff" role="tabpanel" aria-labelledby="tab-handoff" tabindex="0" hidden></section>
-    <section id="panel-security" role="tabpanel" aria-labelledby="tab-security" tabindex="0" hidden></section>
-    <section id="panel-members" role="tabpanel" aria-labelledby="tab-members" tabindex="0" hidden></section>
-  </main>
+  <div class="wrap home-wrap">
+    <main id="home" class="home" aria-label="活動總覽"></main>
+    <nav id="dock" class="dock" aria-label="更多工具">
+      <div class="dock-h">更多工具</div>
+      <button type="button" class="dock-btn" id="dock-setup" data-tool="setup" aria-pressed="false">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>活動設定</span><i class="dock-dot" hidden></i>
+      </button>
+      <button type="button" class="dock-btn" id="dock-tags" data-tool="tags" aria-pressed="false">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7" cy="7" r="1"/></svg>
+        <span>標籤</span><i class="dock-dot" hidden></i>
+      </button>
+      <button type="button" class="dock-btn" id="dock-handoff" data-tool="handoff" aria-pressed="false">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 10l5 5-5 5"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/></svg>
+        <span>MV 交件</span><i class="dock-dot" hidden></i>
+      </button>
+      <button type="button" class="dock-btn" id="dock-album" data-tool="album" aria-pressed="false">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/></svg>
+        <span>相簿票選</span><i class="dock-dot" hidden></i>
+      </button>
+      <button type="button" class="dock-btn" id="dock-gphotos" data-tool="gphotos" aria-pressed="false">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 16.6A4.5 4.5 0 0 0 17.5 8h-1.3A7 7 0 1 0 4 15.3"/><path d="M12 12v9"/><path d="M8 17l4 4 4-4"/></svg>
+        <span>Google</span><i class="dock-dot" hidden></i>
+      </button>
+      <button type="button" class="dock-btn" id="dock-members" data-tool="members" aria-pressed="false" hidden>
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <span>成員</span><i class="dock-dot" hidden></i>
+      </button>
+      <button type="button" class="dock-btn" id="dock-security" data-tool="security" aria-pressed="false">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        <span>安全</span><i class="dock-dot" hidden></i>
+      </button>
+    </nav>
+  </div>
+
+  <div id="sheet" class="sheet" hidden>
+    <div class="sheet-scrim" id="sheet-scrim"></div>
+    <div class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+      <div class="sheet-head">
+        <h2 id="sheet-title" class="h1" tabindex="-1"></h2>
+        <button type="button" class="sheet-close" id="sheet-close" aria-label="關閉，回到總覽">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <main class="panels">
+        <section id="panel-setup" tabindex="-1" hidden></section>
+        <section id="panel-tags" tabindex="-1" hidden></section>
+        <section id="panel-progress" tabindex="-1" hidden></section>
+        <section id="panel-balance" tabindex="-1" hidden></section>
+        <section id="panel-album" tabindex="-1" hidden></section>
+        <section id="panel-gphotos" tabindex="-1" hidden></section>
+        <section id="panel-handoff" tabindex="-1" hidden></section>
+        <section id="panel-security" tabindex="-1" hidden></section>
+        <section id="panel-members" tabindex="-1" hidden></section>
+      </main>
+    </div>
+  </div>
 </div>
 
 <!-- 列印用海報（只在列印時顯示） -->

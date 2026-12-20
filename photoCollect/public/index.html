@@ -26,28 +26,15 @@
   <section class="card card-accent st-new" aria-labelledby="new-h">
     <div>
       <h1 id="new-h" class="h1">建立新活動</h1>
-      <p class="lead">只要一個名稱就能開始。流程表、小隊、拍攝清單都可以等規劃慢慢成形再補。</p>
+      <p class="lead">設定精靈 4 步帶你完成，大約 2 分鐘。只有活動名稱必填，其他都能之後再補。</p>
     </div>
-    <form id="create-form" class="stack" novalidate>
-      <label class="field" for="ev-name">活動名稱
-        <input id="ev-name" class="input" type="text" maxlength="60" required placeholder="例如：2027 親子成長營" autocomplete="off">
-      </label>
-      <div class="grid2">
-        <label class="field" for="ev-date">開始日期 <span class="muted small">（還不確定可以先空著）</span>
-          <input id="ev-date" class="input" type="date">
-        </label>
-        <label class="field" for="ev-end">結束日期 <span class="muted small">（單日活動留空）</span>
-          <input id="ev-end" class="input" type="date">
-        </label>
-      </div>
-      <label id="secret-field" class="field" for="ev-secret"><span>建立密碼 <span id="secret-hint" class="muted small">（只存在這個瀏覽器，之後可修改）</span></span>
-        <input id="ev-secret" class="input" type="password" autocomplete="off" required>
-        <span id="secret-note" class="ac-secret-note" hidden>輸入一次後，這個 Google 帳號以後就不用再輸入。</span>
-      </label>
-      <div id="create-free" class="ac-secret-note" hidden>已登入，這個帳號可以直接建立活動，不需要建立密碼。</div>
-      <div id="create-err" class="form-err" role="alert" hidden></div>
-      <button id="create-btn" class="btn btn-primary btn-block" type="submit">建立，進入活動準備</button>
-    </form>
+    <ol class="st-preview" aria-label="建立步驟">
+      <li><b>活動資料</b><span class="muted small">名稱、日期、地點（只有這步必填）</span></li>
+      <li><b>收照片時間</b><span class="muted small">依活動日期自動帶入建議值</span></li>
+      <li><b>活動流程</b><span class="muted small">貼上手冊文字、選分類方式</span></li>
+      <li><b>分享上傳頁</b><span class="muted small">QR Code、LINE 公告</span></li>
+    </ol>
+    <button id="new-btn" class="btn btn-primary btn-block" type="button">開始建立</button>
     <p class="muted small">建立後就有固定的上傳連結與 QR Code，可以先印進活動手冊；在你設定開放時間之前，掃碼只會看到「尚未開放」。</p>
   </section>
 
@@ -68,7 +55,9 @@
     </form>
   </section>
 </main>
+<div id="poster" aria-hidden="true"></div>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<script src="/vendor/qrcode.js"></script>
 <script type="module" src="/assets/start.js"></script>
 </body>
 </html>

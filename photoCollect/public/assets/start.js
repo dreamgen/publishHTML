@@ -1,10 +1,11 @@
 // 起點頁：建立活動、我的活動清單（localStorage＋Google 帳號三分區）、用管理連結開啟
 import {
-  h, mount, apiFetch, adminApi, ApiError, loadEvents, upsertEvent, removeEvent,
-  getCreateSecret, setCreateSecret, adminHref, adminFullUrl, parseAdminLink,
+  h, mount, apiFetch, adminApi, loadEvents, upsertEvent, removeEvent,
+  adminHref, adminFullUrl, parseAdminLink,
   stageOf, daysFromNow, fmtDate, fmtDateTime, copyText, toast, flashLabel,
 } from './admin-common.js';
 import { initAuth, onAuthChange, refreshMe, mountAccount, currentMe } from './auth.js';
+import { createWizard } from './start-wizard.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -18,59 +19,16 @@ const loggedIn = () => !!meNow().user;
 let forceSecret = false;                  // 免密碼被伺服器拒絕後，改要求輸入密碼
 const canFree = () => loggedIn() && !!meNow().user.can_create && !forceSecret;
 
-// ---------- 建立活動 ----------
-const form = $('create-form');
-$('ev-secret').value = getCreateSecret();
-
-/** 依登入狀態調整建立密碼欄位 */
-function applyCreateMode() {
-  const free = canFree();
-  $('secret-field').hidden = free;
-  $('create-free').hidden = !free;
-  // 已登入但還沒有資格：說明輸入一次就好；未登入維持原本說明
-  const needSecretLogin = loggedIn() && !free;
-  $('secret-note').hidden = !needSecretLogin;
-  $('secret-hint').textContent = needSecretLogin ? '' : '（只存在這個瀏覽器，之後可修改）';
-}
-
-form.addEventListener('submit', async (ev) => {
-  ev.preventDefault();
-  const name = $('ev-name').value.trim();
-  const date = $('ev-date').value || null;
-  const endDate = $('ev-end').value || null;
-  const secret = $('ev-secret').value.trim();
-  const err = $('create-err');
-  showErr(err, '');
-  const free = canFree();
-  if (!name) { showErr(err, '請先輸入活動名稱'); $('ev-name').focus(); return; }
-  if (!free && !secret) { showErr(err, '請輸入建立密碼'); $('ev-secret').focus(); return; }
-  if (endDate && !date) { showErr(err, '多日活動請先填開始日期'); $('ev-date').focus(); return; }
-  if (endDate && endDate < date) { showErr(err, '結束日期不能早於開始日期'); $('ev-end').focus(); return; }
-  const btn = $('create-btn');
-  btn.disabled = true;
-  try {
-    const r = await apiFetch('/api/create', { method: 'POST', headers: free ? {} : { 'X-Create-Secret': secret }, body: { name, date, end_date: endDate && endDate !== date ? endDate : null } });
-    if (loggedIn()) {
-      // 已登入：活動直接歸在這個帳號名下，用 cookie 進管理頁，不帶管理碼
-      if (!free) setCreateSecret(secret);
-      location.href = adminHref(r.event_id, '');
-      return;
-    }
-    setCreateSecret(secret);
-    upsertEvent({ event_id: r.event_id, admin_code: r.admin_code, name, date, end_date: endDate && endDate !== date ? endDate : null, created_at: new Date().toISOString() });
-    location.href = adminHref(r.event_id, r.admin_code);
-  } catch (e) {
-    if (e instanceof ApiError && e.status === 401) {
-      if (free) {
-        // 免密碼資格失效（例如從名單移除）：改顯示密碼欄位
-        forceSecret = true;
-        applyCreateMode();
-        showErr(err, '這個帳號目前沒有免密碼建立的資格，請輸入建立密碼');
-      } else showErr(err, '建立密碼不正確');
-    } else showErr(err, e.message || '建立失敗，請稍後再試');
-    btn.disabled = false;
-  }
+// ---------- 建立活動：設定精靈 ----------
+const wizard = createWizard({
+  canFree: () => canFree(),
+  loggedIn: () => loggedIn(),
+  rejectFree: () => { forceSecret = true; },
+  onCreated: () => renderList(),
 });
+$('new-btn').addEventListener('click', () => wizard.open());
+/** 登入狀態改變時，精靈第 1 步的建立密碼欄位跟著調整 */
+function applyCreateMode() { wizard.refreshMode(); }
 
 // ---------- 我的活動 ----------
 /** 依 API 資料產生「下一步」提示 */

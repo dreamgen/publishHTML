@@ -1,8 +1,9 @@
 // 管理頁主程式：解析網址片段、載入資料、頁首、分頁、確認對話框、自動更新
 // 驗證方式：網址有 k 就用管理碼（舊流程）；只有 e 則靠 Google 登入 cookie，依角色（owner／manager／viewer）調整畫面。
 import {
-  adminApi, ApiError, upsertEvent, loadEvents, stageOf, fmtDateTime, toast,
+  adminApi, ApiError, upsertEvent, loadEvents, stageOf, fmtDateTime, toast, h, mount, STAGES,
 } from './admin-common.js';
+import { renderHome } from './admin-home.js';
 import { renderGphotos } from './admin-gphotos.js';
 import { renderSetup } from './admin-setup.js';
 import { renderProgress } from './admin-progress.js';
@@ -125,7 +126,8 @@ const ctx = {
       throw e;
     }
   },
-  switchTab(name) { selectTab(name, true); },
+  /** 打開某個工具面板；'home' = 關閉面板回到總覽 */
+  switchTab(name) { if (name === 'home') closeTool(); else openTool(name); },
   /** 完整上傳網址（與合約 upload_url 對齊，補上 origin） */
   uploadUrl() {
     const u = this.data.upload_url || `/u/${this.cfg.upload_code}`;
@@ -143,6 +145,11 @@ function renderHeader() {
   const tag = $('stage-tag');
   tag.textContent = st.name;
   tag.className = `tag ${st.tag}`;
+  const idx = Math.max(0, STAGES.findIndex((s) => s.key === d.stage));
+  mount($('stage-steps'), STAGES.map((s, i) => h('li', {
+    class: i < idx ? 'past' : i === idx ? 'now' : '', ...(i === idx ? { 'aria-current': 'step' } : {}),
+  }, i > 0 ? h('i', { class: 'conn', 'aria-hidden': 'true' }) : null, h('span', { class: 'st-name', text: i === idx ? `${s.name} · 現在` : s.name }))));
+  $('dock-setup').querySelector('.dock-dot').hidden = !(d.must_missing || []).length;
   const parts = [];
   if (c.upload?.closes_at) parts.push(`開放至 ${fmtDateTime(c.upload.closes_at)}`);
   if (d.delete_at) parts.push(`照片於 ${fmtDateTime(d.delete_at).slice(0, 10)} 自動刪除`);
@@ -181,11 +188,11 @@ function renderAuthBars() {
 // ---------- 檢視者：把所有會寫入的控制項鎖起來（後端本來就會擋，這裡是為了好用） ----------
 const SAFE_BTN = /^(複製|已複製|下載|列印|查看全部|收合|載入更多|立即重新整理|前往|之後再補)/;
 function lockReadonly() {
-  for (const sec of document.querySelectorAll('.panels > section')) {
+  for (const sec of document.querySelectorAll('.panels > section, #home')) {
     if (sec.id === 'panel-members') continue;       // 共同管理自己依角色處理
     for (const e of sec.querySelectorAll('button, input, textarea, select')) {
       if (e.dataset.roLocked) continue;
-      if (e.matches('button') && (e.classList.contains('item-btn') || SAFE_BTN.test(e.textContent.trim()))) continue;
+      if (e.matches('button') && (e.classList.contains('item-btn') || e.dataset.nav != null || SAFE_BTN.test(e.textContent.trim()))) continue;
       const t = (e.getAttribute('type') || '').toLowerCase();
       if (e.matches('input, textarea') && !['checkbox', 'radio', 'file', 'button', 'submit'].includes(t)) {
         if (e.readOnly) continue;
@@ -198,12 +205,13 @@ function lockReadonly() {
   }
 }
 let lockQueued = false;
-new MutationObserver(() => {
+const roObserver = new MutationObserver(() => {
   if (ctx.data && ctx.role === 'viewer' && !lockQueued) {
     lockQueued = true;
     queueMicrotask(() => { lockQueued = false; lockReadonly(); });
   }
-}).observe(document.querySelector('.panels'), { childList: true, subtree: true });
+});
+for (const el of [document.querySelector('.panels'), $('home')]) roObserver.observe(el, { childList: true, subtree: true });
 
 $('claim-btn').addEventListener('click', async () => {
   const msg = $('claim-msg');
@@ -238,36 +246,47 @@ $('open-toggle').addEventListener('click', async () => {
   try { await ctx.patch({ upload: { ...c.upload, mode: next } }); } catch { /* 已 toast */ }
 });
 
-// ---------- 分頁（WAI-ARIA tabs，左右鍵／Home／End 切換） ----------
-let TABS = ['setup', 'tags', 'progress', 'balance', 'album', 'gphotos', 'handoff', 'security'];   // 登入功能啟用時多一個 members
-const tabHooks = {};                                            // 切到某分頁時要做的事（共同管理＝重新讀名單）
-let curTab = 'setup';
-function selectTab(name, focus = false) {
-  curTab = name;
-  for (const t of TABS) {
-    const tab = $(`tab-${t}`);
-    const on = t === name;
-    tab.setAttribute('aria-selected', String(on));
-    tab.tabIndex = on ? 0 : -1;
-    $(`panel-${t}`).hidden = !on;
-    if (on && focus) tab.focus();
-  }
+// ---------- 工具面板：首頁是總覽，其他功能從右側工具列（手機為底部）打開側邊面板 ----------
+const TITLES = {
+  setup: '活動設定', tags: '標籤設定', progress: '照片與即時進度', balance: '拍攝平衡', album: '相簿與票選',
+  gphotos: 'Google 相簿', handoff: '交給 MV 製作者', security: '安全與保存', members: '共同管理',
+};
+const tabHooks = {};                                            // 打開某個面板時要做的事（共同管理＝重新讀名單）
+let curTool = null;
+let returnFocus = null;
+function openTool(name) {
+  if (!TITLES[name]) return;
+  if (!curTool) returnFocus = document.activeElement;
+  curTool = name;
+  for (const t of Object.keys(TITLES)) $(`panel-${t}`).hidden = t !== name;
+  for (const b of document.querySelectorAll('.dock-btn')) b.setAttribute('aria-pressed', String(b.dataset.tool === name));
+  $('sheet-title').textContent = TITLES[name];
+  $('sheet').hidden = false;
+  document.body.classList.add('sheet-open');
+  $('sheet-title').focus();
   if (name === 'progress' || name === 'balance') ctx.refresh().catch(() => {});
   tabHooks[name]?.();
 }
-$('tablist').addEventListener('click', (e) => {
-  const t = e.target.closest('[role="tab"]');
-  if (t) selectTab(t.dataset.tab);
+function closeTool() {
+  if (!curTool) return;
+  curTool = null;
+  $('sheet').hidden = true;
+  document.body.classList.remove('sheet-open');
+  for (const b of document.querySelectorAll('.dock-btn')) b.setAttribute('aria-pressed', 'false');
+  if (returnFocus && returnFocus.isConnected) returnFocus.focus();
+  returnFocus = null;
+}
+$('dock').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-tool]');
+  if (!b) return;
+  if (curTool === b.dataset.tool) closeTool(); else openTool(b.dataset.tool);
 });
-$('tablist').addEventListener('keydown', (e) => {
-  const i = TABS.indexOf(curTab);
-  let n = -1;
-  if (e.key === 'ArrowRight') n = (i + 1) % TABS.length;
-  else if (e.key === 'ArrowLeft') n = (i - 1 + TABS.length) % TABS.length;
-  else if (e.key === 'Home') n = 0;
-  else if (e.key === 'End') n = TABS.length - 1;
-  if (n >= 0) { e.preventDefault(); selectTab(TABS[n], true); }
+$('sheet-close').addEventListener('click', closeTool);
+$('sheet-scrim').addEventListener('click', closeTool);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && curTool && !$('dlg').open) { e.preventDefault(); closeTool(); }
 });
+$('share-btn').addEventListener('click', () => { closeTool(); ctx.focusShare?.(); });
 
 // ---------- 載入 ----------
 const ID_RE = /^ev_[A-Za-z0-9_-]{12}$/;
@@ -300,8 +319,7 @@ async function boot() {
 
   if (authOn) {
     mountAccount($('acct'));
-    $('tab-members').hidden = false;
-    TABS = ['setup', 'tags', 'progress', 'balance', 'album', 'gphotos', 'handoff', 'security', 'members'];
+    $('dock-members').hidden = false;
   }
   const members = authOn ? renderMembers(ctx, $('panel-members')) : null;
   if (members) tabHooks.members = () => members.load();
@@ -318,8 +336,10 @@ async function boot() {
     renderSecurity(ctx, $('panel-security')),
   ];
   void panels;
+  renderHome(ctx, $('home'));
   ctx.apply(d, 'init');
-  selectTab(gpReturn ? 'gphotos' : 'setup');
+  if (gpReturn) openTool('gphotos');
+  else if (gdReturn) openTool('setup');
   if (gdReturn) {
     if (gdReturn.gd === 'ok') toast('已連結全站影片 Google 雲端硬碟');
     else if (gdReturn.gd === 'denied') toast('已取消連結 Google 雲端硬碟', 'err');

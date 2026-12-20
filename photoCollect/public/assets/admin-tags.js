@@ -56,7 +56,7 @@ function notifyBatchResult(res, unit, maxCount) {
 }
 
 // 範本：只加上還沒有的集合名稱
-function templates(cfg) {
+export function templates(cfg) {
   const stations = [];
   for (const r of cfg.rotations || []) for (const s of r.stations || []) if (!stations.includes(s.name)) stations.push(s.name);
   return [

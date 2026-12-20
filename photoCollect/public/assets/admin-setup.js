@@ -75,6 +75,19 @@ export function lineMessage(ctx, message) {
   return lines.join('\n');
 }
 
+/** 列印 A4 海報（活動名稱＋QR Code＋網址＋告知文字） */
+export function printPoster(ctx) {
+  const url = ctx.uploadUrl();
+  const p = document.getElementById('poster');
+  mount(p, h('h1', { text: ctx.cfg.basic?.name || '' }), h('div', { class: 'p-sub', text: '用手機掃描 QR Code，上傳你拍的活動照片' }),
+    h('div', { class: 'p-qr' }, qrSvgNode(url, '上傳頁 QR Code')), h('div', { class: 'p-url', text: url }),
+    h('div', { class: 'p-note', text: noticeText(ctx.cfg, ctx.data.delete_at) }));
+  document.body.classList.add('printing-poster');
+  const off = () => { document.body.classList.remove('printing-poster'); window.removeEventListener('afterprint', off); };
+  window.addEventListener('afterprint', off);
+  window.print();
+}
+
 export function renderSetup(ctx, panel) {
   let cur = ctx.gdReturn ? Math.max(0, ITEMS.findIndex((x) => x.key === 'upload')) : 0;
   let dirty = false;
@@ -173,6 +186,8 @@ export function renderSetup(ctx, panel) {
     if (focus) heading.focus();
   }
   function markDirty() { dirty = true; }
+  // 首頁「現在要做的」直接打開某個準備項目
+  ctx.openSetupItem = (key) => { const i = ITEMS.findIndex((x) => x.key === key); if (i >= 0) go(i); };
   // 只有可儲存的編輯器才追蹤未儲存的修改
   detail.addEventListener('input', () => { if (editor && !editor.noSave) markDirty(); });
 
@@ -588,16 +603,7 @@ export function renderSetup(ctx, panel) {
         setTimeout(() => URL.revokeObjectURL(a.href), 2000);
       } catch { toast('下載失敗', 'err'); }
     } });
-    const print = h('button', { type: 'button', class: 'btn', text: '列印海報（A4）', onclick: () => {
-      const p = document.getElementById('poster');
-      mount(p, h('h1', { text: ctx.cfg.basic?.name || '' }), h('div', { class: 'p-sub', text: '用手機掃描 QR Code，上傳你拍的活動照片' }),
-        h('div', { class: 'p-qr' }, qrSvgNode(url, '上傳頁 QR Code')), h('div', { class: 'p-url', text: url }),
-        h('div', { class: 'p-note', text: noticeText(ctx.cfg, ctx.data.delete_at) }));
-      document.body.classList.add('printing-poster');
-      const off = () => { document.body.classList.remove('printing-poster'); window.removeEventListener('afterprint', off); };
-      window.addEventListener('afterprint', off);
-      window.print();
-    } });
+    const print = h('button', { type: 'button', class: 'btn', text: '列印海報（A4）', onclick: () => printPoster(ctx) });
 
     // ---- LINE 公告文案：開頭用邀請文字；使用者手動改過文案後就不再自動覆蓋 ----
     const lineBox = h('textarea', { class: 'textarea', rows: '6', id: 'line-msg' });
