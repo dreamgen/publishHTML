@@ -154,8 +154,9 @@ def score_match(c_target, c_trans):
             return 1.5 # 拼音同音匹配
     return -1.0 # 錯字懲罰
 
-def align_lyrics_dp(clean_lines, T_chars):
+def align_pairs(clean_lines, T_chars):
     """
+    回傳 (L_chars, alignment)：L_chars 是 [(字, 第幾句)]，alignment 是 [(歌詞字 idx|None, 轉錄字 idx|None)]。
     使用 Needleman-Wunsch 演算法進行全域動態規劃對齊，
     將轉錄字元流 (T_chars) 對位至基準歌詞字元流 (L_chars)。
     """
@@ -170,7 +171,7 @@ def align_lyrics_dp(clean_lines, T_chars):
     M = len(T_chars)
     
     if N == 0 or M == 0:
-        return {}
+        return L_chars, []
 
     print(f"🔗 正在進行全域 DP 序列對齊 (歌詞字數: {N}, 轉錄字數: {M})...")
     
@@ -216,6 +217,12 @@ def align_lyrics_dp(clean_lines, T_chars):
             continue
 
     alignment.reverse()
+    return L_chars, alignment
+
+
+def align_lyrics_dp(clean_lines, T_chars):
+    """全域對齊後，依歌詞行收集轉錄字的時間戳記：{行 idx: [轉錄字, …]}"""
+    L_chars, alignment = align_pairs(clean_lines, T_chars)
 
     # 依歌詞行索引分組收集對應的轉錄時間戳記
     line_mappings = {}
@@ -305,6 +312,22 @@ def generate_calibration_video(audio_path, srt_path, output_mp4):
     except Exception as e:
         print(f"⚠️ 警告：無法使用 FFmpeg 建立校對影片（跳過此步）。")
 
+def transcribe(media, clean_lines, model_size):
+    """用 Whisper 轉錄（音訊或影片都可以），開頭歌詞當提示詞，避開首段幻聽或漏字"""
+    prompt_lyrics = " ".join(clean_lines[:4])
+    print(f"🎙️ 載入 Whisper '{model_size}' 模型並開始轉錄 (初期提示詞: '{prompt_lyrics[:40]}...')...", flush=True)
+
+    import whisper
+    model = whisper.load_model(model_size)
+    return model.transcribe(
+        media,
+        language=DEFAULT_LANGUAGE,
+        verbose=False,
+        word_timestamps=True,
+        initial_prompt=prompt_lyrics
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description="歌詞自動精準對位工具 (DP + Pinyin 增強版)")
     parser.add_argument("audio", nargs="?", help="輸入的音訊檔案路徑 (支援 mp3, wav, m4a, flac 等)")
@@ -312,7 +335,17 @@ def main():
     parser.add_argument("--model", default=DEFAULT_MODEL_SIZE, help=f"Whisper 模型大小，預設為 '{DEFAULT_MODEL_SIZE}'")
     parser.add_argument("--raw-json", help="使用已轉錄的 Whisper raw json 檔案，跳過轉錄流程")
     
+    parser.add_argument("--transcribe-only", metavar="OUT_JSON", help="只轉錄並把結果寫到這個 JSON（字幕工具使用）")
+
     args = parser.parse_args()
+
+    if args.transcribe_only:
+        result = transcribe(args.audio, load_lyrics(args.lyrics), args.model)
+        tmp = args.transcribe_only + ".part"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(result, f, ensure_ascii=False)
+        os.replace(tmp, args.transcribe_only)
+        return
     
     audio_file = args.audio
     lyrics_file = args.lyrics
@@ -372,19 +405,7 @@ def main():
         with open(args.raw_json, "r", encoding="utf-8") as f:
             result = json.load(f)
     else:
-        # 使用 lyrics 引導 prompt 來進行轉錄，避開首段幻聽或漏字
-        prompt_lyrics = " ".join(clean_lines[:4])
-        print(f"🎙️ 載入 Whisper '{args.model}' 模型並開始轉錄 (初期提示詞: '{prompt_lyrics[:40]}...')...")
-        
-        import whisper
-        model = whisper.load_model(args.model)
-        result = model.transcribe(
-            audio_file,
-            language=DEFAULT_LANGUAGE,
-            verbose=False,
-            word_timestamps=True,
-            initial_prompt=prompt_lyrics
-        )
+        result = transcribe(audio_file, clean_lines, args.model)
         
         # 暫存一份 raw json
         raw_json_cache = f"{base_name_only}_raw.json"

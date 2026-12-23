@@ -34,13 +34,18 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
 print(f"已打包 {n} 個檔案 → {out}")
 PY
 
-# 打包前先跑 MV Studio 的單元測試（缺 Pillow 等套件時只提示，不擋打包）
-if python3 -c "import PIL" 2>/dev/null; then
-  python3 "$SRC/app/tests/test_tagging.py" >/dev/null && echo "測試通過：test_tagging"
-  python3 "$SRC/app/tests/test_tag_balance.py" >/dev/null && echo "測試通過：test_tag_balance"
-  python3 "$SRC/app/tests/test_render_guards.py" >/dev/null && echo "測試通過：test_render_guards"
+# 打包前先跑 MV Studio 的單元測試（沒過就停下來；缺 Pillow、numpy、pypinyin 時只提示）
+if python3 -c "import PIL, numpy, pypinyin" 2>/dev/null; then
+  python3 "$SRC/app/tests/test_tagging.py" >/dev/null || { echo "測試失敗：test_tagging，已停止，下載頁沒有更新" >&2; exit 1; }
+  echo "測試通過：test_tagging"
+  python3 "$SRC/app/tests/test_tag_balance.py" >/dev/null || { echo "測試失敗：test_tag_balance，已停止，下載頁沒有更新" >&2; exit 1; }
+  echo "測試通過：test_tag_balance"
+  python3 "$SRC/app/tests/test_render_guards.py" >/dev/null || { echo "測試失敗：test_render_guards，已停止，下載頁沒有更新" >&2; exit 1; }
+  echo "測試通過：test_render_guards"
+  python3 "$SRC/app/tests/test_subtitle.py" >/dev/null || { echo "測試失敗：test_subtitle，已停止，下載頁沒有更新" >&2; exit 1; }
+  echo "測試通過：test_subtitle"
 else
-  echo "（略過 MV Studio 測試：這台電腦的 python3 沒有 Pillow）"
+  echo "（略過 MV Studio 測試：這台電腦的 python3 缺少 Pillow、numpy 或 pypinyin）"
 fi
 
 bash scripts/build-download.sh "$OUT" "$VER"

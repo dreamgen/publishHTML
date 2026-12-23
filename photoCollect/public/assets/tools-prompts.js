@@ -4,6 +4,7 @@
 export function alignPrompt() {
   return `請在我的電腦上，把一首歌和它的歌詞自動對時，產生繁體中文 SRT 字幕檔。
 我會提供：歌曲檔（mp3／m4a／wav）與正確的歌詞文字檔（一行一句）。還沒給的話請先問我。
+電腦上如果已經裝了 1.7.0 以上的 MV Studio（Mac：~/MVStudio；Windows：C:\\MVStudio），請直接用它的 mvctl subtitle 指令，先看 SKILL.md 或 mvctl subtitle --help，不用另外安裝工具。
 請依序進行：
 1. 先告訴我你能不能直接在我的電腦執行指令。不能的話，一次只給我一個步驟，告訴我貼在哪裡。
 2. 需要安裝 Python、FFmpeg、Whisper 等工具時，先用一句話說明要裝什麼、占多少空間，等我同意再裝。
@@ -18,6 +19,7 @@ export function alignPrompt() {
 export function burnPrompt() {
   return `請在我的電腦上，用 FFmpeg 把字幕燒進影片，做成任何地方播放都看得到的硬字幕。
 我會提供：一支影片（mp4／mov）和一個字幕檔（.srt 是一般字幕，.ass 是 KTV 逐字變色字幕）。還沒給的話請先問我。
+電腦上如果已經裝了 1.7.0 以上的 MV Studio（Mac：~/MVStudio；Windows：C:\\MVStudio），請直接用它的 mvctl subtitle 指令，先看 SKILL.md 或 mvctl subtitle --help，不用另外安裝工具。
 請依序進行：
 1. 先告訴我你能不能直接在我的電腦執行指令。不能的話，一次只給我一個步驟，告訴我貼在哪裡。
 2. 檢查 FFmpeg 是否已安裝，而且支援 subtitles／ass 濾鏡。需要安裝時先說明並等我同意。

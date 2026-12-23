@@ -58,9 +58,13 @@ def _write_status(job_path: Path, status: dict):
         job_path.write_text(json.dumps(status, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+_cancelled = set()
+
+
 def cancel_job(job_path: Path) -> bool:
     if not is_running(job_path):
         return False
+    _cancelled.add(str(job_path))   # 只寫檔會被下一次進度更新蓋掉，所以記憶體也記一份
     status = read_status(job_path)
     status["cancel_requested"] = True
     _write_status(job_path, status)
@@ -89,6 +93,8 @@ class JobContext:
         _write_status(self.job_path, self.status)
 
     def is_cancelled(self) -> bool:
+        if str(self.job_path) in _cancelled:
+            return True
         # Check current status from disk in case it was cancelled by another request
         current_status = read_status(self.job_path)
         if current_status.get("cancel_requested"):
@@ -113,6 +119,7 @@ def start_job(job_path: Path, target) -> bool:
     if is_running(job_path):
         return False
 
+    _cancelled.discard(key)
     status = _default_status()
     status["status"] = "running"
     status["started_at"] = _now_tw()

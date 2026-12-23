@@ -22,6 +22,10 @@ mvctl.py — 照片回憶 MV 製作流程的「單一指令入口」
   python mvctl.py render <ID>                         # 階段 5：渲染輸出 MP4
   python mvctl.py serve [--lan]                       # 開啟網頁介面（--lan 才允許手機上傳）
 
+只做字幕（不需要專案、照片）：
+  python mvctl.py subtitle <影片或歌曲> --lyrics lyrics.txt            # 自動對時，字幕檔存在素材旁邊
+  python mvctl.py subtitle <影片> --sub 歌.srt --burn [--style ktv]    # 把字幕燒進影片（先加 --preview 試看 15 秒）
+
 雲端收照片（選用）：
   python mvctl.py link <ID> --event <同步網址> --key <同步金鑰>   # 連結雲端活動並帶入流程表／小隊／拍攝清單
   python mvctl.py sync <ID> [--watch [--interval 300]]            # 下載雲端新照片（--watch 持續同步）
@@ -685,6 +689,39 @@ def _check_render_font(proj):
     print(f"🔤 字幕字型檢查通過：{fc}")
 
 
+def cmd_subtitle(args):
+    """只做字幕：自動對時、輸出 SRT／LRC／KTV，或燒進影片。與網頁「只做字幕」共用同一份資料。"""
+    from lib import subtitle as sub
+    ctx = ConsoleCtx()
+    try:
+        if str(args.media).startswith("sub_"):
+            d = sub.load(args.media)
+        else:
+            if not args.lyrics and not args.sub:
+                die("請加上 --lyrics 歌詞檔（自動對時），或 --sub 已有時間的字幕檔（srt／lrc／ass）")
+            text = sub.read_text(Path(args.lyrics).expanduser()) if args.lyrics else ""
+            d = sub.create(args.media, text, args.sub or "")
+        sid = d["id"]
+        if args.lyrics and (d["source"] == "lyrics" and not d["lines"]):
+            res = sub.do_align(sid, args.model, ctx, venv_python())
+            print(f"✅ 對好 {res['count']} 句" + (f"，其中 {res['low']} 句沒把握，請優先檢查：" if res["low"] else ""))
+            for i, l in enumerate(sub.load(sid)["lines"], 1):
+                if l["low"]:
+                    print(f"   第 {i} 句 {int(l['start'] // 60)}:{l['start'] % 60:04.1f} {l['text']}")
+        cur = sub.load(sid)["style"]
+        given = {k: v for k, v in (("mode", args.style), ("size", args.size), ("position", args.position), ("color", args.color)) if v}
+        sub.update(sid, style=sub.clean_style({**cur, **given}))
+        if not args.burn and not args.preview:
+            for p in sub.export_files(sid, args.format or (["srt"] if args.lyrics or str(args.media).startswith("sub_") else ["srt", "lrc", "ass"])):
+                print(f"💾 字幕檔：{p}")
+        else:
+            res = sub.do_burn(sid, bool(args.preview), ctx)
+            print(f"🎉 {'試看片段' if args.preview else '完成'}：{res['output']}")
+        print(f"👉 字幕編號 {sid}。校對：mvctl serve 後開啟 http://localhost:8787/#/subtitle/{sid}；改好後可用 mvctl subtitle {sid} --burn 輸出")
+    except (ValueError, RuntimeError, FileNotFoundError) as e:
+        die(str(e))
+
+
 def cmd_serve(args):
     cmd = [venv_python(), str(STUDIO_DIR / "server.py"), "--port", str(args.port)]
     if args.lan:
@@ -790,6 +827,19 @@ def main():
     p = sp.add_parser("push-requirements", help="把 content_plan 的各主題需求張數回寫雲端拍攝清單")
     p.add_argument("project")
 
+    p = sp.add_parser("subtitle", help="只做字幕：歌詞自動對時、輸出字幕檔、把字幕燒進影片（不需要專案與照片）")
+    p.add_argument("media", help="影片或歌曲檔；或之前的字幕編號 sub_…")
+    p.add_argument("--lyrics", help="正確歌詞 .txt（一行一句）")
+    p.add_argument("--sub", help="已有時間的字幕檔 .srt／.lrc／.ass，不用對時")
+    p.add_argument("--model", default="medium", choices=["small", "medium", "large"], help="語音辨識品質（預設 medium）")
+    p.add_argument("--format", nargs="+", choices=["srt", "lrc", "ass"], help="要輸出的字幕檔格式（ass＝KTV 逐字變色）")
+    p.add_argument("--burn", action="store_true", help="燒進影片，輸出 <原檔名>_字幕.mp4 或 _KTV.mp4，不覆蓋原檔")
+    p.add_argument("--preview", action="store_true", help="只輸出 15 秒試看")
+    p.add_argument("--style", choices=["plain", "ktv"], help="一般字幕或 KTV 逐字變色")
+    p.add_argument("--size", choices=["s", "m", "l"])
+    p.add_argument("--position", choices=["bottom", "top"])
+    p.add_argument("--color", choices=["teal", "yellow", "pink", "blue"], help="KTV 已唱的顏色")
+
     p = sp.add_parser("serve", help="啟動 MV Studio 網頁介面")
     p.add_argument("--port", type=int, default=8787)
     p.add_argument("--lan", action="store_true", help="開放同 Wi-Fi 手機上傳")
@@ -799,7 +849,7 @@ def main():
         "doctor": cmd_doctor, "projects": cmd_projects, "new": cmd_new, "set": cmd_set, "status": cmd_status,
         "event": cmd_event, "align": cmd_align, "themes": cmd_themes, "map": cmd_map, "plan": cmd_plan,
         "scan": cmd_scan, "import": cmd_import, "manifest": cmd_manifest, "assign": cmd_assign,
-        "render": cmd_render, "serve": cmd_serve, "fonts": cmd_fonts,
+        "render": cmd_render, "serve": cmd_serve, "fonts": cmd_fonts, "subtitle": cmd_subtitle,
         "link": cmd_link, "sync": cmd_sync, "push-requirements": cmd_push_requirements,
     }[args.cmd](args)
 

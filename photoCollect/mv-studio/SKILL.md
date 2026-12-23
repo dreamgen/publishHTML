@@ -1,6 +1,6 @@
 ---
 name: memory-mv-studio
-description: 用活動照片＋一首歌自動製作「照片回憶 MV」（歌詞字幕對齊、依歌曲段落分配照片、人臉運鏡、輸出 MP4），含活動前籌備與手機即時收照片。當使用者說「做回憶 MV」「活動回顧影片」「照片配歌做影片」「營隊／畢業／家庭日 MV」「幫我把照片做成 MV」「歌詞對齊字幕」「MV Studio」，或提供一首歌加一批活動照片時使用。
+description: 用活動照片＋一首歌自動製作「照片回憶 MV」（歌詞字幕對齊、依歌曲段落分配照片、人臉運鏡、輸出 MP4），含活動前籌備與手機即時收照片。當使用者說「做回憶 MV」「活動回顧影片」「照片配歌做影片」「營隊／畢業／家庭日 MV」「幫我把照片做成 MV」「歌詞對齊字幕」「MV Studio」，或提供一首歌加一批活動照片時使用。也能只做字幕：歌詞自動對時產生 SRT／LRC／KTV 字幕檔，或把字幕燒進現成影片（「幫影片上字幕」「KTV 字幕」「把字幕燒進影片」）。
 ---
 
 # 照片回憶 MV 製作（MV Studio 可攜版）
@@ -38,6 +38,23 @@ cd $MV_HOME; .\setup.bat      # 或 powershell -NoProfile -ExecutionPolicy Bypas
 - `setup.sh` 會建立 venv、安裝套件、下載繁體中文字型（`mvctl fonts`，Noto Sans TC）並執行 `mvctl.py doctor`。有 ❌ 就先解決（最常見：沒裝 FFmpeg、中文字型缺繁體字）。
 - 之後所有指令都用 `cd "$MV_HOME" && ./venv/bin/python mvctl.py …`；**Windows 用 `venv\Scripts\python.exe mvctl.py …`**（例：`.\venv\Scripts\python.exe mvctl.py status <ID>`）。下文簡寫為 `mvctl`。
 - 更新程式（保留專案與 venv）：先停止執行中的 MV Studio 網頁伺服器，再覆蓋程式檔（Mac／Linux：`rsync -a --exclude venv --exclude mv_studio/projects "$SKILL_DIR/app/" "$MV_HOME/"`；Windows：`robocopy "$SKILL_DIR\app" $MV_HOME /E /XD venv projects`），進 `$MV_HOME` 執行 `pip install -r requirements.txt`，將新版 `version` 與 `sha256` 寫入 `$MV_HOME/.mv_version.json`，最後跑 `mvctl doctor`。
+
+## 只做字幕（1.7.0 起，不需要專案與照片）
+
+使用者只要字幕檔、或要幫**現成影片**加歌詞字幕時走這裡，不要建立 MV 專案：
+
+```bash
+mvctl subtitle <影片或歌曲> --lyrics 歌詞.txt                 # 自動對時，SRT 存在素材旁邊；印出字幕編號 sub_…
+mvctl subtitle sub_… --style ktv --burn --preview             # 先看 15 秒，請使用者確認樣式
+mvctl subtitle sub_… --style ktv --burn                       # 整支輸出：<原檔名>_KTV.mp4（一般字幕為 _字幕.mp4）
+mvctl subtitle <影片> --sub 歌.srt --burn                     # 已有 SRT／LRC／ASS，不用對時
+```
+
+- 樣式：`--style plain|ktv`、`--size s|m|l`、`--position bottom|top`、`--color teal|yellow|pink|blue`；字幕檔格式：`--format srt lrc ass`（ass＝KTV 逐字變色）。
+- **把關點：對時後一定要請使用者校對**。`mvctl serve` 後開 `http://localhost:8787/#/subtitle/<編號>`，指令會列出沒把握的句子，請他先看這幾句；改完再 `--burn`。
+- 字幕文字一律用使用者的歌詞，不用辨識出來的字。改歌詞重新對時不會重跑語音辨識。
+- 永遠另存新檔，不覆蓋原影片。資料在 `mv_studio/projects/sub_…/`，更新程式時會保留。
+- 台語歌、合唱辨識較差：可換 `--model large`，或請使用者用網頁字幕工具邊聽邊按對時，再用 `--sub` 帶入。
 
 ## 1. 判斷階段
 

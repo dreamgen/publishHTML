@@ -151,6 +151,7 @@ function parseHash() {
   if (parts[0] === "p" && parts[1]) {
     return { view: "project", projectId: parts[1], tab: parts[2] || "settings" };
   }
+  if (parts[0] === "subtitle") return { view: "subtitle", id: parts[1] || "" };
   return { view: "home" };
 }
 
@@ -162,6 +163,9 @@ async function router() {
   if (r.view === "home") {
     state.projectId = null;
     await renderHome();
+  } else if (r.view === "subtitle") {
+    state.projectId = null;
+    await renderSubtitle(r.id);   // subtitle.js
   } else {
     state.projectId = r.projectId;
     state.tab = r.tab;
@@ -208,6 +212,7 @@ async function renderHome() {
         <h1>我的 MV 專案</h1>
         <button id="btnNewProject" class="btn primary">＋ 新增專案</button>
       </div>
+      <a class="sb-entry" href="#/subtitle"><b>只做字幕</b><span>不用照片。把歌詞自動對上歌曲，或把字幕加到現成的影片。</span><span class="sb-entry-go">開始 →</span></a>
       <div id="projectGrid" class="project-grid"></div>
     </main>
   `;
@@ -3319,7 +3324,8 @@ async function openFsBrowser({
   const subMap = {
     dir: "點擊資料夾進入瀏覽，或按「✓ 確定選用此路徑」選取目前所在的資料夾",
     audio: "支援 .mp3 / .wav / .m4a / .aac / .flac 音樂檔案（雙擊檔案可直接選用）",
-    srt: "支援 .srt / .txt 字幕或歌詞檔案（雙擊檔案可直接選用）",
+    media: "選影片（.mp4、.mov…）或歌曲（.mp3、.m4a、.wav…）；雙擊檔案可直接選用",
+    srt: "支援 .srt / .lrc / .ass / .txt 字幕或歌詞檔案（雙擊檔案可直接選用）",
     doc: "支援 .docx / .doc / .pdf / .txt / .md / .rtf 活動手冊或流程檔案（雙擊可直接匯入文字）",
     image: "選擇片頭或片尾圖片（若位於照片資料夾內會自動轉為相對檔名）",
     output: "選擇輸出資料夾並在下方確認或修改輸出 .mp4 檔名",
@@ -3533,7 +3539,7 @@ function updateFsCompanionButton() {
   if (!btn) return;
   const c = fsState.companions || {};
   const count = [c.music_file, c.photos_dir, c.srt_file].filter(Boolean).length;
-  if (count >= 2) {
+  if (count >= 2 && typeof fsState.onSelectCallback !== "function") {
     btn.style.display = "inline-flex";
     const parts = [];
     if (c.music_file) parts.push("音樂");

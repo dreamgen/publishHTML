@@ -34,7 +34,7 @@ ROOT = STUDIO_DIR.parent
 STATIC_DIR = STUDIO_DIR / "static"
 
 sys.path.insert(0, str(STUDIO_DIR))
-from lib import store, themes as themes_lib, lyrics as lyrics_lib, photos as photos_lib, manifest as manifest_lib, jobs as jobs_lib, render as render_lib, subagent_batch as subagent_lib, beats as beats_lib, fs_browser as fs_lib, event_prep as event_lib, gphotos as gphotos_lib, similar as similar_lib, videos as videos_lib, tagging as tagging_lib  # noqa: E402
+from lib import store, themes as themes_lib, lyrics as lyrics_lib, photos as photos_lib, manifest as manifest_lib, jobs as jobs_lib, render as render_lib, subagent_batch as subagent_lib, beats as beats_lib, fs_browser as fs_lib, event_prep as event_lib, gphotos as gphotos_lib, similar as similar_lib, videos as videos_lib, tagging as tagging_lib, subtitle as subtitle_lib  # noqa: E402
 
 SERVER_PORT = 8787
 
@@ -269,8 +269,17 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/tags.css":
                 return self._send_file(STATIC_DIR / "tags.css", "text/css; charset=utf-8")
 
+            if path == "/subtitle.js":
+                return self._send_file(STATIC_DIR / "subtitle.js", "application/javascript; charset=utf-8")
+            if path == "/subtitle.css":
+                return self._send_file(STATIC_DIR / "subtitle.css", "text/css; charset=utf-8")
+
             if path == "/api/projects":
                 return self._send_json({"projects": store.list_projects()})
+            if path == "/api/subtitles":
+                return self._send_json({"items": subtitle_lib.list_all()})
+            if path.startswith("/api/subtitles/"):
+                return self.route_subtitle_get(path.split("/")[3:], qs)
 
             if path == "/api/fs/list":
                 target_path = (qs.get("path") or [None])[0]
@@ -378,6 +387,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_json(res)
 
             body = self._read_json_body()
+            if path == "/api/subtitles" or path.startswith("/api/subtitles/"):
+                return self.route_subtitle_post(path.split("/")[3:], body)
             if path == "/api/projects":
                 proj = store.create_project(body.get("name", "未命名專案"), body.get("song_title", ""))
                 return self._send_json(proj)
@@ -424,6 +435,91 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             try: self._err(str(e), 500)
             except: pass
+
+    # ---- 只做字幕（lib/subtitle.py）----
+    def _subtitle_view(self, sid):
+        d = subtitle_lib.load(sid)
+        return {**d, "media_exists": Path(d["media"]).is_file(), "jobs": subtitle_lib.job_view(sid),
+                "has_preview": (subtitle_lib.folder(sid) / "preview.mp4").exists(),
+                "outputs": [{**o, "exists": Path(o["path"]).exists()} for o in d.get("outputs") or []],
+                "colors": subtitle_lib.COLORS}
+
+    def route_subtitle_get(self, parts, qs):
+        sid, what = parts[0], "/".join(parts[1:])
+        if what == "":
+            return self._send_json(self._subtitle_view(sid))
+        if what == "jobs":
+            return self._send_json(subtitle_lib.job_view(sid))
+        if what == "media":
+            p = Path(subtitle_lib.load(sid)["media"])
+            ctype = VIDEO_MIME.get(p.suffix.lower()) or ("video/mp4" if p.suffix.lower() in (".mp4", ".mov", ".m4v") else mimetypes.guess_type(p.name)[0] or "application/octet-stream")
+            return self._send_file_ranged(p, ctype)
+        if what == "audio":
+            return self._send_file_ranged(subtitle_lib.audio_proxy(sid), "audio/mp4")
+        if what == "preview":
+            return self._send_file_ranged(subtitle_lib.folder(sid) / "preview.mp4", "video/mp4")
+        if what == "still":
+            d = subtitle_lib.load(sid)
+            style = subtitle_lib.clean_style({k: v[0] for k, v in qs.items()})
+            data = subtitle_lib.still(d["media"], d["lines"], style, float((qs.get("t") or ["0"])[0]))
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return self.wfile.write(data)
+        return self._err("Not found", 404)
+
+    def route_subtitle_post(self, parts, body):
+        # 會寫檔到素材旁邊，所以只收同一個網頁送出的 JSON（其他網站無法跨站送出這種請求）
+        if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+            return self._err("請求格式不正確", 415)
+        if not parts:
+            d = subtitle_lib.create(body.get("media"), body.get("lyrics_text") or "", body.get("sub_file") or "")
+            return self._send_json({"id": d["id"]})
+        sid, what = parts[0], "/".join(parts[1:])
+        d = subtitle_lib.load(sid)
+        busy = any(jobs_lib.is_running(subtitle_lib.job_path(sid, k)) for k in ("align", "burn"))
+        if what == "save":
+            patch = {}
+            if "lines" in body:
+                if jobs_lib.is_running(subtitle_lib.job_path(sid, "align")):
+                    return self._err("正在自動對時，完成後才能修改", 409)
+                patch["lines"] = subtitle_lib.normalize(body["lines"], d.get("duration") or 0)
+            if "style" in body:
+                patch["style"] = subtitle_lib.clean_style(body["style"])
+            if "lyrics_text" in body:
+                patch["lyrics"] = subtitle_lib.parse_lyrics(body["lyrics_text"])
+                if not patch["lyrics"]:
+                    return self._err("歌詞是空的")
+            subtitle_lib.update(sid, **patch)
+            return self._send_json({"ok": True})
+        if what in ("align", "burn"):
+            if busy:
+                return self._err("上一個工作還在進行，請等它完成或先取消", 409)
+            if what == "align":
+                model = body.get("model") or "medium"
+                target = lambda ctx: subtitle_lib.do_align(sid, model, ctx, venv_python())  # noqa: E731
+            else:
+                preview = body.get("preview") or False
+                target = lambda ctx: subtitle_lib.do_burn(sid, preview, ctx)  # noqa: E731
+            jobs_lib.start_job(subtitle_lib.job_path(sid, what), target)
+            return self._send_json({"ok": True})
+        if what == "cancel":
+            for k in ("align", "burn"):
+                subtitle_lib.request_cancel(sid, k)
+            return self._send_json({"ok": True})
+        if what == "export":
+            return self._send_json({"files": subtitle_lib.export_files(sid, body.get("formats") or ["srt"])})
+        if what == "reveal":
+            subtitle_lib.reveal(sid, body.get("path"))
+            return self._send_json({"ok": True})
+        if what == "archive":
+            if busy:
+                return self._err("工作還在進行，請先取消", 409)
+            subtitle_lib.update(sid, archived=True)
+            return self._send_json({"ok": True})
+        return self._err("Not found", 404)
 
     # ---- 靜態媒體 ----
     def serve_thumb(self, project_id, filename):

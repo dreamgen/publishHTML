@@ -18,7 +18,7 @@ STUDIO_DIR = Path(__file__).resolve().parent.parent
 ROOT_DIR = STUDIO_DIR.parent
 
 AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg"}
-SRT_EXTS = {".srt", ".txt", ".lrc"}
+SRT_EXTS = {".srt", ".txt", ".lrc", ".ass"}
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".m4v"}
 DOC_EXTS = {".txt", ".md", ".docx", ".doc", ".rtf", ".html", ".htm", ".odt", ".pdf", ".csv"}
@@ -256,6 +256,8 @@ def list_directory(
             allowed_kinds = {"doc", "srt"}
         elif mode == "image":
             allowed_kinds = {"image"}
+        elif mode == "media":
+            allowed_kinds = {"audio", "video"}
         elif mode in ("video", "output"):
             allowed_kinds = {"video"}
         elif mode == "dir":
@@ -364,7 +366,8 @@ except Exception:
 kw = {"parent": root, "initialdir": initial_dir}
 types = {
     "audio": [("音樂檔", "*.mp3 *.wav *.m4a *.aac *.flac *.ogg"), ("所有檔案", "*.*")],
-    "srt": [("字幕／歌詞", "*.srt *.txt"), ("所有檔案", "*.*")],
+    "media": [("影片或歌曲", "*.mp4 *.mov *.m4v *.mkv *.mp3 *.wav *.m4a *.aac *.flac *.ogg"), ("所有檔案", "*.*")],
+    "srt": [("字幕／歌詞", "*.srt *.lrc *.ass *.txt"), ("所有檔案", "*.*")],
     "image": [("圖片", "*.png *.jpg *.jpeg"), ("所有檔案", "*.*")],
     "doc": [("文件", "*.docx *.pdf *.txt *.md"), ("所有檔案", "*.*")],
 }
@@ -426,7 +429,8 @@ def native_pick_path(mode: str = "dir", initial_dir: str | None = None, default_
     else:
         prompt_map = {
             "audio": "請選擇音樂檔案（MP3 / WAV / M4A）：",
-            "srt": "請選擇字幕檔案（SRT）：",
+            "srt": "請選擇字幕檔案（SRT / LRC / ASS）：",
+            "media": "請選擇影片或歌曲檔案：",
             "image": "請選擇圖片檔案（PNG / JPG）：",
         }
         prompt_str = prompt_map.get(mode, "請選擇檔案：")
