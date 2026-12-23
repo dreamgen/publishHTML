@@ -87,9 +87,11 @@ export function createImportController({ getInfo, getUploaderName, api, show, sa
     const pn = n - vn;
     $('imp-foot').hidden = !I.albums.length;
     const b = $('imp-start');
-    b.disabled = !n;
-    b.setAttribute('aria-disabled', n ? 'false' : 'true');
-    b.textContent = !n ? '請先勾選要匯入的項目'
+    const left = getInfo()?.guest?.left; // 訪客活動：不能超過剩餘張數
+    const over = left !== undefined && n > left;
+    b.disabled = !n || over;
+    b.setAttribute('aria-disabled', n && !over ? 'false' : 'true');
+    b.textContent = over ? `最多還能收 ${left} 張，請少選 ${n - left} 張` : !n ? '請先勾選要匯入的項目'
       : pn && vn ? `匯入 ${pn} 張照片、${vn} 支影片 ↓`
       : vn ? `匯入 ${vn} 支影片 ↓`
       : `匯入 ${n} 張 ↓`;
@@ -162,7 +164,7 @@ export function createImportController({ getInfo, getUploaderName, api, show, sa
         el('button', { type: 'button', class: 'imp-card-x', onclick: () => { I.albums = I.albums.filter((y) => y !== a); card.remove(); paintImpFoot(); } }, '移除')),
       el('label', { class: 'check' }, all, count),
     ];
-    if (a.source === 'gphotos') {
+    if (a.source === 'gphotos' && !info?.guest) { // 訪客活動一律用 2560 版本
       const orig = el('input', { type: 'checkbox' });
       orig.addEventListener('change', () => { a.original = orig.checked; });
       kids.push(el('label', { class: 'check' }, orig, el('span', {}, '取原始檔（攝影師用；預設長邊 2560 像素）')));
@@ -197,6 +199,8 @@ export function createImportController({ getInfo, getUploaderName, api, show, sa
         const d = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(IMP_ERR[d.error] || d.message || `讀取失敗（${r.status}）`);
         const a = { ...d, url, original: false, sel: new Set(d.items.filter((x) => !x.have && !x.too_large).map((x) => x.uid)) };
+        const left = getInfo()?.guest?.left;
+        if (left !== undefined) a.sel = new Set([...a.sel].slice(0, Math.max(0, left - impSelected().length)));
         I.albums.push(a);
         ph.replaceWith(albumCard(a));
         const vn = d.items.filter((x) => x.media === 'video').length;

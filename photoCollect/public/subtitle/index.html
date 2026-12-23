@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>字幕工具</title>
+<meta name="description" content="放入歌曲和歌詞，邊聽邊按一下對時，下載字幕檔。歌曲不會上傳。">
+<link rel="icon" href="/assets/icon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/base.css">
+<link rel="stylesheet" href="/assets/subtitle.css">
+</head>
+<body data-step="1">
+<header class="sb-top">
+  <div class="sb-brand">字幕工具</div>
+  <ol class="sb-steps" aria-label="步驟">
+    <li data-s="1">1 放入歌曲與歌詞</li><li data-s="2">2 對時</li><li data-s="3">3 微調與下載</li>
+  </ol>
+  <a class="sb-toplink" id="nav-home" href="/tools/">回影音工具箱</a>
+  <button class="sb-toplink" id="nav-back" type="button" hidden>回上一步</button>
+</header>
+
+<main id="s1" class="sb-main">
+  <div>
+    <h1 class="sb-h1">放入歌曲和歌詞</h1>
+    <p class="sb-lead">檔案只在你的手機或電腦裡處理，不會上傳。</p>
+  </div>
+  <div id="resume" class="sb-resume" hidden>
+    <div><b id="resume-name"></b><div class="small" id="resume-info"></div></div>
+    <div class="sb-row"><button class="btn btn-primary" id="resume-go" type="button">接著做</button><button class="btn" id="resume-drop" type="button">刪除這份</button></div>
+  </div>
+  <div class="sb-two">
+    <section class="card sb-col" aria-labelledby="media-h">
+      <h2 id="media-h" class="sb-h2">歌曲或影片</h2>
+      <div id="drop" class="sb-drop">
+        <button class="btn btn-primary" id="pick" type="button">選擇檔案</button>
+        <div class="sb-dragtip">或把檔案拖到這裡</div>
+        <div class="small muted">MP3、M4A、WAV、MP4</div>
+      </div>
+      <div id="media-info" class="sb-media" hidden><div><b id="media-name"></b>　<span id="media-len"></span></div><button class="sb-link" id="repick" type="button">換一個檔案</button></div>
+      <div id="media-err" class="sb-err" role="alert" hidden></div>
+      <input id="file" type="file" accept="audio/*,video/*,.mp3,.m4a,.wav,.aac,.ogg,.flac,.mp4,.mov" hidden>
+    </section>
+    <section class="card sb-col">
+      <label for="lyrics" class="sb-h2">歌詞</label>
+      <div class="sb-sub">一行就是一句字幕。太長的句子先按 Enter 分成兩行。</div>
+      <textarea id="lyrics" class="textarea sb-lyrics" rows="10" placeholder="把歌詞貼在這裡" spellcheck="false"></textarea>
+      <div class="small muted" id="lyrics-info">[主歌]、[副歌] 這類標記會自動略過。</div>
+    </section>
+  </div>
+  <div class="sb-foot">
+    <div>已經有字幕檔，只想修改？<button class="sb-link" id="open-srt" type="button">開啟 SRT 或 LRC</button><input id="srt-file" type="file" accept=".srt,.lrc,.txt" hidden></div>
+    <div class="sb-next"><span id="s1-need" class="small" role="status"></span><button class="btn btn-primary sb-big" id="to-2" type="button">開始對時</button></div>
+  </div>
+</main>
+
+<main id="s2" class="sb-main sb-tapview" hidden>
+  <h1 id="tap-guide" class="sb-guide">先按播放。聽到中間這一句開始唱，就按一下大按鈕</h1>
+  <div class="sb-stage">
+    <div class="sb-prev"><span id="tap-ptime" class="mono"></span><span id="tap-prev"></span></div>
+    <div id="tap-cur" class="sb-cur" aria-live="polite"></div>
+    <div id="tap-next" class="sb-nextline"></div>
+  </div>
+  <div class="sb-tapbox">
+    <button id="tap" class="sb-tap" type="button">開始播放</button>
+    <div class="sb-taptip"><span class="only-key">電腦也可以按空白鍵。</span>間奏前唱完時，可以按「這句唱完了」讓字幕先消失。</div>
+  </div>
+  <div class="sb-panel">
+    <div class="sb-count"><span id="tap-count"></span><span class="mono" id="tap-clock"></span></div>
+    <div class="sb-bar"><span id="tap-bar"></span></div>
+    <div class="sb-row">
+      <button class="sb-dark" id="tap-end" type="button">這句唱完了</button>
+      <button class="sb-dark" id="tap-undo" type="button">按錯了，退回上一句</button>
+      <button class="sb-dark" id="tap-pause" type="button">暫停</button>
+      <button class="sb-dark" id="tap-slow" type="button" aria-pressed="false">放慢到 0.75 倍</button>
+      <button class="sb-dark" id="tap-restart" type="button">從頭再來</button>
+    </div>
+  </div>
+</main>
+
+<main id="s3" class="sb-main" hidden>
+  <div class="sb-headrow">
+    <div>
+      <h1 class="sb-h1">聽一遍，修好再下載</h1>
+      <p class="sb-lead">按播放鍵從那一句開始聽。時間不準就按加減，每次 0.1 秒。</p>
+    </div>
+    <div class="sb-row sb-shift"><span>全部字幕一起</span><button class="btn" id="all-minus" type="button">提早 0.1 秒</button><button class="btn" id="all-plus" type="button">延後 0.1 秒</button><button class="btn" id="undo" type="button" disabled>復原</button></div>
+  </div>
+  <div class="sb-edit">
+    <section class="sb-side" aria-label="預覽與下載">
+      <div id="screen" class="sb-screen"><div id="media-slot"></div><div id="cap" class="sb-cap"></div></div>
+      <div class="sb-player">
+        <button id="play" class="sb-ic" type="button" aria-label="播放"></button>
+        <input id="seek" type="range" min="0" max="1000" value="0" aria-label="播放位置">
+        <span class="mono small" id="time"></span>
+      </div>
+      <div id="nomedia" class="note" hidden>還沒有放入歌曲，可以先改文字和時間。<button class="sb-link" id="add-media" type="button">放入歌曲</button></div>
+      <div class="card sb-dl">
+        <h2 class="sb-h2">下載字幕檔</h2>
+        <div id="dl-warn" class="warn" hidden></div>
+        <button class="sb-file sb-file-main" data-dl="srt" type="button"><b>一般字幕 SRT</b><span>放進 MV Studio、剪映或 YouTube</span></button>
+        <button class="sb-file" data-dl="ass" type="button"><b>KTV 逐字字幕 ASS</b><span>歌詞隨演唱變色，燒進影片時使用</span></button>
+        <button class="sb-file" data-dl="lrc" type="button"><b>歌詞檔 LRC</b><span>給音樂播放器顯示歌詞</span></button>
+        <details class="sb-more"><summary>想把字幕燒進影片</summary>
+          <p>照片回顧影片：把 SRT 放進 <a href="/download/">MV Studio</a>，輸出時會一起燒進去。</p>
+          <p>已經有做好的影片：複製下面的提示詞，連同影片和字幕檔交給能操作電腦的 AI。</p>
+          <button class="btn" id="copy-burn" type="button">複製「燒字幕」提示詞</button>
+        </details>
+      </div>
+    </section>
+    <section class="sb-list" aria-label="字幕清單"><div id="rows"></div></section>
+  </div>
+</main>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<script type="module" src="/assets/subtitle.js"></script>
+</body>
+</html>

@@ -9,6 +9,7 @@ export function renderAlbum(ctx, panel) {
   let seg = '全部';
   let loading = false;
   let form = null; // 設定表單暫存（未儲存）
+  const novote = !!ctx.data?.guest; // 訪客活動：相簿只能瀏覽
   const thumbs = new Map();
   let pickPhotos = null; // source=picked 時的全部照片清單
   let pickCursor = null;
@@ -78,7 +79,7 @@ export function renderAlbum(ctx, panel) {
     if (on) {
       const ok = await ctx.ask({
         title: '開放參與者相簿',
-        body: '拿到相簿連結的人可以看到相簿裡所有照片（不含已排除的），並選出最佳照片。上傳連結與相簿連結是分開的。確定開放嗎？',
+        body: `拿到相簿連結的人可以看到相簿裡所有照片（不含已排除的）${novote ? '' : '，並選出最佳照片'}。上傳連結與相簿連結是分開的。確定開放嗎？`,
         okLabel: '開放相簿',
       });
       if (!ok) return;
@@ -113,20 +114,20 @@ export function renderAlbum(ctx, panel) {
       h('fieldset', { class: 'al-fs' }, h('legend', { text: '相簿放哪些照片' }),
         radios('al-src', [['all', '全部未排除的照片', '主辦者排除的、被回報不想入鏡的不會出現'], ['picked', '只放我挑過的照片', '在下方「挑選放進相簿的照片」逐張勾選']], f.source, (v) => { f.source = v; redraw(); })),
       h('fieldset', { class: 'al-fs' }, h('legend', { text: '誰可以看' }),
-        radios('al-acc', [['link', '知道連結的人（預設）', '未登入者以「這支手機＋暱稱」識別；換瀏覽器可能重複投'], ['google', '需用 Google 登入', '可確保一人一份選票'], ['password', '需輸入相簿密碼', '密碼另外在群組公布']], f.access, (v) => { f.access = v; redraw(); }),
+        radios('al-acc', [['link', '知道連結的人（預設）', novote ? '' : '未登入者以「這支手機＋暱稱」識別；換瀏覽器可能重複投'], ['google', '需用 Google 登入', novote ? '' : '可確保一人一份選票'], ['password', '需輸入相簿密碼', '密碼另外在群組公布']], f.access, (v) => { f.access = v; redraw(); }),
         f.access === 'password' ? h('label', { class: 'field', style: 'margin-top:8px' }, '相簿密碼', pw) : null),
-      h('label', { class: 'field' }, h('span', {}, '每人可選幾張 ', h('span', { class: 'muted small', text: '預設 10；攝影者選自己的作品不受此限，結果分開標示' })),
+      novote ? null : h('label', { class: 'field' }, h('span', {}, '每人可選幾張 ', h('span', { class: 'muted small', text: '預設 10；攝影者選自己的作品不受此限，結果分開標示' })),
         h('input', { class: 'input', type: 'number', min: '1', max: '50', value: String(f.limit), style: 'max-width:120px', oninput: (e) => { f.limit = e.target.value; syncDirty(); } })),
-      h('fieldset', { class: 'al-fs' }, h('legend', { text: '參與者看得到票數嗎' }),
+      novote ? null : h('fieldset', { class: 'al-fs' }, h('legend', { text: '參與者看得到票數嗎' }),
         h('div', { class: 'chips' }, ...[['live', '隨時顯示'], ['after', '截止後顯示'], ['never', '不顯示']].map(([v, l]) => h('button', {
           type: 'button', class: 'chip', 'aria-pressed': String(f.show_votes === v), onclick: () => { f.show_votes = v; redraw(); },
         }, l))),
         h('div', { class: 'muted small', text: '截止前隱藏票數，比較不會跟風。' })),
-      h('label', { class: 'field' }, '票選截止（留空＝不截止）',
+      novote ? null : h('label', { class: 'field' }, '票選截止（留空＝不截止）',
         h('input', { class: 'input', type: 'datetime-local', value: f.closes_at, style: 'max-width:260px', oninput: (e) => { f.closes_at = e.target.value; syncDirty(); } })),
       h('label', { class: 'al-check' }, h('input', { type: 'checkbox', checked: f.allow_download, onchange: (e) => { f.allow_download = e.target.checked; redraw(); } }),
-        h('span', { class: 'stack', style: 'gap:2px' }, h('b', { text: '允許下載原檔（照片與影片）' }), h('span', { class: 'muted small', text: '開啟後，參與者可在相簿列表與大圖檢視下載原檔（預設關閉）' }))),
-      gp.linked
+        h('span', { class: 'stack', style: 'gap:2px' }, h('b', { text: novote ? '允許下載照片' : '允許下載原檔（照片與影片）' }), h('span', { class: 'muted small', text: '開啟後，參與者可在相簿列表與大圖檢視下載原檔（預設關閉）' }))),
+      novote && !gp.linked ? null : gp.linked
         ? h('div', { class: 'stack', style: 'gap:8px' },
           h('label', { class: 'al-check' }, h('input', { type: 'checkbox', checked: f.show_gphotos, onchange: (e) => { f.show_gphotos = e.target.checked; redraw(); } }),
             h('span', { class: 'stack', style: 'gap:2px' },
@@ -252,14 +253,14 @@ export function renderAlbum(ctx, panel) {
     const left = A.album.closes_at ? Math.ceil((Date.parse(A.album.closes_at) - Date.now()) / 86400000) : null;
     const kpi = (l, v, hint) => h('div', { class: 'card kpi' }, h('div', { class: 'l', text: l }), h('div', { class: 'v', text: v }), h('div', { class: 'hint', text: hint }));
     mount(panel,
-      h('section', { class: 'kpis', 'aria-label': '票選總覽' },
+      novote ? null : h('section', { class: 'kpis', 'aria-label': '票選總覽' },
         kpi('參與挑選', `${s.voters} 人`, `Google 登入 ${s.google_voters} 人、其餘以裝置＋暱稱識別`),
         kpi('已投出', `${s.total_votes} 票`, `其中攝影者自選 ${s.self_votes} 票（不計上限 ${A.album.limit}）`),
         kpi('相簿照片', `${s.photos_in_album} 張`, `未排除的 ${s.eligible} 張中，${s.hidden} 張被回報隱藏`),
         kpi('距離截止', left == null ? '未設定' : left > 0 ? `${left} 天` : '已截止', A.album.closes_at ? `截止時間 ${fmtDateTime(A.album.closes_at)}` : '可在相簿設定加上截止時間')),
       h('div', { class: 'cols' },
         h('div', { class: 'side' }, settingsCard(), shareCard()),
-        h('div', { class: 'main' }, optoutCard(), rankingCard(), pickCard())));
+        h('div', { class: 'main' }, optoutCard(), novote ? null : rankingCard(), pickCard())));
   }
 
   return { load };

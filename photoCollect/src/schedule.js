@@ -3,6 +3,8 @@ import { deleteAt, getConfig, saveConfig } from './config.js';
 import { purgePhotos } from './stats.js';
 import { onEventPurged } from './gphotos.js';
 import { onDriveEventPurged } from './gdrive.js';
+import { onUserDrivePurged } from './userdrive.js';
+import { releaseSeat } from './plan.js';
 
 const IMPORT_TTL_MS = 24 * 3600 * 1000;
 
@@ -56,6 +58,8 @@ export async function runPurge(env, now = Date.now()) {
           if (cfg.album && cfg.album.code) await env.PHOTOS.delete(`codes/a/${cfg.album.code}`);
           await onEventPurged(env, id);
           await onDriveEventPurged(env, id);
+          await onUserDrivePurged(env, id);
+          await releaseSeat(env, cfg);
           continue;
         }
         const del = deleteAt(cfg);
@@ -71,6 +75,8 @@ export async function runPurge(env, now = Date.now()) {
         await purgePhotos(env, id);
         await onEventPurged(env, id); // 撤銷 Google 相簿授權（相簿裡的照片保留在主辦者帳號）
         await onDriveEventPurged(env, id); // 清除全站雲端硬碟資料夾映射（影片實體保留在 Drive）
+        await onUserDrivePurged(env, id); // 清掉主辦者雲端硬碟的授權（已存的照片保留）
+        await releaseSeat(env, cfg); // 訪客活動讓出名額
         summary.purged.push(id);
       } catch (e) {
         console.error('purge failed', id, e && e.message);

@@ -1,0 +1,35 @@
+/* 影音工具箱（/tools/） */
+body { background: var(--c-bg); font-size: 16px; }
+.tl-wrap { max-width: 1184px; margin: 0 auto; padding: 0 32px; }
+.tl-head { background: var(--c-accent); color: #fff; padding: 44px 0 104px; }
+.tl-head h1 { font-size: 40px; font-weight: 900; }
+.tl-head p { margin: 10px 0 0; font-size: 18px; line-height: 1.7; color: #E6F3F1; }
+.tl-main { margin-top: -64px; padding-bottom: 56px; display: flex; flex-direction: column; gap: 28px; }
+.tl-main p { margin: 0; line-height: 1.8; color: var(--c-ink-2); }
+.tl-main h2 { font-size: 20px; }
+.tl-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 20px; }
+.tl-card { padding: 24px; display: flex; flex-direction: column; gap: 14px; }
+.tl-card svg { color: var(--c-accent); }
+.tl-card h2 { font-size: 22px; }
+.tl-card p { flex: 1; line-height: 1.7; }
+.tl-meta { font-size: 14px; line-height: 1.6; color: var(--c-muted); }
+.tl-go { min-height: 48px; font-size: 16px; font-weight: 700; }
+.tl-go:not(.btn-primary) { color: var(--c-accent-ink); border-color: var(--c-accent); }
+.tl-sub { min-height: 44px; display: flex; align-items: center; justify-content: center; font-size: 15px; }
+.tl-pad { padding: 24px 28px; display: flex; flex-direction: column; gap: 12px; scroll-margin-top: 16px; }
+.tl-pad ol { margin: 0; padding-left: 24px; line-height: 1.9; color: var(--c-ink-2); }
+.tl-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 28px; }
+.tl-two section { display: flex; flex-direction: column; gap: 10px; }
+.tl-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.tl-share { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px; }
+.tl-share > div:first-child { flex: 1 1 380px; min-width: 0; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+.tl-share pre { margin: 0; width: 100%; box-sizing: border-box; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 15px; line-height: 1.8; background: var(--c-bg); border-radius: 8px; padding: 14px 16px; }
+.tl-qr { width: 200px; flex: none; }
+.tl-qr svg { display: block; width: 100%; height: auto; }
+a:focus-visible, button:focus-visible { outline: 3px solid #7FC4BD; outline-offset: 2px; }
+@media (max-width: 600px) {
+  .tl-wrap { padding: 0 20px; } .tl-main { padding: 0 20px 40px; gap: 20px; }
+  .tl-head { padding: 28px 0 88px; } .tl-head h1 { font-size: 30px; } .tl-head p { font-size: 16px; }
+  .tl-card svg { display: none; } .tl-card { padding: 20px; gap: 10px; } .tl-card h2 { font-size: 20px; }
+  .tl-pad { padding: 20px; } .tl-qr { margin: 0 auto; }
+}

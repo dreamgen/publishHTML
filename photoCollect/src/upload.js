@@ -7,6 +7,7 @@ import { loadPhotos, noteUploaded, uploadProgress } from './stats.js';
 import { recordUploadSafe, uploadMe, uploadSession } from './account.js';
 import { inferGroups, rotationsPublic } from './rotation.js';
 import { isReady as isDriveReady } from './gdrive.js';
+import { isGuest, guestUsed } from './plan.js';
 import { cleanPhotoTags, cleanFreeTags, encodeTags, tagsPublic, decodeTags, parseFreeTags } from './tags.js';
 
 const notFound = () => new HttpError(404, 'not_found', '找不到這個上傳連結，可能已失效。');
@@ -51,6 +52,10 @@ export async function info(env, code, url, req) {
     video_max_mb: cfg.upload.video_max_mb || 200,
     progress: prog.progress,
   };
+  if (isGuest(cfg)) { // 訪客活動：只收壓縮後的照片，並告訴上傳者還能收幾張
+    const n = await currentCount(env, cfg);
+    out.guest = { max_photos: cfg.upload.max_photos, left: Math.max(0, cfg.upload.max_photos - n) };
+  }
   if (device) out.device_count = prog.device_count;
   // 已登入：多回此帳號在本活動的累計張數（§8.7）
   const mine = await uploadMe(env, req, cfg);
@@ -133,7 +138,7 @@ export function buildMetadata(meta, hash, file, hasThumb, cfg, extra = {}) {
     time_src: exif ? (meta.time_src === 'mtime' ? 'mtime' : 'exif') : '',
     w: num(meta.w),
     h: num(meta.h),
-    original: meta.original === '1' || meta.original === 1 || meta.original === true ? '1' : '',
+    original: !isGuest(cfg) && (meta.original === '1' || meta.original === 1 || meta.original === true) ? '1' : '',
     uploaded_at: new Date().toISOString(),
     thumb: hasThumb ? '1' : '',
     note: clean(meta.note, 200),
@@ -143,9 +148,17 @@ export function buildMetadata(meta, hash, file, hasThumb, cfg, extra = {}) {
 }
 
 // 每個活動的張數計數（用來擋 max_photos），沿用照片列表快取
-async function currentCount(env, id) {
-  return (await loadPhotos(env, id)).photos.length;
+// 訪客活動上限小，改為每次直接數，不用 30 秒快取
+export async function currentCount(env, cfg) {
+  if (isGuest(cfg)) {
+    const { objects } = await env.PHOTOS.list({ prefix: `events/${cfg.id}/p/`, limit: 1000 });
+    const ex = new Set(cfg.excluded || []);
+    return guestUsed(cfg, objects.length, objects.filter((o) => ex.has(o.key.split('/').pop().split('.')[0])).length);
+  }
+  return (await loadPhotos(env, cfg.id)).photos.length;
 }
+export const eventFull = (cfg) => new HttpError(409, 'event_full', isGuest(cfg)
+  ? `這場活動最多收 ${cfg.upload.max_photos} 張照片，已經收滿了。` : '這個活動的照片數量已達上限。');
 
 export function checkRate(req) {
   const ip = req.headers.get('cf-connecting-ip') || 'unknown';
@@ -211,9 +224,7 @@ export async function photo(env, code, req) {
     return json({ ok: true, hash, duplicate: true });
   }
 
-  if ((await currentCount(env, cfg.id)) >= cfg.upload.max_photos) {
-    throw new HttpError(409, 'event_full', '這個活動的照片數量已達上限。');
-  }
+  if ((await currentCount(env, cfg)) >= cfg.upload.max_photos) throw eventFull(cfg);
 
   if (thumbBuf) {
     await env.PHOTOS.put(`events/${cfg.id}/t/${hash}.jpg`, thumbBuf, { httpMetadata: { contentType: 'image/jpeg' } });

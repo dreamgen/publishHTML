@@ -33,7 +33,7 @@ export function renderHome(ctx, root) {
   function todos() {
     const d = ctx.data, c = d.config, s = d.stats || {};
     const miss = d.must_missing || [];
-    const gaps = (s.balance?.gaps || []);
+    const gaps = d.guest ? [] : (s.balance?.gaps || []);
     const urgentOn = (c.urgent || []).length;
     const gapItem = gaps.length ? {
       tone: 'warn', title: '補齊拍攝缺口',
@@ -43,7 +43,8 @@ export function renderHome(ctx, root) {
     const handoff = c.sync?.key
       ? { tone: 'main', title: '交給 MV 製作者', desc: '同步金鑰已產生，把製作提示詞貼給製作者電腦上的 AI', action: copyBtn('複製製作提示詞', promptText, 'btn btn-primary') }
       : { tone: 'main', title: '交給 MV 製作者', desc: '產生同步金鑰後，製作者的 AI 才能下載照片', action: nav('產生同步金鑰', 'handoff', 'btn btn-primary') };
-    const album = { tone: 'opt', title: '開放參與者相簿與票選', desc: '選填 · 讓大家挑最佳照片，票數高的 MV 優先用', done: !!c.album?.enabled, action: nav(c.album?.enabled ? '相簿設定' : '設定相簿', 'album') };
+    const g = d.guest;
+    const album = { tone: 'opt', title: g ? '開放參與者相簿' : '開放參與者相簿與票選', desc: g ? '選填 · 讓參加的人看到大家拍的照片' : '選填 · 讓大家挑最佳照片，票數高的 MV 優先用', done: !!c.album?.enabled, action: nav(c.album?.enabled ? '相簿設定' : '設定相簿', 'album') };
     switch (d.stage) {
       case 'planning': {
         const items = [];
@@ -54,7 +55,7 @@ export function renderHome(ctx, root) {
         return { head, items };
       }
       case 'open':
-        return { head: '活動進行中：盯進度、補缺口', items: [
+        return { head: d.guest ? '活動進行中：請大家上傳照片' : '活動進行中：盯進度、補缺口', items: [
           gapItem,
           { tone: 'main', title: '轉傳 LINE 公告', desc: '提醒還沒上傳的攝影師', action: copyBtn('複製 LINE 公告', () => lineMessage(ctx), 'btn btn-primary') },
           { tone: 'opt', title: '排除不適合的照片', desc: '在照片頁排除後，同步給 MV 時會略過', action: nav('查看照片', 'progress') },
@@ -62,9 +63,11 @@ export function renderHome(ctx, root) {
       case 'grace':
         return { head: `補傳期：${c.upload?.closes_at ? `補傳到 ${fmtDateTime(c.upload.closes_at)}，` : ''}把缺的補齊`, items: [gapItem, handoff, album].filter(Boolean) };
       case 'closed':
-        return { head: '補傳已截止，交給製作者', items: [handoff, { tone: 'opt', title: '同步到 Google 相簿', desc: '選填 · 雲端照片到期刪除後，Google 相簿裡的會保留', action: nav('Google 相簿', 'gphotos') }, album] };
+        return { head: '補傳已截止，交給製作者', items: [handoff, g
+          ? { tone: 'warn', title: '先存一份照片', desc: `${d.delete_at ? `${fmtDateTime(d.delete_at).slice(0, 10)} ` : '到期'}自動刪除，請先存到自己的雲端硬碟或下載`, action: nav('存一份', 'gphotos', 'btn btn-warn-o') }
+          : { tone: 'opt', title: '同步到 Google 相簿', desc: '選填 · 雲端照片到期刪除後，Google 相簿裡的會保留', action: nav('Google 相簿', 'gphotos') }, album] };
       default:
-        return { head: `照片已於 ${fmtDateTime(c.deleted_at || d.delete_at).slice(0, 10) || '到期'} 刪除`, items: [
+        return { head: `照片已於 ${fmtDateTime(c.deleted_at || d.delete_at).slice(0, 10) || '到期'} 刪除`, items: c.plan === 'guest' ? [] : [
           { tone: 'opt', title: '影片需另行清理', desc: '影片存放在主辦單位的共用雲端硬碟，不會隨活動刪除', action: null },
         ] };
     }
@@ -101,9 +104,9 @@ export function renderHome(ctx, root) {
     const k = (l, v, hint, extra = null) => h('div', { class: 'card kpi' }, h('div', { class: 'l', text: l }), h('div', { class: 'v', text: v }), hint ? h('div', { class: 'hint', text: hint }) : null, extra);
     return h('section', { class: 'kpis hm-kpis', 'aria-label': '數字總覽' },
       k('已收照片', String((s.total ?? 0) - (s.video_count || 0)), s.excluded_count ? `不含已排除 ${s.excluded_count} 張` : '不含已排除'),
-      k('影片', String(s.video_count || 0), s.video_count ? '存於共用雲端硬碟' : '—'),
+      ctx.data.guest ? null : k('影片', String(s.video_count || 0), s.video_count ? '存於共用雲端硬碟' : '—'),
       k('上傳人數', String(s.uploaders ?? 0), s.last_upload_at ? `最近一筆 ${relTime(s.last_upload_at)}` : '還沒有人上傳'),
-      k('雲端用量', fmtBytes(s.bytes || 0), '免費額度 10 GB', h('div', { class: 'meter', role: 'img', 'aria-label': `已用 ${pct.toFixed(1)}%` }, h('span', { style: `width:${pct.toFixed(1)}%` }))));
+      ctx.data.guest ? k('自動刪除', ctx.data.delete_at ? fmtDateTime(ctx.data.delete_at).slice(5, 10) : '—', '截止後 14 天') : k('雲端用量', fmtBytes(s.bytes || 0), '免費額度 10 GB', h('div', { class: 'meter', role: 'img', 'aria-label': `已用 ${pct.toFixed(1)}%` }, h('span', { style: `width:${pct.toFixed(1)}%` }))));
   }
 
   async function setUrgent(key, on) {
@@ -203,7 +206,7 @@ export function renderHome(ctx, root) {
     mount(root,
       h('div', { class: 'hm-top' }, todoCard(), shareSection()),
       kpis(),
-      h('div', { class: 'hm-bottom' }, gapsCard(), recentCard()));
+      h('div', { class: 'hm-bottom' }, ctx.data.guest || ctx.cfg.plan === 'guest' ? null : gapsCard(), recentCard()));
   }
 
   root.addEventListener('focusout', () => { setTimeout(() => { if (pending && !root.contains(document.activeElement)) draw(); }, 0); });

@@ -1,11 +1,10 @@
 body { background: var(--c-bg); }
-.dl-wrap { max-width: 720px; margin: 0 auto; padding: 0 20px; }
-.dl-head { background: var(--c-accent); color: #fff; padding: 32px 0 28px; }
-.dl-kicker { color: #CDE7E4; }
-.dl-head h1 { font-size: 26px; margin-top: 4px; }
-.dl-lead { margin: 10px 0 0; color: #E6F3F1; line-height: 1.6; }
-.dl-main { display: flex; flex-direction: column; gap: 16px; padding-top: 24px; padding-bottom: 48px; }
-.card h2 { font-size: 18px; margin-bottom: 8px; }
+.dl-wrap { max-width: 1120px; margin: 0 auto; padding: 0 32px; }
+.dl-head { background: var(--c-accent); color: #fff; padding: 48px 0; }
+.dl-head h1 { font-size: 36px; font-weight: 900; text-wrap: balance; }
+.dl-lead { margin: 14px 0 0; max-width: 800px; font-size: 17px; color: #E6F3F1; line-height: 1.75; text-wrap: pretty; }
+.dl-main { display: flex; flex-direction: column; gap: 32px; padding-top: 32px; padding-bottom: 56px; }
+.card h2 { font-size: 20px; margin-bottom: 10px; }
 .card p { margin: 0 0 14px; line-height: 1.6; }
 .dl-preview { margin-top: 12px; }
 .dl-preview summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--c-accent); }
@@ -16,3 +15,34 @@ body { background: var(--c-bg); }
 .dl-sha { word-break: break-all; font-size: 12px; }
 .dl-steps { margin: 0; padding-left: 20px; line-height: 1.8; }
 @media (max-width: 480px) { .dl-meta { grid-template-columns: 1fr; } }
+
+/* 分享頁（工具箱改版） */
+.dl-main { font-size: 16px; }
+.dl-main .card { padding: 24px; }
+.dl-main section { scroll-margin-top: 16px; }
+.dl-nav { background: #fff; border-bottom: 1px solid var(--c-line); }
+.dl-nav a { min-height: 52px; display: inline-flex; align-items: center; }
+.dl-cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+.dl-cta .btn { min-height: 50px; font-size: 16px; }
+.dl-white { color: var(--c-accent-ink); border-color: #fff; font-weight: 700; }
+.dl-ghost { background: transparent; color: #fff; border-color: #9CCBC6; }
+.dl-ghost:hover { color: #fff; border-color: #fff; }
+.dl-phone { display: flex; flex-direction: column; gap: 12px; background: var(--c-accent-soft); font-size: 15px; }
+.dl-phone[hidden] { display: none; }
+.dl-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(400px, 100%), 1fr)); gap: 20px; }
+.dl-two ul { margin: 0; padding-left: 20px; line-height: 1.9; color: var(--c-ink-2); }
+.dl-h2 { font-size: 24px; margin-bottom: 16px; }
+.dl-flow { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr)); gap: 12px; }
+.dl-flow li { background: #fff; border: 1px solid var(--c-line); border-radius: var(--radius); padding: 16px 18px; display: flex; flex-direction: column; gap: 4px; }
+.dl-flow li.you { background: var(--c-accent-soft); border-color: var(--c-accent); }
+.dl-flow b { font-size: 17px; }
+.dl-flow span { font-size: 15px; line-height: 1.6; color: var(--c-ink-2); }
+.dl-install { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap: 32px; }
+.dl-install > div { min-width: 0; }
+.dl-install .dl-tight { margin: 12px 0 0; }
+.dl-faq details + details { border-top: 1px solid var(--c-line); }
+.dl-main .dl-faq { padding: 8px 24px; }
+.dl-faq summary { min-height: 52px; display: flex; align-items: center; font-weight: 500; cursor: pointer; }
+.dl-faq p { color: var(--c-ink-2); line-height: 1.7; }
+a:focus-visible, summary:focus-visible { outline: 3px solid #7FC4BD; outline-offset: 2px; }
+@media (max-width: 600px) { .dl-wrap { padding: 0 20px; } .dl-main { padding: 20px 20px 40px; gap: 24px; } .dl-head { padding: 32px 0; } .dl-head h1 { font-size: 27px; } .dl-main .card { padding: 20px; } }

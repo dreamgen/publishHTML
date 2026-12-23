@@ -10,7 +10,7 @@ import { templates } from './admin-tags.js';
 const STEPS = [
   { t: '活動資料', sub: '名稱、日期、地點' },
   { t: '收照片時間', sub: '開放、截止、保存' },
-  { t: '活動流程', sub: '貼上手冊、分類方式' },
+  { t: '活動流程', sub: '貼上手冊文字' },
   { t: '分享上傳頁', sub: 'QR Code、LINE 公告' },
 ];
 const KINDS = [
@@ -51,6 +51,7 @@ export function createWizard(env) {
   let ev = null;          // { id, k, api, data }
   let busy = false;
   let returnFocus = null;
+  let guest = null;       // 訪客活動：{ max_photos, linked_photos, open_days, retention_days }
   const f = { name: '', date: '', end: '', location: '', organizer: '', secret: getCreateSecret(), opens: '', closes: '', keep: 90, video: true, text: '', kind: 'general', timesTouched: false };
 
   const cfg = () => ev?.data?.config;
@@ -94,7 +95,7 @@ export function createWizard(env) {
       h('div', { class: 'grid2' },
         field('地點', '選填', input('location', { type: 'text', maxlength: '100' })),
         field('主辦單位', '選填', input('organizer', { type: 'text', maxlength: '60' }))),
-      ev ? null : free
+      ev ? null : guest ? h('div', { class: 'wz-ok', text: `訪客活動，不用建立密碼。最多收 ${guest.max_photos} 張照片，不收影片。` }) : free
         ? h('div', { class: 'wz-ok', text: '已登入，這個帳號可以直接建立活動，不需要建立密碼。' })
         : field('建立密碼', env.loggedIn() ? '輸入一次後，這個 Google 帳號以後就不用再輸入' : '只存在這個瀏覽器', input('secret', { type: 'password', autocomplete: 'off' })),
     ];
@@ -115,10 +116,11 @@ export function createWizard(env) {
       h('div', { class: 'grid2' },
         field('開始開放', '', input('opens', { type: 'datetime-local' })),
         field('截止時間', '', input('closes', { type: 'datetime-local' }))),
-      h('div', { class: 'field' }, h('span', {}, '照片保存', h('span', { class: 'muted small', text: ' 截止後幾天自動刪除雲端照片' })), keeps),
+      guest ? null : h('div', { class: 'field' }, h('span', {}, '照片保存', h('span', { class: 'muted small', text: ' 截止後幾天自動刪除雲端照片' })), keeps),
       h('div', { class: 'note' }, del ? ['照片將於 ', h('b', { text: del }), ' 自動刪除。'] : '設定截止時間後，照片才會自動刪除。',
+        guest ? ` 訪客活動最長開放 ${guest.open_days} 天，截止後保存 ${guest.retention_days} 天。` : null,
         h('br'), '上傳前告知文字已套用預設範本（含刪除日），之後可在「活動設定 → 上傳設定與告知」修改。'),
-      h('label', { class: 'check-row' }, vid, '允許上傳影片（存入全站共用雲端硬碟）'),
+      guest ? null : h('label', { class: 'check-row' }, vid, '允許上傳影片（存入全站共用雲端硬碟）'),
     ];
   }
 
@@ -139,7 +141,7 @@ export function createWizard(env) {
       h('h2', { class: 'wz-h', id: 'wz-step-h', tabindex: '-1', text: '貼上活動流程' }),
       h('p', { class: 'lead', text: '直接從手冊（Word／PDF）複製流程文字貼上，系統會挑出「時間-時間 名稱」的行。' }),
       ta, found,
-      h('div', { class: 'field' },
+      guest ? null : h('div', { class: 'field' },
         h('span', {}, '分類方式', h('span', { class: 'muted small', text: ' 預設一般活動，之後可在「標籤」改' })),
         h('div', { class: 'wz-seg wz-kinds', role: 'group', 'aria-label': '分類方式' }, KINDS.map((k) => h('button', {
           type: 'button', 'aria-pressed': String(f.kind === k.key), onclick: () => { f.kind = k.key; draw(); },
@@ -162,7 +164,7 @@ export function createWizard(env) {
     const later = [];
     if (!(cf.segments || []).length) later.push(['活動流程表', '上傳頁的環節選項']);
     if (!cf.upload?.opens_at) later.push(['收照片時間', '開放前必填']);
-    later.push(['小隊與人員名單、輪站課程', '選填'], ['拍攝清單', (cf.segments || []).length ? '已依流程表自動產生' : '貼上流程表後自動產生'], ['MV 製作者與歌曲、共同管理成員', '選填']);
+    later.push([guest ? '小隊與人員名單' : '小隊與人員名單、輪站課程', '選填'], ['拍攝清單', (cf.segments || []).length ? '已依流程表自動產生' : '貼上流程表後自動產生'], [guest ? 'MV 製作者與歌曲' : 'MV 製作者與歌曲、共同管理成員', '選填']);
     const opens = cf.upload?.opens_at;
     return [
       h('h2', { class: 'wz-h', id: 'wz-step-h', tabindex: '-1', text: '完成！上傳頁已經準備好' }),
@@ -207,15 +209,15 @@ export function createWizard(env) {
       ev.data = await ev.api('', { method: 'PATCH', body: { basic: { name, date, end_date: end, ...extra } } });
       return true;
     }
-    const free = env.canFree();
+    const free = !!guest || env.canFree();
     const secret = f.secret.trim();
     if (!free && !secret) { showErr('請輸入建立密碼'); return false; }
     let r;
     try {
-      r = await apiFetch('/api/create', { method: 'POST', headers: free ? {} : { 'X-Create-Secret': secret }, body: { name, date, end_date: end } });
+      r = await apiFetch('/api/create', { method: 'POST', headers: free ? {} : { 'X-Create-Secret': secret }, body: { name, date, end_date: end, ...(guest ? { guest: true } : {}) } });
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
-        if (free) { env.rejectFree(); showErr('這個帳號目前沒有免密碼建立的資格，請輸入建立密碼'); draw(); } else showErr('建立密碼不正確');
+        if (guest) showErr('登入已過期，請重新登入後再試'); else if (free) { env.rejectFree(); showErr('這個帳號目前沒有免密碼建立的資格，請輸入建立密碼'); draw(); } else showErr('建立密碼不正確');
         return false;
       }
       throw e;
@@ -236,13 +238,13 @@ export function createWizard(env) {
     const opens = localInputToIso(f.opens);
     const closes = localInputToIso(f.closes);
     if (opens && closes && closes <= opens) { showErr('截止時間必須晚於開始開放時間'); return false; }
-    ev.data = await ev.api('', { method: 'PATCH', body: { upload: { opens_at: opens, closes_at: closes, retention_days: f.keep, video_enabled: f.video } } });
+    ev.data = await ev.api('', { method: 'PATCH', body: { upload: { opens_at: opens, closes_at: closes, ...(guest ? {} : { retention_days: f.keep, video_enabled: f.video }) } } });
     return true;
   }
   async function saveFlow() {
     const body = {};
     if (f.text.trim() && f.text !== (cfg().schedule_text || '')) body.schedule_text = f.text;
-    if (f.kind !== 'general') { const sets = setsFromTemplate(cfg(), f.kind); if (sets && sets.length !== (cfg().tag_sets || []).length) body.tag_sets = sets; }
+    if (!guest && f.kind !== 'general') { const sets = setsFromTemplate(cfg(), f.kind); if (sets && sets.length !== (cfg().tag_sets || []).length) body.tag_sets = sets; }
     if (Object.keys(body).length) ev.data = await ev.api('', { method: 'PATCH', body });
     return true;
   }
@@ -288,7 +290,7 @@ export function createWizard(env) {
     mount(root,
       h('div', { class: 'wz-side' },
         h('div', { class: 'small muted', text: '活動照片募集' }),
-        h('h1', { class: 'h1', text: ev ? '活動設定' : '建立新活動' }),
+        h('h1', { class: 'h1', text: ev ? '活動設定' : guest ? '建立訪客活動' : '建立新活動' }),
         nav,
         h('div', { class: 'note wz-tip', text: '只有第 1 步必填。其他步驟都能按「之後再補」，管理頁的「現在要做的」會提醒你。' })),
       h('div', { class: 'wz-main' },
@@ -301,10 +303,11 @@ export function createWizard(env) {
   }
 
   function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); close(); } }
-  function open() {
+  function open(opts = {}) {
+    guest = opts.guest || null;
     returnFocus = document.activeElement;
     step = 0; ev = null; busy = false; showErr('');
-    Object.assign(f, { name: '', date: '', end: '', location: '', organizer: '', secret: getCreateSecret(), opens: '', closes: '', keep: 90, video: true, text: '', kind: 'general', timesTouched: false });
+    Object.assign(f, { name: '', date: '', end: '', location: '', organizer: '', secret: getCreateSecret(), opens: '', closes: '', keep: guest ? guest.retention_days : 90, video: !guest, text: '', kind: 'general', timesTouched: false });
     root.hidden = false;
     document.body.classList.add('sheet-open');
     document.addEventListener('keydown', onKey);

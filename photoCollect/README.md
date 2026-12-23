@@ -7,7 +7,10 @@
 | `/` | 主辦者 | 我的活動、建立新活動（需要建立密碼） |
 | `/admin#e=…&k=…` | 主辦者 | 準備中心、即時進度、交給 MV 製作者、安全與保存 |
 | `/u/<上傳碼>` | 攝影師、家長 | 上傳照片（可加到手機主畫面） |
-| `/download/` | MV 製作者 | 安裝包、SHA-256、安裝提示詞 |
+| `/`（訪客模式） | 沒有建立密碼的人 | Google 登入就能試辦一場：100 張（連結雲端硬碟後 300 張）、不收影片；`GUEST_MODE` 可關閉 |
+| `/tools/` | 所有人 | 影音工具箱：三個工具的入口、分享文字與 QR Code |
+| `/subtitle/` | 做字幕的人 | 網頁字幕工具（歌曲只在瀏覽器處理，不上傳） |
+| `/download/` | MV 製作者 | MV Studio 介紹、安裝包、SHA-256、安裝提示詞 |
 
 API 規格見 `docs/API.md`；設計上的假設見 `docs/ASSUMPTIONS.md`；正式版完整部署清單、維運 SOP 與新功能 Definition of Done 見 `docs/DEPLOYMENT.md`；長期架構規劃見 `docs/PLAN-phase3-architecture.md`。
 
@@ -113,10 +116,10 @@ npm test                                 # 依領域執行全套 test/*.test.mjs
 
 ```
 src/            Worker 程式（router、auth、account、config、stats、upload、admin、album、importer、gphotos、gdrive、oauth-common、rotation、schedule、tags）
-public/         靜態頁：index（起點）、admin（管理）、upload（上傳 PWA）、mine（我上傳的）、album（參與者相簿）、download（下載頁）
+public/         靜態頁：index（起點）、admin（管理）、upload（上傳 PWA）、mine（我上傳的）、album（參與者相簿）、download（MV Studio 分享頁）、tools（影音工具箱）、subtitle（字幕工具）
 public/shared/  前後端共用純邏輯 ES Modules（schedule.js）
 public/vendor/  qrcode-generator（MIT）
-test/           靜態與端到端測試套件（e2e.mjs 統籌 + unit/static-assets/core/auth/mine-album/multiday-rotation/import/gphotos/gdrive/tags.test.mjs）
+test/           靜態與端到端測試套件（e2e.mjs 統籌 + unit/static-assets/core/auth/mine-album/multiday-rotation/import/gphotos/gdrive/tags/subtitle.test.mjs）
 scripts/        deploy.sh（prod/staging 部署＋smoke test）、build-mv-studio.sh（由 mv-studio/ 打包安裝包）、build-download.sh
 mv-studio/      MV Studio 可攜版原始碼（Python 網頁工具＋mvctl），見上方「MV Studio 原始碼與安裝包」
 docs/           API.md、ASSUMPTIONS.md、DEPLOYMENT.md、PLAN-phase3-architecture.md

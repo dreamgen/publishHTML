@@ -127,6 +127,8 @@ export async function staticAssetsTests() {
     ['public/mine.html', '/'],
     ['public/upload.html', '/'],
     ['public/download/index.html', '/download/'],
+    ['public/tools/index.html', '/tools/'],
+    ['public/subtitle/index.html', '/subtitle/'],
   ];
   for (const [page, base] of htmlPages) {
     const deps = tracePageResources(page, base);

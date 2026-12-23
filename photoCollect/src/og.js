@@ -121,7 +121,7 @@ export async function albumMeta(env, cfg, origin, code) {
   const n = (await loadPhotos(env, cfg.id)).photos.filter((p) => !ex.has(p.hash) && (!picked || picked.has(p.hash))).length;
   return {
     title: `${name} 活動相簿`,
-    description: `${n} 張照片，來挑你心中的最佳照片吧！`,
+    description: `${n} 張照片，${cfg.plan === 'guest' ? '歡迎來看看！' : '來挑你心中的最佳照片吧！'}`,
     ogTitle: `${name} 活動相簿`,
     url: `${origin}/a/${code}`,
     image: `${origin}/og/a/${code}`,

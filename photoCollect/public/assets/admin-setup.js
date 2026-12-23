@@ -7,7 +7,7 @@ import {
 import { generateCard } from './admin-card.js';
 import { edRotation } from './admin-rotation.js';
 
-const ITEMS = [
+const ALL_ITEMS = [
   { key: 'basic', title: '基本資料', sub: '名稱、日期、地點', kind: '基本', affects: '上傳頁標題、片頭片尾圖卡' },
   { key: 'schedule', title: '活動流程表', sub: '時段與環節', kind: '建議補上', affects: '上傳頁的環節選項、照片依拍攝時間分類、MV 主題' },
   { key: 'rotation', title: '輪站課程', sub: '多場地同時上課、小隊換關卡', kind: '選填', affects: '同一時段多個課程時，照片依小隊＋時段歸到正確的課程；課程成為 MV 主題' },
@@ -17,7 +17,7 @@ const ITEMS = [
   { key: 'invite', title: '邀請與宣傳', sub: 'QR Code、海報、LINE 公告', kind: '選填', affects: '大家怎麼找到上傳頁' },
   { key: 'mv', title: 'MV 製作者與歌曲', sub: '可提早安裝與對齊歌詞', kind: '選填', affects: '活動後多快能出片' },
 ];
-const TITLE_OF = Object.fromEntries(ITEMS.map((i) => [i.key, i.title]));
+const TITLE_OF = Object.fromEntries(ALL_ITEMS.map((i) => [i.key, i.title]));
 
 /** 欄位：外層 label 包住輸入元件 */
 function field(label, control, cls = '') {
@@ -89,6 +89,8 @@ export function printPoster(ctx) {
 }
 
 export function renderSetup(ctx, panel) {
+  // 訪客活動不開放輪站課程
+  const ITEMS = ctx.data?.guest ? ALL_ITEMS.filter((x) => x.key !== 'rotation') : ALL_ITEMS;
   let cur = ctx.gdReturn ? Math.max(0, ITEMS.findIndex((x) => x.key === 'upload')) : 0;
   let dirty = false;
   let editor = null; // { key, node, collect(), noSave }
@@ -353,7 +355,34 @@ export function renderSetup(ctx, panel) {
     };
   }
 
+  // 訪客活動：上限與保存天數固定，只設定時間、告知文字與能不能貼連結匯入
+  function edUploadGuest() {
+    const u = ctx.cfg.upload || {};
+    const g = ctx.data.guest;
+    const opens = input('datetime-local', isoToLocalInput(u.opens_at));
+    const closes = input('datetime-local', isoToLocalInput(u.closes_at));
+    const mode = h('select', { class: 'select' },
+      h('option', { value: 'auto', text: '自動（依開放時間與截止時間）' }),
+      h('option', { value: 'open', text: '現在就開放（到截止時間為止）' }),
+      h('option', { value: 'closed', text: '手動關閉（停止上傳）' }));
+    mode.value = u.mode || 'auto';
+    const notice = h('textarea', { class: 'textarea', rows: '4', maxlength: '300' });
+    notice.value = u.notice || '';
+    const imp = h('input', { type: 'checkbox' });
+    imp.checked = u.import_enabled !== false;
+    return {
+      node: h('div', { class: 'stack' },
+        h('div', { class: 'note', text: `訪客活動最多收 ${g.max_photos} 張照片（一律壓縮，不收影片），最長開放 ${g.open_days} 天，截止後 ${g.retention_days} 天自動刪除${ctx.data.delete_at ? `。目前會在 ${fmtDateTime(ctx.data.delete_at).slice(0, 10)} 刪除` : ''}。` }),
+        h('div', { class: 'grid2' }, field('開始開放', opens), field('截止', closes), field('上傳模式', mode),
+          h('label', { class: 'field full', style: 'flex-direction:row;align-items:center;gap:10px' }, imp, h('span', { text: '可以貼 Google 相簿、雲端硬碟的共用連結匯入照片' })),
+          h('label', { class: 'field full' }, '上傳前告知文字', notice, h('span', { class: 'small muted', text: '文字中的 {delete_date} 會自動代入刪除日期。' })))),
+      collect: () => ({ upload: { opens_at: localInputToIso(opens.value), closes_at: localInputToIso(closes.value), notice: notice.value.trim(), mode: mode.value, import_enabled: imp.checked } }),
+      validate: () => (opens.value && closes.value && new Date(closes.value) <= new Date(opens.value) ? '截止時間必須晚於開始開放時間' : ''),
+    };
+  }
+
   function edUpload() {
+    if (ctx.data.guest) return edUploadGuest();
     const u = ctx.cfg.upload || {};
     const opens = input('datetime-local', isoToLocalInput(u.opens_at));
     const closes = input('datetime-local', isoToLocalInput(u.closes_at));

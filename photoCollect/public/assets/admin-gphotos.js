@@ -3,6 +3,8 @@
 //   方案 B（備援）：把照片下載到資料夾或 ZIP，手動拖進任何 Google 相簿
 import { h, mount, copyText, flashLabel, fmtDateTime, fmtBytes, toast } from './admin-common.js';
 
+import { createGuestCards } from './admin-guest.js';
+
 const RETURN_KEY = 'mv.gp.return';
 const WHY = {
   state: '授權連結已逾時或無效，請重新按「連結 Google 相簿」。',
@@ -39,7 +41,12 @@ export function renderGphotos(ctx, panel) {
   let dlStop = false;
   let includeExcluded = false;
 
+  const guest = () => ctx.data?.guest || null;
+  let gc = null; // 訪客活動的卡片
+
   async function load() {
+    gc.load();
+    if (guest() && !guest().gphotos) return;
     try { st = await ctx.api('/gphotos'); loadErr = ''; } catch (e) { loadErr = e.message; }
     draw();
   }
@@ -275,8 +282,10 @@ export function renderGphotos(ctx, panel) {
     ex.addEventListener('change', () => { includeExcluded = ex.checked; });
     const pct = dl && dl.total ? Math.round((dl.done / dl.total) * 100) : 0;
     return h('section', { class: 'card stack', 'aria-labelledby': 'gpd-h' },
-      h('h2', { id: 'gpd-h', class: 'h2', text: '備援：下載全部照片' }),
-      h('div', { class: 'muted', text: '不想授權、或要放進「你自己既有的」共用相簿時：先把原圖下載下來，再打開 photos.google.com 的相簿，把檔案拖進去上傳。' }),
+      h('h2', { id: 'gpd-h', class: 'h2', text: guest() ? '下載全部照片' : '備援：下載全部照片' }),
+      h('div', { class: 'muted', text: guest()
+        ? '不用授權，直接下載到電腦。想放進 Google 相簿時，打開 photos.google.com 的相簿，把檔案拖進去就可以。'
+        : '不想授權、或要放進「你自己既有的」共用相簿時：先把原圖下載下來，再打開 photos.google.com 的相簿，把檔案拖進去上傳。' }),
       h('label', { class: 'check', for: 'gp-ex' }, ex, ' 包含已排除的照片'),
       dl ? h('div', { class: 'stack' },
         h('div', { class: 'bar' }, h('span', { style: `width:${pct}%` })),
@@ -292,7 +301,12 @@ export function renderGphotos(ctx, panel) {
   }
 
   function draw() {
-    mount(panel, statusCard(), syncCard(), downloadCard());
+    const g = guest();
+    if (g) { // 訪客活動：雲端硬碟優先；Google 相簿由站台開關決定
+      mount(panel, gc.driveCard(), ...(g.gphotos ? [statusCard(), syncCard()] : []), downloadCard(), gc.importCard());
+      return;
+    }
+    mount(panel, statusCard(), syncCard(), ctx.canWrite ? gc.driveCard() : null, downloadCard());
   }
 
   // 從 Google 授權頁回來
@@ -306,6 +320,7 @@ export function renderGphotos(ctx, panel) {
       toast(title, 'err');
     }
   }
+  gc = createGuestCards(ctx, () => draw());
   draw();
   return { load };
 }

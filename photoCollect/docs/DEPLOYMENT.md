@@ -1,6 +1,6 @@
 # 雲端收照片（photoCollect / `mv-photo-collect`）正式版部署與優化指南
 
-本文件彙整 `photoCollect`（v1.8.0）正式環境部署所需的所有基礎設施、環境變數、外部服務設定、儲存生命週期與驗收 SOP，並依程式碼實況盤點現有缺漏，提出分階段的架構與開發流程優化建議，讓後續新功能開發與上線更有效且一致。
+本文件彙整 `photoCollect`（v1.9.0）正式環境部署所需的所有基礎設施、環境變數、外部服務設定、儲存生命週期與驗收 SOP，並依程式碼實況盤點現有缺漏，提出分階段的架構與開發流程優化建議，讓後續新功能開發與上線更有效且一致。
 
 > 相關文件：[API 合約](API.md)｜[實作假設紀錄](ASSUMPTIONS.md)｜[Google 相簿匯出規劃](PLAN-google-photos-export.md)｜[貼連結匯入規劃](PLAN-share-link-import.md)
 
@@ -72,7 +72,8 @@ flowchart TB
 | `/a/{album_code}` | `public/album.html` + `HTMLRewriter` 動態改寫 OG meta | 參與者相簿與票選；非公開連結僅顯示通用 OG 文字 |
 | `/og/{upload_code}`、`/og/a/{album_code}` | R2 `events/{id}/og.{png\|jpg}` 或 `/assets/og-default.png` | `Cache-Control: public, max-age=300` |
 | `/download/` | `public/download/index.html`、`latest.json`、`memory-mv-studio.zip` | 使用嚴格 `CSP`（不含 Google 網域） |
-| `/oauth/gphotos/callback` | Google OAuth 2.0 回呼端點 | **同時處理** Google 相簿匯出與全站影片 Google 雲端硬碟（以 `state.e === '_gdrive'` 區分） |
+| `/tools/`、`/subtitle/` | `public/tools/index.html`、`public/subtitle/index.html` | 純靜態頁，不呼叫 API；使用嚴格 `CSP` |
+| `/oauth/gphotos/callback` | Google OAuth 2.0 回呼端點 | **同時處理** Google 相簿匯出與全站影片 Google 雲端硬碟（以 `state.e === '_gdrive'` 區分）、訪客自己的雲端硬碟（`_udrive`） |
 | `/api/*` | `handleApi`（REST JSON / Multipart / 串流代理） | 含 `/api/health`、`/api/auth/*`、`/api/me*`、`/api/create`、`/api/u/*`、`/api/a/*`、`/api/admin/*`、`/api/sync/*` |
 | `/sw.js`、`/manifest.webmanifest` | `public/sw.js`、`public/manifest.webmanifest` | Service Worker 僅快取 `upload.html` App Shell（`scope: '/'`） |
 
@@ -96,9 +97,11 @@ flowchart TB
 | `GOOGLE_DRIVE_FOLDER_ID` | `[vars]` | 選填 | `1JVE139tWgdCi7jBb5NV3tIW5CSTxoERr` | `src/gdrive.js`（預設目標雲端硬碟資料夾 ID，若 `site/gdrive.json` 已設定則以 R2 為主） | 未設定時 fallback 至程式常數 `DEFAULT_FOLDER_ID` |
 | `CREATOR_EMAILS` | `[vars]` | 選填 | `""`（支援逗號、分號或空白分隔；支援 `@domain`） | `src/account.js`（`creatorEmailMatch`，只精確比對網域不含子網域） | 留空時所有登入者首次建立活動皆須輸入 `CREATE_SECRET` |
 | `SITE_ADMIN_EMAILS` | `[vars]` | **建議設定** | `""`（支援逗號、分號或空白分隔；支援 `@domain`） | `src/account.js`、`src/gdrive.js`（全站影片雲端硬碟 `connect` / `PATCH` / `disconnect` 權限控管） | 未列入且未帶 `X-Create-Secret` 的活動管理員僅能檢視（`can_manage: false`） |
+| `GUEST_MODE` | `[vars]` | 選填 | `"1"` | `src/plan.js`（訪客模式開關，`"0"` 關閉） | 關閉只擋新建立，已有的訪客活動照常；需已啟用 Google 登入 |
+| `GUEST_GPHOTOS` | `[vars]` | 選填 | `"0"` | `src/plan.js`、`src/gphotos.js`（訪客能否存回自己的 Google 相簿） | 設 `"1"` 前先通過 Google 審核：每位連結的訪客都會用掉 100 人額度中的 1 位，用掉不能收回 |
 | `GOOGLE_DRIVE_CLIENT_ID` | `[vars]` | 選填 | `""` | `src/oauth-common.js`（專用 Drive OAuth Client ID，解耦 Restricted `drive` scope） | 設定時須同步設定 Secret `GOOGLE_DRIVE_CLIENT_SECRET`，並於 GCP 登記 `/oauth/gdrive/callback`；留空則向後相容共用 `GOOGLE_CLIENT_ID` |
 | `IMPORT_TZ_OFFSET_MIN` | `[vars]` | 選填 | 程式預設 `480`（UTC+8） | `src/importer.js`（`localIsoFromMs` 將相簿與影片時間轉為當地時間） | 海外跨時區活動若不調整，自動歸類環節會依 UTC+8 計算 |
-| `APP_VERSION` | `[vars]` | 版號單一來源 | `"1.8.0"` | `src/router.js`（`/api/health` 回傳 `app_version`）、`test/static-assets.test.mjs` | 須與 `package.json` `version` 及 `[env.staging.vars].APP_VERSION` 一致 |
+| `APP_VERSION` | `[vars]` | 版號單一來源 | `"1.10.0"` | `src/router.js`（`/api/health` 回傳 `app_version`）、`test/static-assets.test.mjs` | 須與 `package.json` `version` 及 `[env.staging.vars].APP_VERSION` 一致 |
 | `DEV_MODE`、`DEV_TEST_JWKS`、`IMPORT_TEST_ORIGIN` | **僅限本機 `.dev.vars`** | **正式環境嚴禁設定** | `.dev.vars.example` | `src/auth-google.js`、`src/importer.js`、`src/gdrive.js` | `test/fixtures/test-jwk-private.json` 已進版控；正式環境絕不可設定，以免開發測試通道外洩 |
 
 > **環境與可觀測性**：`wrangler.toml` 已包含 `[observability] enabled = true`（同時套用於預設正式環境與 `[env.staging]`）。`[env.staging]` 會部署為獨立 Worker `mv-photo-collect-staging` 並綁定獨立 R2 bucket `mv-photo-collect-staging`，需額外為該環境設定獨立 Secrets（`npx wrangler secret put ... --env staging`）。
@@ -112,6 +115,7 @@ flowchart TB
 | **Google 帳號登入**（GIS） | （基本 OIDC 不需額外 API） | 外部（External），填寫應用程式名稱與聯絡信箱；發布狀態設為 **「正式版（Production）」** | OAuth 2.0 用戶端 ID（網頁應用程式）：**已授權的 JavaScript 來源**填入 `https://mv-photo-collect.ikt-checkin.workers.dev` 及所有自訂網域 | 無 |
 | **匯出到 Google 相簿** | **Photos Library API** | 資料存取新增敏感範圍：`.../auth/photoslibrary.appendonly`、`.../auth/photoslibrary.readonly.appcreateddata`。<br>⚠️ **不可停在「測試中」**（測試模式 refresh token 7 天過期） | 同一個 OAuth 用戶端：**已授權的重新導向 URI** 新增 `https://<你的網域>/oauth/gphotos/callback` | 各活動主辦者在管理頁「Google 相簿」分頁自行點擊連結 |
 | **全站影片直傳 Google 雲端硬碟** | **Google Drive API** | 範圍：`openid`、`email`、`https://www.googleapis.com/auth/drive`（**屬於 Google Restricted 限制級範圍**） | 共用同一個 OAuth 用戶端與 `/oauth/gphotos/callback` | ⚠️ **首次部署後必須人工授權**：以管理碼或擁有者身分進入任一活動管理頁 → **準備中心 → 上傳設定與告知 → 全站影片雲端硬碟**，點「連結 Google 帳號」完成授權並確認目標共用雲端硬碟／資料夾權限 |
+| **訪客存到自己的雲端硬碟** | **Google Drive API** | 資料存取新增非敏感範圍 `https://www.googleapis.com/auth/drive.file` | 共用同一個 OAuth 用戶端與 `/oauth/gphotos/callback` | 各訪客在管理頁「存回帳號」自行連結 |
 | **貼共用雲端硬碟連結匯入** | **Google Drive API** | 不需 OAuth 範圍 | 建立 **API 金鑰（API Key）** → 金鑰限制設為僅限呼叫 **Google Drive API** → 存入 Worker Secret `GOOGLE_API_KEY` | 無 |
 
 > [!WARNING]
@@ -158,6 +162,8 @@ flowchart TB
 | `gphotos/auto/{id}` | `gphotos.js` | 開啟每小時自動同步的活動索引 | 關閉自動同步、`purge` 或 `runPurge` 刪除 | — |
 | `users/{sub}.json` | `account.js` | Google 使用者資料、`can_create`、擁有活動、上傳歷史（≤100 筆） | 永久保留；`/api/me` 會順手清理已不存在的活動索引 | — |
 | `shares/{sha256(email)}.json` | `account.js` | 分享給該 Email 的活動索引 | 移除成員或 `/api/me` 順手清理 | — |
+| `events/{id}/udrive.json` | `userdrive.js` | 訪客自己的雲端硬碟：加密 refresh token（`drive.file`）、資料夾 ID、已存清單 | `/purge` 與 `runPurge` 呼叫 `onUserDrivePurged` 刪除（雲端硬碟裡的照片保留） | — |
+| `guest/u/{sub}` | `plan.js` | 訪客名額：一個帳號一把，鑰匙數＝全站進行中的訪客活動數（上限 50） | 活動刪除或升級時釋放 | — |
 | `site/gdrive.json` | `gdrive.js`, `admin.js`, `schedule.js` | 全站影片雲端硬碟加密 refresh token、`root_folder_id`、`event_folders` | 手動 `/purge` 與 `runPurge` 皆呼叫 `onDriveEventPurged` 清掉 `event_folders[id]` | ✅ 預設告知已明載 Drive 影片另行清理，且映射已自動清除 |
 
 ### 排程配額與限制摘要
@@ -227,9 +233,10 @@ flowchart TB
 
 | 驗收項目 | 驗證方式 | 預期結果 |
 |---|---|---|
-| 服務健康度 | `curl -s https://<網域>/api/health`（`deploy.sh` 已自動檢查） | `{"ok":true,"version":"1","app_version":"1.8.0"}` |
+| 服務健康度 | `curl -s https://<網域>/api/health`（`deploy.sh` 已自動檢查） | `{"ok":true,"version":"1","app_version":"1.10.0"}` |
 | 登入設定 | `curl -s https://<網域>/api/auth/config` | 若已啟用 Google 登入，回傳正確 `google_client_id`（非 `null`） |
 | 建立與上傳（圖片） | 開啟 `/` 用 Google 登入或 `CREATE_SECRET` 建測試活動 → 設為開放上傳 → 進 `/u/{code}` 傳 1 張照片 | `/api/u/{code}/info` 回 `is_open: true`，上傳成功、管理頁即時進度與縮圖可見 |
+| 訪客模式 | `curl -s https://<網域>/api/plans`；用沒開通的 Google 帳號建一場訪客活動，連結雲端硬碟並存一份 | `guest.enabled: true`；上限由 100 變 300，雲端硬碟出現活動資料夾。驗收後在「安全」刪除照片釋放名額 |
 | 影片雲端硬碟狀態 | 檢查 `/api/u/{code}/info` 欄位 `video` 與管理頁「全站影片雲端硬碟」狀態標籤 | `video: true`、管理頁顯示「已連結」與目標資料夾名稱 |
 | 連結匯入能力 | 檢查 `/api/u/{code}/info` 欄位 `import` 與 `import_drive` | `import: true`；有設定 `GOOGLE_API_KEY` 時 `import_drive: true` |
 | OG 分享預覽 | `curl -I https://<網域>/og/{code}` 與檢查 `https://<網域>/u/{code}` `<meta property="og:*">` | 回傳 `200` 圖片與動態替換後的活動標題／摘要；無效碼回通用預設內容 |

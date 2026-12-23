@@ -13,6 +13,7 @@ import { renderMembers } from './admin-members.js';
 import { renderAlbum } from './admin-album.js';
 import { renderTags } from './admin-tags.js';
 import { renderBalance } from './admin-balance.js';
+import { renderGuestBar } from './admin-guest.js';
 import { initAuth, onAuthChange, mountAccount, googleButton, currentMe } from './auth.js';
 
 const $ = (id) => document.getElementById(id);
@@ -88,6 +89,8 @@ const gpReturn = gpReturnRaw ? { gp: gpReturnRaw.status, why: gpReturnRaw.why, g
 const gdReturnRaw = popOAuthReturn('gd');
 const gdReturn = gdReturnRaw ? { gd: gdReturnRaw.status, why: gdReturnRaw.why, ge: gdReturnRaw.ge } : null;
 
+const udReturn = popOAuthReturn('ud');   // 自己的雲端硬碟（訪客活動）
+
 // ---------- 啟動 ----------
 const params = new URLSearchParams(location.hash.replace(/^#/, ''));
 const id = params.get('e') || '';
@@ -96,7 +99,7 @@ let authOn = false;      // 登入功能是否啟用（/api/auth/config）
 let bootSub = null;      // 載入當下的登入身分（sub）；之後登入／登出／換帳號就重新載入
 
 const ctx = {
-  id, k, gpReturn, gdReturn,
+  id, k, gpReturn, gdReturn, udReturn,
   api: adminApi(id, k),
   data: null,                 // 最近一次 GET/PATCH 回傳
   listeners: new Set(),
@@ -319,10 +322,20 @@ async function boot() {
 
   if (authOn) {
     mountAccount($('acct'));
-    $('dock-members').hidden = false;
+    $('dock-members').hidden = !!d.guest;
   }
-  const members = authOn ? renderMembers(ctx, $('panel-members')) : null;
+  // 訪客活動：不開放的工具不顯示，相簿沒有票選
+  if (d.guest) {
+    $('dock-tags').hidden = true;
+    $('dock-album').querySelector('span').textContent = '活動相簿';
+    $('dock-gphotos').querySelector('span').textContent = '存回帳號';
+    TITLES.album = '活動相簿';
+    TITLES.gphotos = '存回自己的帳號';
+  }
+  const members = authOn && !d.guest ? renderMembers(ctx, $('panel-members')) : null;
   if (members) tabHooks.members = () => members.load();
+  ctx.data = d;
+  renderGuestBar(ctx, $('guest-bar'));
   const albumPanel = renderAlbum(ctx, $('panel-album'));
   tabHooks.album = () => albumPanel.load();
   const gpPanel = renderGphotos(ctx, $('panel-gphotos'));
@@ -338,7 +351,7 @@ async function boot() {
   void panels;
   renderHome(ctx, $('home'));
   ctx.apply(d, 'init');
-  if (gpReturn) openTool('gphotos');
+  if (gpReturn || udReturn) openTool('gphotos');
   else if (gdReturn) openTool('setup');
   if (gdReturn) {
     if (gdReturn.gd === 'ok') toast('已連結全站影片 Google 雲端硬碟');

@@ -6,7 +6,8 @@
 // 安全：只連 Google 網域、每一跳轉址都檢查；只下載清單內的項目；上傳碼驗證＋速率限制＋每日上限。
 import { HttpError, json, readJson, sha256Hex, MIME_EXT, VIDEO_MIME_EXT, HASH_RE, clip } from './util.js';
 import { derive, getConfig, mutateConfig } from './config.js';
-import { resolveUpload, buildMetadata, fitMetadata, checkRate } from './upload.js';
+import { resolveUpload, buildMetadata, fitMetadata, checkRate, currentCount, eventFull } from './upload.js';
+import { isGuest } from './plan.js';
 import { loadPhotos, noteUploaded } from './stats.js';
 import { recordUploadSafe, uploadSession } from './account.js';
 import { isReady as isDriveReady, copyPublicVideoToDrive, deleteDriveFile } from './gdrive.js';
@@ -644,19 +645,21 @@ export async function photo(env, code, req) {
   if (dupBySrc) return json({ ok: true, duplicate: true, hash: dupBySrc.hash });
   const st = importSettings(cfg);
   if (todayImported(photos) >= st.daily) throw importError(429, 'import_daily_limit', `這個活動今天的連結匯入已達 ${st.daily} 張上限，明天再試或直接上傳。`);
-  if (photos.length >= cfg.upload.max_photos) throw importError(409, 'event_full', '這個活動的照片數量已達上限。');
+  if ((isGuest(cfg) ? await currentCount(env, cfg) : photos.length) >= cfg.upload.max_photos) throw eventFull(cfg);
 
   if (it.media === 'video') return importDriveVideo(env, cfg, code, req, d, it, body);
 
   // 取檔：相簿預設長邊 2560（勾原圖改 =d）；雲端硬碟原檔不超過上限就取原檔，否則取 2560 預覽
   const maxBytes = cfg.upload.max_mb * 1024 * 1024;
-  const original = body.original === true;
+  const guest = isGuest(cfg); // 訪客活動一律取 2560 版本
+  const original = !guest && body.original === true;
   let res = null;
   if (d.source === 'gphotos') {
     res = await gfetch(env, `${it.src}${original ? '=d' : '=w2560-h2560'}`);
   } else {
     const key = driveKey(env);
-    if (it.size && it.size <= maxBytes && MIME_EXT[it.mime]) {
+    if (guest) res = await fetchThumb(env, 'gdrive', it, 2560);
+    if ((!res || !res.ok) && it.size && it.size <= maxBytes && MIME_EXT[it.mime]) {
       res = await gfetch(env, `${DRIVE_API}/${it.src}?alt=media&supportsAllDrives=true&key=${key}`, { headers: rkHeader([[it.src, it.rk]]) });
     }
     if (!res || !res.ok) res = await fetchThumb(env, 'gdrive', it, 2560);

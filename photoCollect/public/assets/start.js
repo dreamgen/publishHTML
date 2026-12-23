@@ -4,7 +4,7 @@ import {
   adminHref, adminFullUrl, parseAdminLink,
   stageOf, daysFromNow, fmtDate, fmtDateTime, copyText, toast, flashLabel,
 } from './admin-common.js';
-import { initAuth, onAuthChange, refreshMe, mountAccount, currentMe } from './auth.js';
+import { initAuth, onAuthChange, refreshMe, mountAccount, currentMe, googleButton } from './auth.js';
 import { createWizard } from './start-wizard.js';
 
 const $ = (id) => document.getElementById(id);
@@ -24,9 +24,40 @@ const wizard = createWizard({
   canFree: () => canFree(),
   loggedIn: () => loggedIn(),
   rejectFree: () => { forceSecret = true; },
-  onCreated: () => renderList(),
+  onCreated: () => { renderList(); if (loggedIn()) refreshMe(); },
 });
 $('new-btn').addEventListener('click', () => wizard.open());
+
+// ---------- 訪客模式：用 Google 登入就能建立一場小活動 ----------
+let plan = null;             // GET /api/plans 的 guest
+let guestAfterLogin = false; // 按了訪客建立才登入 → 登入成功後直接打開精靈
+const myGuest = () => (meNow().events || []).find((x) => x.plan === 'guest' && x.stage !== 'purged');
+function paintGuest() {
+  const on = !!plan?.enabled && authOn && !canFree(); // 已開通的帳號直接建立正式活動
+  $('guest-opt').hidden = !on;
+  $('full-h').hidden = $('full-desc').hidden = !on;
+  $('new-btn').className = `btn btn-block${on ? '' : ' btn-primary'}`;
+  $('new-btn').textContent = on ? '建立正式活動' : '開始建立';
+  if (!on) return;
+  $('guest-desc').textContent = `不用密碼，收 ${plan.max_photos} 張照片，連結自己的雲端硬碟後變成 ${plan.linked_photos} 張。不能傳影片，最長開放 ${plan.open_days} 天，截止後 ${plan.retention_days} 天自動刪除。之後可以升級，照片都會留著。`;
+  const mine = myGuest();
+  const btn = $('guest-btn');
+  btn.textContent = loggedIn() ? '建立訪客活動' : '用 Google 登入並建立';
+  btn.disabled = !!mine || plan.full;
+  const note = $('guest-note');
+  note.hidden = !(mine || plan.full);
+  if (mine) mount(note, '同時只能有一場訪客活動。', h('a', { href: adminHref(mine.event_id, ''), text: `繼續管理「${mine.name}」` }));
+  else if (plan.full) note.textContent = '訪客活動的名額目前滿了，請過幾天再試。';
+  if (loggedIn()) $('guest-login').hidden = true;
+}
+$('guest-btn').addEventListener('click', () => {
+  if (loggedIn()) { wizard.open({ guest: plan }); return; }
+  guestAfterLogin = true;
+  const box = $('guest-login');
+  mount(box, h('p', { class: 'small', text: '請先登入，登入後會自動開始。上傳照片的人不用登入。' }), googleButton());
+  box.hidden = false;
+});
+apiFetch('/api/plans').then((d) => { plan = d.guest; paintGuest(); }).catch(() => { /* 讀不到就只顯示正式活動 */ });
 /** 登入狀態改變時，精靈第 1 步的建立密碼欄位跟著調整 */
 function applyCreateMode() { wizard.refreshMode(); }
 
@@ -156,6 +187,7 @@ const ROLE_TAG = { manager: ['管理者', 'tag tag-role'], viewer: ['檢視者',
 function eventRow(ev, { shared }) {
   const st = stageOf(ev.stage);
   const tags = [h('span', { class: `tag ${st.tag}`, text: st.name })];
+  if (ev.plan === 'guest') tags.push(h('span', { class: 'tag tag-role', text: '訪客' }));
   if (shared) {
     const [label, cls] = ROLE_TAG[ev.role] || ['檢視者', 'tag tag-viewer'];
     tags.push(h('span', { class: cls, text: label }));
@@ -208,6 +240,7 @@ function renderAll() {
     : '管理連結只存在這個瀏覽器裡，換電腦或清除瀏覽資料就找不回來。請按每筆活動的「複製管理連結」，另外保存到筆記或雲端硬碟。';
   renderAcct();
   renderList();
+  paintGuest();
 }
 renderAll();
 
@@ -218,7 +251,15 @@ initAuth().then((on) => {
   mountAccount($('acct'));
   applyCreateMode();
   renderAll();
-  onAuthChange(() => { forceSecret = false; applyCreateMode(); renderAll(); });
+  onAuthChange(() => {
+    forceSecret = false;
+    applyCreateMode();
+    renderAll();
+    if (guestAfterLogin && loggedIn()) {
+      guestAfterLogin = false;
+      if (!myGuest() && !plan.full && !canFree()) wizard.open({ guest: plan });
+    }
+  });
 });
 
 // ---------- 用管理連結開啟 ----------

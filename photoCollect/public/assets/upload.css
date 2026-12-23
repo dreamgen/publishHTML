@@ -266,3 +266,9 @@ h1:focus, h2:focus { outline: none; }
 .more-tags-body { border-top: 1px solid var(--c-line); padding: 12px; display: flex; flex-direction: column; gap: 14px; }
 .tag-card .tg-sec .chips .chip, .more-tags .chips .chip { min-height: 40px; padding: 0 12px; font-size: 13px; }
 .tag-input { width: 110px; min-height: 40px; border-radius: 999px; padding: 0 12px; font-size: 13px; }
+
+/* 訪客活動：剩餘張數 */
+.quota { border-radius: 12px; padding: 12px 14px; background: var(--c-accent-soft); color: var(--c-ink); display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 1.6; }
+.quota b { font-size: 18px; }
+.quota.low { background: var(--c-warn-bg); }
+.quota[hidden], #original-row[hidden] { display: none; }

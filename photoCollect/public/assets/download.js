@@ -31,3 +31,13 @@ fetch('/download/latest.json', { cache: 'no-store' })
     if (info.size) $('dl-size').textContent = `${(info.size / 1024 / 1024).toFixed(1)} MB`;
   })
   .catch(() => { $('dl-sha').textContent = '尚未發佈安裝包'; });
+
+// 手機、平板不能安裝：提供「把連結傳到我的電腦」
+if (matchMedia('(hover: none) and (pointer: coarse)').matches) {
+  document.getElementById('phone').hidden = false;
+  const url = `${location.origin}/download/`;
+  document.getElementById('send-link').addEventListener('click', async () => {
+    if (!navigator.share) { copy(url, '已複製連結，傳給自己就能在電腦打開'); return; }
+    try { await navigator.share({ title: 'MV Studio 介紹與安裝', url }); } catch (e) { if (e.name !== 'AbortError') copy(url, '已複製連結'); }
+  });
+}

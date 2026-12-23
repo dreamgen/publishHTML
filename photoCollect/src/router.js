@@ -2,7 +2,7 @@
 import {
   HttpError, json, readJson, safeEqual, newEventId, newUploadCode, newSecretKey, sha256Hex, isValidDate,
 } from './util.js';
-import { newConfig, saveConfig } from './config.js';
+import { newConfig, saveConfig, getConfig } from './config.js';
 import * as upload from './upload.js';
 import * as admin from './admin.js';
 import * as sync from './sync.js';
@@ -12,7 +12,9 @@ import * as importer from './importer.js';
 import * as album from './album.js';
 import * as gphotos from './gphotos.js';
 import * as gdrive from './gdrive.js';
-import { assertSameOrigin, getSession } from './session.js';
+import * as userdrive from './userdrive.js';
+import { guestEnabled, makeGuest, plans, releaseSeat, takeSeat } from './plan.js';
+import { assertSameOrigin, getSession, loginEnabled } from './session.js';
 
 const methodNotAllowed = () => new HttpError(405, 'method_not_allowed', '不支援的請求方法。');
 const notFound = () => new HttpError(404, 'not_found', '找不到這個 API。');
@@ -22,11 +24,15 @@ async function createEvent(env, req, url) {
   const sess = await getSession(env, req);
   if (sess) assertSameOrigin(req, url);
   const secret = req.headers.get('x-create-secret') || '';
-  const secretOk = !!env.CREATE_SECRET && safeEqual(secret, env.CREATE_SECRET);
-  if (!secretOk && !(sess && await account.canCreate(env, sess))) {
+  const body = await readJson(req);
+  const guest = body.guest === true;
+  const secretOk = !guest && !!env.CREATE_SECRET && safeEqual(secret, env.CREATE_SECRET);
+  if (guest) {
+    if (!guestEnabled(env) || !loginEnabled(env)) throw new HttpError(403, 'guest_disabled', '目前沒有開放訪客活動，請用建立密碼建立。');
+    if (!sess) throw new HttpError(401, 'login_required', '請先用 Google 登入，再建立訪客活動。');
+  } else if (!secretOk && !(sess && await account.canCreate(env, sess))) {
     throw new HttpError(401, 'bad_create_secret', '建立密碼不正確。');
   }
-  const body = await readJson(req);
   const name = typeof body.name === 'string' ? body.name.trim() : '';
   if (!name || Array.from(name).length > 60) throw new HttpError(400, 'invalid', '活動名稱需 1–60 字。');
   const date = body.date ?? null;
@@ -38,8 +44,17 @@ async function createEvent(env, req, url) {
   const adminCode = newSecretKey();
   const uploadCode = newUploadCode();
   const cfg = newConfig(id, { name, date, end_date: endDate }, { adminHash: await sha256Hex(adminCode), uploadCode, owner: sess });
-  await env.PHOTOS.put(`codes/u/${uploadCode}`, id); // 先寫索引再寫設定；設定缺失時索引只會 404
-  await saveConfig(env, cfg);
+  if (guest) {
+    makeGuest(cfg);
+    await takeSeat(env, sess.sub, id, getConfig);
+  }
+  try {
+    await env.PHOTOS.put(`codes/u/${uploadCode}`, id); // 先寫索引再寫設定；設定缺失時索引只會 404
+    await saveConfig(env, cfg);
+  } catch (e) {
+    if (guest) await releaseSeat(env, cfg).catch(() => {});
+    throw e;
+  }
   if (sess) {
     // 活動已建立；加到使用者名下失敗時只記 log（回應仍有 admin_code，之後可用 claim 補上）
     try { await account.addOwnedEvent(env, sess, id, { secretOk }); } catch (e) { console.error('add owned event failed', e && e.message); }
@@ -50,6 +65,7 @@ async function createEvent(env, req, url) {
     upload_code: uploadCode,
     admin_url: `/admin#e=${id}&k=${adminCode}`,
     upload_url: `/u/${uploadCode}`,
+    ...(guest ? { plan: 'guest' } : {}),
   }, 201);
 }
 
@@ -63,6 +79,12 @@ export async function handleApi(req, env, url) {
   if (a === 'health' && parts.length === 2) {
     if (m !== 'GET') throw methodNotAllowed();
     return json({ ok: true, version: '1', app_version: env.APP_VERSION || 'dev' });
+  }
+
+  // 首頁：訪客模式有沒有開放、名額與限制
+  if (a === 'plans' && parts.length === 2) {
+    if (m !== 'GET') throw methodNotAllowed();
+    return plans(env, loginEnabled(env));
   }
 
   // Google 帳號（§8）
@@ -151,6 +173,13 @@ export async function handleApi(req, env, url) {
       if (parts.length === 5 && post[d]) { if (m !== 'POST') throw methodNotAllowed(); return post[d](env, req, b); }
       throw notFound();
     }
+    // /api/admin/{id}/udrive[/connect|sync|disconnect]：存一份到主辦者自己的雲端硬碟
+    if (c === 'udrive') {
+      if (parts.length === 4) { if (m !== 'GET') throw methodNotAllowed(); return userdrive.status(env, req, b); }
+      const post = { connect: userdrive.connect, sync: userdrive.sync, disconnect: userdrive.disconnect };
+      if (parts.length === 5 && post[d]) { if (m !== 'POST') throw methodNotAllowed(); return post[d](env, req, b); }
+      throw notFound();
+    }
     // /api/admin/{id}/gdrive[/connect|disconnect]：全站影片雲端硬碟設定
     if (c === 'gdrive') {
       if (parts.length === 4) {
@@ -168,7 +197,7 @@ export async function handleApi(req, env, url) {
       throw methodNotAllowed();
     }
     if (parts.length === 4) {
-      const post = { exclude: admin.exclude, purge: admin.purge, 'rotate-upload-code': admin.rotateUploadCode, tags: admin.tags };
+      const post = { exclude: admin.exclude, purge: admin.purge, upgrade: admin.upgrade, 'rotate-upload-code': admin.rotateUploadCode, tags: admin.tags };
       if (c === 'og-card') { if (m !== 'PUT') throw methodNotAllowed(); return admin.putOgCard(env, req, b, url); }
       if (c === 'sync-key') { if (m !== 'POST') throw methodNotAllowed(); return admin.syncKey(env, req, b, url); }
       if (post[c]) { if (m !== 'POST') throw methodNotAllowed(); return post[c](env, req, b); }

@@ -1,11 +1,11 @@
 // 管理 API（Bearer 管理碼）
 import {
-  HttpError, json, readJson, HASH_RE, newUploadCode, newSecretKey, sha256Hex, limitedBody,
+  HttpError, json, readJson, safeEqual, HASH_RE, newUploadCode, newSecretKey, sha256Hex, limitedBody,
   OG_EXT_MIME, ogKey,
 } from './util.js';
 import { requireRole } from './auth.js';
 import {
-  applyPatch, derive, publicConfig, mutateConfig, ensureInvite, inviteEffective, hashAlbumPassword,
+  applyPatch, derive, publicConfig, mutateConfig, ensureInvite, inviteEffective, hashAlbumPassword, DEFAULT_NOTICE,
 } from './config.js';
 import {
   adminStats, invalidate, parsePhoto, photoView, purgePhotos, loadOverrides, setOverridesCache, loadPhotos,
@@ -15,14 +15,20 @@ import { updateJson } from './store.js';
 import { EXT_MIME, ALL_EXT_MIME } from './util.js';
 import { streamDriveVideo, onDriveEventPurged } from './gdrive.js';
 import { onEventPurged } from './gphotos.js';
+import { onUserDrivePurged } from './userdrive.js';
+import { isGuest, guestView, guestUsed, releaseSeat, upgradeToFull } from './plan.js';
+import { assertSameOrigin, getSession } from './session.js';
+import { canCreate, addOwnedEvent } from './account.js';
 
 // ac = requireRole 的結果：{ role, auth }。viewer 看不到同步金鑰明碼（§8.6）
 async function view(env, cfg, origin, ac) {
   const d = derive(cfg);
   const config = publicConfig(cfg);
   if (ac.role === 'viewer' && config.sync) delete config.sync.key;
+  const stats = await adminStats(env, cfg);
   return {
     config,
+    guest: guestView(env, cfg, guestUsed(cfg, stats.total + stats.excluded_count, stats.excluded_count)),
     role: ac.role,
     auth: ac.auth,
     stage: d.stage,
@@ -32,7 +38,7 @@ async function view(env, cfg, origin, ac) {
     upload_url: `/u/${cfg.upload_code}`,
     album_url: cfg.album && cfg.album.code ? `/a/${cfg.album.code}` : null,
     invite_effective: inviteEffective(cfg, origin),
-    stats: await adminStats(env, cfg),
+    stats,
   };
 }
 
@@ -188,8 +194,27 @@ export async function purge(env, req, id) {
   const deleted = await purgePhotos(env, saved.id);
   await onEventPurged(env, saved.id);
   await onDriveEventPurged(env, saved.id);
+  await onUserDrivePurged(env, saved.id);
+  await releaseSeat(env, saved);
   invalidate(saved.id);
   return json({ ok: true, deleted });
+}
+
+// POST /api/admin/{id}/upgrade：訪客活動升級成正式活動（建立密碼，或已開通的帳號）
+export async function upgrade(env, req, id) {
+  const ac = await requireRole(env, req, id, 'owner');
+  const secret = req.headers.get('x-create-secret') || '';
+  const secretOk = !!env.CREATE_SECRET && safeEqual(secret, env.CREATE_SECRET);
+  const sess = ac.user || await getSession(env, req);
+  if (sess && ac.auth === 'key' && !secretOk) assertSameOrigin(req);
+  if (!secretOk && !(sess && await canCreate(env, sess))) throw new HttpError(401, 'bad_create_secret', '建立密碼不正確。');
+  if (ac.cfg.deleted_at) throw new HttpError(409, 'purged', '這個活動的照片已刪除，無法升級。');
+  if (!isGuest(ac.cfg)) throw new HttpError(409, 'not_guest', '這已經是正式活動了。');
+  const saved = await mutateConfig(env, ac.cfg, reloadAdmin(env, req, id, 'owner'), (c) => { if (isGuest(c)) upgradeToFull(c, DEFAULT_NOTICE); });
+  await releaseSeat(env, saved);
+  // 與建立活動相同：輸入過密碼的帳號以後就不用再輸入
+  if (secretOk && ac.user) await addOwnedEvent(env, ac.user, saved.id, { secretOk: true }).catch((e) => console.error('mark creator failed', e && e.message));
+  return json(await view(env, saved, new URL(req.url).origin, ac));
 }
 
 

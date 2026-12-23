@@ -11,6 +11,7 @@ import { NO_CHANGE, readJsonObj, updateJson } from './store.js';
 import { derive, getConfig, mutateConfig } from './config.js';
 import { reloadAdmin } from './admin.js';
 import { requireRole } from './auth.js';
+import { isGuest, guestLimit } from './plan.js';
 
 const MAX_MEMBERS = 20;
 const MAX_UPLOADS = 100; // users.uploads 最多幾筆
@@ -172,6 +173,7 @@ export async function me(env, req) {
 
   const brief = (cfg, role) => ({
     event_id: cfg.id, name: cfg.basic.name, date: cfg.basic.date, end_date: cfg.basic.end_date || null, stage: derive(cfg).stage, role,
+    ...(isGuest(cfg) ? { plan: 'guest' } : {}),
   });
 
   // 自己的活動：設定存在且 owner 確實是自己；否則視為過期索引，順手清掉
@@ -229,6 +231,12 @@ export async function deleteMine(env, req, kind, id) {
   const sess = await requireSession(env, req);
   assertSameOrigin(req);
   if (!ID_RE.test(id)) throw new HttpError(400, 'invalid', '活動編號格式不正確。');
+  if (kind === 'events') { // 訪客活動占著名額，移出清單會變成找不到又不能再建
+    const cfg = await getConfig(env, id);
+    if (isGuest(cfg) && !cfg.deleted_at && cfg.owner && cfg.owner.sub === sess.sub) {
+      throw new HttpError(409, 'guest_active', '這場訪客活動還在進行，請先到「安全」刪除照片，再從清單移除。');
+    }
+  }
   await editUser(env, sess, (u) => {
     const key = kind === 'events' ? 'events' : 'uploads';
     const before = u[key].length;
@@ -294,6 +302,7 @@ export async function membersGet(env, req, id) {
 
 export async function membersAdd(env, req, id) {
   const ac = await requireRole(env, req, id, 'owner');
+  if (isGuest(ac.cfg)) throw guestLimit('多人共同管理是正式活動的功能，升級後就能使用。');
   const body = await readJson(req);
   const email = normEmail(body.email);
   if (typeof body.email !== 'string' || email.length > 254 || !EMAIL_RE.test(email)) {

@@ -4,6 +4,7 @@
 import {
   HttpError, json, readJson, safeEqual, sha256Hex, HASH_RE, UPLOAD_CODE_RE, ID_RE, EXT_MIME, ALL_EXT_MIME, newUploadCode,
 } from './util.js';
+import { isGuest, guestLimit } from './plan.js';
 import { getConfig, mutateConfig, albumVotingOpen, segmentOf } from './config.js';
 import { loadPhotos } from './stats.js';
 import { getSession, assertSameOrigin } from './session.js';
@@ -116,6 +117,7 @@ const isMine = (p, who) => (!!who.device && !!p.device && safeEqual(p.device, wh
 
 function votesVisible(cfg) {
   const m = cfg.album.show_votes;
+  if (isGuest(cfg)) return false;
   return m === 'live' || (m === 'after' && !albumVotingOpen(cfg));
 }
 
@@ -157,7 +159,7 @@ export async function info(env, code, req, url) {
     event: { name: cfg.basic.name, date: cfg.basic.date, end_date: cfg.basic.end_date || null, location: cfg.basic.location },
     album: {
       limit: cfg.album.limit, show_votes: cfg.album.show_votes, votes_visible: show, closes_at: cfg.album.closes_at,
-      voting_open: albumVotingOpen(cfg), allow_download: cfg.album.allow_download, access: cfg.album.access,
+      voting: !isGuest(cfg), voting_open: albumVotingOpen(cfg), allow_download: cfg.album.allow_download, access: cfg.album.access,
       gphotos_url: gphotosUrl,
     },
     segments: cfg.segments.map((s) => s.name),
@@ -255,6 +257,7 @@ export async function setMe(env, code, req, url) {
 export async function vote(env, code, req, url) {
   const cfg = await resolveAlbum(env, code);
   const who = await access(env, req, url, cfg, { needIdentity: true, mutating: true });
+  if (isGuest(cfg)) throw guestLimit('這個相簿沒有開放票選。');
   if (!albumVotingOpen(cfg)) throw new HttpError(403, 'voting_closed', '票選已截止。');
   const body = await readJson(req, 4096);
   if (typeof body.on !== 'boolean') throw new HttpError(400, 'invalid', '需要 on（布林）。');

@@ -429,3 +429,22 @@ shares/{sha256(lower(email))}.json   {"events":[{"event_id","role","added_at","a
 ### 14.4 同步
 
 manifest 每張照片多 `tags:{集合名稱:[值名稱]}`、`tag_ids`、`free_tags`，`groups` 含主辦者補標；頂層多 `tag_sets`、`group_rule`、`auto_rules`、`free_tags`。MV Studio 1.5.0 起依同一組規則加權選片。
+
+## 15. 訪客模式與存到自己的雲端硬碟（v10，app 1.10.0）
+
+### 15.1 方案
+
+- `cfg.plan`：`'guest'`＝訪客活動；沒有這個欄位或 `'full'`＝正式活動。`cfg.guest = { drive_linked }`。
+- `GET /api/plans`（公開）→ `{ guest:{ enabled, full, max_photos:100, linked_photos:300, open_days:30, retention_days:14 } }`。
+- `POST /api/create` 帶 `guest:true`：需 Google 登入 cookie＋同源；不需建立密碼，也不會取得 `can_create`。錯誤：401 `login_required`、403 `guest_disabled`、409 `guest_exists`（同帳號已有一場）、409 `guest_full`（全站滿 50 場）。
+- 伺服器端固定（每次 PATCH 後都會改回）：`max_photos` 100（連結雲端硬碟後 300）、`retention_days` 14、`max_mb` 15、`import_daily` 300、`video_enabled` false；`closes_at` 一定有值，最晚為開放後 30 天且建立後 90 天內；`mode:'open'` 也會在 `closes_at` 關閉。
+- 403 `guest_limit`：`rotations`、`tag_sets`、`urgent`、`group_rule`、`auto_rules`、`free_tags`、`upload.video_enabled:true`、超過時間上限、`POST members`、相簿投票、`gphotos/connect`（`GUEST_GPHOTOS` 不是 `1` 時）。
+- 已排除的照片不占名額，但雲端實際存放總量最多為上限的 1.5 倍。
+- `GET /api/admin/{id}` 多 `guest`（正式活動為 null）：`{ max_photos, linked_photos, used, left, drive_linked, open_days, retention_days, gphotos }`。`GET /api/u/{code}/info` 多 `guest:{ max_photos, left }`。`GET /api/a/{code}/info` 的 `album.voting` 為 false 時不顯示票選。
+- `POST /api/admin/{id}/upgrade`（owner；`X-Create-Secret` 或已開通的帳號）→ 完整管理資料；上限恢復正式活動預設，照片與連結不變。409 `not_guest`。
+
+### 15.2 存到主辦者自己的 Google 雲端硬碟
+
+- 範圍只有 `openid email drive.file`；回呼共用 `/oauth/gphotos/callback`（`state.e='_udrive'`），結果以 `#ud=ok|denied|err&why=` 帶回管理頁。
+- `GET /api/admin/{id}/udrive`、`POST …/udrive/connect` → `{auth_url}`、`POST …/udrive/sync {limit≤10, retry_failed?}` → `{added, failed_now, saved, remaining, …}`（前端重複呼叫到 `remaining` 為 0）、`POST …/udrive/disconnect`。
+- 錯誤：409 `udrive_not_connected`、`udrive_reconnect`、`udrive_busy`、`udrive_full`（對方空間不足）、429 `udrive_rate_limited`。

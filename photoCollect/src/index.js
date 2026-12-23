@@ -5,6 +5,7 @@ import { handleApi } from './router.js';
 import { runPurge } from './schedule.js';
 import { callback as gphotosCallback, runAutoSync } from './gphotos.js';
 import { callback as gdriveCallback } from './gdrive.js';
+import { callback as udriveCallback, UDRIVE } from './userdrive.js';
 import { CALLBACK_PATH, GDRIVE_CALLBACK_PATH, readState, redirectAdmin } from './oauth-common.js';
 import {
   eventForPage, pageMeta, rewriteUploadHead, serveOg, albumForPage, albumMeta, serveAlbumOg,
@@ -103,6 +104,7 @@ export default {
         const st = await readState(env, url.searchParams.get('state'));
         if (!st) return finalize(redirectAdmin(url, '', 'gp', 'err', '&why=state', CALLBACK_PATH));
         if (st.e === '_gdrive') return finalize(await gdriveCallback(env, req, st));
+        if (st.e === UDRIVE) return finalize(await udriveCallback(env, req, st));
         return finalize(await gphotosCallback(env, req, st));
       }
       if (p === GDRIVE_CALLBACK_PATH) {
@@ -129,6 +131,8 @@ export default {
       }
       if (p === '/admin' || p === '/admin/') return servePage(env, req, '/admin.html', !!googleClientId(env));
       if (p === '/download' || p === '/download/') return servePage(env, req, '/download/index.html');
+      if (p === '/tools' || p === '/tools/') return servePage(env, req, '/tools/index.html');
+      if (p === '/subtitle' || p === '/subtitle/') return servePage(env, req, '/subtitle/index.html');
 
       // 其他交給靜態資源；HTML 同樣加 CSP
       const r = await env.ASSETS.fetch(req);

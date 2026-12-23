@@ -15,6 +15,7 @@ import {
 } from './util.js';
 import { getConfig } from './config.js';
 import { requireRole } from './auth.js';
+import { isGuest, guestGphotos, guestLimit } from './plan.js';
 import { loadPhotos } from './stats.js';
 import { updateJson, readJsonObj } from './store.js';
 import { openDriveReadStream } from './gdrive.js';
@@ -175,6 +176,7 @@ export async function connect(env, req, id) {
   if (!gphotosEnabled(env)) throw disabled();
   const ac = await requireRole(env, req, id, 'manager');
   if (ac.cfg.deleted_at) throw new HttpError(409, 'archived', '活動已封存。');
+  if (isGuest(ac.cfg) && !guestGphotos(env)) throw guestLimit('訪客活動目前不能存回 Google 相簿，請改存到自己的雲端硬碟，或下載全部照片。');
   const url = new URL(req.url);
   const nonce = randomCode(16);
   const state = await makeState(env, {

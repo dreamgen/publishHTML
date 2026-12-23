@@ -124,6 +124,7 @@ async function boot() {
   show('pick');
   queue.checkPending();
   initAuthBlock();
+  if (location.hash === '#import' && info.import !== false) $('imp-open').click(); // 從管理頁的「貼連結匯入」過來
 }
 
 function paintRot() {
@@ -255,6 +256,7 @@ function initPick() {
   const qs = document.querySelector('#quick-btn .quick-sub');
   if (ql) ql.textContent = vOn ? '選照片／影片，馬上上傳' : '選照片，馬上上傳';
   if (qs) qs.textContent = vOn ? '可一次選多張照片或短片；影片直接存入雲端硬碟' : '可一次選很多張，會自動壓縮、保留拍攝時間';
+  paintQuota();
   $('urgent-slot').replaceChildren(...[urgentBanner(info)].filter(Boolean));
   paintBatchTags();
   if (P.inited) { paintWho(); return refreshPick(); }
@@ -352,6 +354,23 @@ function initPick() {
   importCtrl.initImport();
 }
 
+// 訪客活動：顯示還能收幾張，不提供原圖
+function paintQuota() {
+  const g = info.guest;
+  const box = $('quota');
+  box.hidden = !g;
+  $('original-row').hidden = !!g;
+  if (!g) return;
+  $('original').checked = false;
+  box.classList.toggle('low', g.left < 20);
+  box.replaceChildren(el('b', {}, g.left ? `還可以收 ${g.left} 張` : '已經收滿了'),
+    el('span', {}, g.left ? `這場活動最多收 ${g.max_photos} 張，請先挑最好的幾張再傳。只收照片，不收影片。` : `這場活動最多收 ${g.max_photos} 張。還想傳照片，請聯絡主辦者。`));
+}
+async function refreshQuota() {
+  if (!info?.guest) return;
+  try { const r = await fetchInfo(); if (r.data) { info = r.data; paintQuota(); } } catch (_) { /* 沿用舊數字 */ }
+}
+
 // 分批模式的標籤：小隊沿用原本的區塊（必填或急徵時移到上方），集合與一般標籤由 upload-tagui 畫
 function paintBatchTags() {
   if (!info) return;
@@ -382,6 +401,7 @@ function backToPick() {
   refreshPick();
   show('pick');
   queue.checkPending();
+  refreshQuota();
 }
 
 // ---------- Google 登入（選用；整段失敗也不能影響上傳） ----------

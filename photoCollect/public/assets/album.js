@@ -137,12 +137,13 @@ $('pw-form').addEventListener('submit', (e) => { e.preventDefault(); load($('pw'
 function paint() {
   $('gate').hidden = true;
   const ev = info.event;
+  if (!voting()) $('eyebrow').textContent = '活動相簿';
   $('ev-name').textContent = ev.name || '活動相簿';
   document.title = `${ev.name}｜活動相簿`;
   const sub = [`${info.photos.length} 張`];
   if (info.album.allow_download) sub.push('可下載原檔');
-  if (info.album.closes_at) sub.push(`${info.album.voting_open ? '票選至' : '票選已於'} ${fmtWhen(info.album.closes_at)}${info.album.voting_open ? '' : ' 截止'}`);
-  else if (!info.album.voting_open) sub.push('票選已截止');
+  if (info.album.closes_at && voting()) sub.push(`${info.album.voting_open ? '票選至' : '票選已於'} ${fmtWhen(info.album.closes_at)}${info.album.voting_open ? '' : ' 截止'}`);
+  else if (!info.album.voting_open && voting()) sub.push('票選已截止');
   $('ev-sub').textContent = sub.join(' · ');
   const gpUrl = typeof info.album.gphotos_url === 'string' && info.album.gphotos_url.startsWith('https://') ? info.album.gphotos_url : '';
   const gpEl = $('gp-link');
@@ -158,7 +159,7 @@ function paint() {
   paintWho();
   paintPicks();
   const closed = $('closed-note');
-  closed.hidden = info.album.voting_open;
+  closed.hidden = info.album.voting_open || !voting();
   closed.textContent = '票選已截止，相簿目前只能瀏覽。';
 
   const counts = {};
@@ -185,7 +186,7 @@ function paint() {
 function paintWho() {
   const me = info.me;
   const btn = $('who-btn');
-  btn.hidden = !me.kind;
+  btn.hidden = !me.kind || !voting();
   if (me.kind === 'google') btn.textContent = `${me.name || '已登入'}（Google）`;
   else btn.textContent = me.name ? `${me.name}（這支手機）· 更改` : '輸入暱稱';
   const showNick = me.needs_name && info.album.voting_open;
@@ -219,12 +220,13 @@ $('nick-form').addEventListener('submit', async (e) => {
   } catch (err) { toast(err.message); }
 });
 
+const voting = () => info.album.voting !== false; // 訪客活動的相簿只能瀏覽
 function countedPicks() { return info.me.picks.length; }
 
 function paintPicks() {
   const me = info.me;
   const limit = info.album.limit;
-  $('picks').hidden = !me.kind;
+  $('picks').hidden = !me.kind || !voting();
   const n = countedPicks();
   $('pk-n').textContent = `${n} / ${limit}`;
   $('pk-fill').style.width = `${Math.min(100, Math.round((n / limit) * 100))}%`;
@@ -272,7 +274,7 @@ function tile(p, i) {
     }, downloadSvg(17)));
   }
   if (p.media === 'video') wrap.append(el('span', { class: 'badge b-vid' }, fmtDur(p.duration)));
-  if (p.mine) wrap.append(el('span', { class: 'badge b-mine' }, '我拍的 · 不佔名額'));
+  if (p.mine) wrap.append(el('span', { class: 'badge b-mine' }, voting() ? '我拍的 · 不佔名額' : '我拍的'));
   const full = !p.mine && countedPicks() >= info.album.limit && !on;
   const heart = el('button', {
     type: 'button', class: 'heart', 'aria-pressed': String(on),
@@ -281,7 +283,7 @@ function tile(p, i) {
     onclick: () => (full ? toast(`每人最多選 ${info.album.limit} 張，請先取消一張`) : toggleVote(p.hash)),
   }, heartSvg());
   if (info.album.votes_visible) heart.append(el('span', { style: 'font-variant-numeric:tabular-nums' }, String(p.votes || 0)));
-  wrap.append(heart);
+  if (voting()) wrap.append(heart);
   return wrap;
 }
 
@@ -332,7 +334,7 @@ function paintViewer() {
   const p = shown[vIdx];
   const on = isPicked(p);
   $('v-pos').textContent = `${vIdx + 1} / ${shown.length}`;
-  $('v-picks').textContent = info.me.kind ? `我的選擇 ${countedPicks()} / ${info.album.limit}` : '';
+  $('v-picks').textContent = info.me.kind && voting() ? `我的選擇 ${countedPicks()} / ${info.album.limit}` : '';
   const img = $('v-img');
   const vid = $('v-vid');
   if (p.media === 'video') {
@@ -354,6 +356,7 @@ function paintViewer() {
   $('v-votes').textContent = info.album.votes_visible ? `${p.votes || 0} 人選它` : '';
   const btn = $('v-pick');
   btn.setAttribute('aria-pressed', String(on));
+  btn.hidden = !voting();
   btn.disabled = !info.album.voting_open || !info.me.kind;
   $('v-pick-label').textContent = on ? '已選為最佳（再按取消）' : (p.mine ? '選為最佳（自己的作品，不佔名額）' : '選為最佳照片');
   const dl = $('v-dl');

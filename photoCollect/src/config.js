@@ -9,6 +9,8 @@ import {
   defaultGroupRule, defaultAutoRules, defaultFreeTags,
 } from './tags.js';
 
+import { isGuest, checkGuestPatch, enforceGuest } from './plan.js';
+
 export { dateRangeText, addDays, taipeiMD, inviteAuto, parseDayHeader, parseSchedule };
 
 export const configKey = (id) => `events/${id}/config.json`;
@@ -65,7 +67,7 @@ export function ensureAlbum(cfg) {
 // 相簿可否投票：開啟、活動未刪除、未過票選截止
 export function albumVotingOpen(cfg, now = Date.now()) {
   const a = cfg.album || {};
-  if (!a.enabled || cfg.deleted_at) return false;
+  if (!a.enabled || cfg.deleted_at || isGuest(cfg)) return false; // 訪客活動不開放票選
   const c = a.closes_at ? Date.parse(a.closes_at) : Infinity;
   return now < c;
 }
@@ -244,7 +246,8 @@ export function isOpenNow(cfg, now = Date.now()) {
   if (cfg.deleted_at) return false;
   const u = cfg.upload;
   if (u.mode === 'closed') return false;
-  if (u.mode === 'open') return true;
+  // 訪客活動：手動開放也不能超過截止時間
+  if (u.mode === 'open') return !(isGuest(cfg) && u.closes_at && now >= Date.parse(u.closes_at));
   if (!u.opens_at) return false;
   const o = Date.parse(u.opens_at);
   if (isNaN(o) || o > now) return false;
@@ -300,6 +303,7 @@ function checkTime(v, field) {
 
 // 就地把 body 的合法欄位套用到 cfg；不合法拋 400
 export function applyPatch(cfg, body, opts = {}) {
+  checkGuestPatch(cfg, body);
   if (body.basic !== undefined) {
     const b = body.basic;
     if (!b || typeof b !== 'object') throw bad('basic 格式錯誤。');
@@ -470,6 +474,7 @@ export function applyPatch(cfg, body, opts = {}) {
       }
     }
   }
+  enforceGuest(cfg);
 }
 
 // 相簿設定 PATCH；password 為明碼（4–32 字），存 SHA-256(活動編號:密碼)；傳 null 清除

@@ -220,7 +220,7 @@ export async function replace(env, code, hash, req, url) {
     time_src: exif ? (meta.time_src === 'mtime' ? 'mtime' : 'exif') : '',
     w: num(meta.w),
     h: num(meta.h),
-    original: meta.original === '1' || meta.original === true ? '1' : '',
+    original: cfg.plan !== 'guest' && (meta.original === '1' || meta.original === true) ? '1' : '',
     uploaded_at: prev.uploaded_at || new Date().toISOString(),
     edited_at: new Date().toISOString(),
     replaced_from: hash,

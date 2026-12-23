@@ -4,50 +4,102 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>下載 MV Studio</title>
+<title>MV Studio 介紹與安裝</title>
+<meta name="description" content="一首歌加一批照片，做成有歌詞字幕的回顧影片。">
+<link rel="icon" href="/assets/icon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/base.css">
 <link rel="stylesheet" href="/assets/download.css">
 </head>
 <body>
+<div class="dl-nav"><div class="dl-wrap"><a href="/tools/">回影音工具箱</a></div></div>
 <header class="dl-head">
   <div class="dl-wrap">
-    <div class="small dl-kicker">照片回憶 MV 工具</div>
-    <h1>下載 MV Studio</h1>
-    <p class="dl-lead">在自己的電腦上，把活動照片和一首歌做成有歌詞字幕的回顧 MV。安裝與操作可以交給你的 AI 助理。</p>
+    <h1>MV Studio：一首歌加一批照片，做成回顧影片</h1>
+    <p class="dl-lead">字幕自動對上歌詞，照片依歌詞和活動順序排好，鏡頭朝人臉慢慢推進，最後輸出 1080p 影片。</p>
+    <div class="dl-cta">
+      <a class="btn dl-white" href="#ai-h">請 AI 助理幫我安裝</a>
+      <a class="btn dl-ghost" href="#manual-h">我想自己安裝</a>
+    </div>
   </div>
 </header>
 
 <main class="dl-wrap dl-main">
-  <section class="card card-accent" aria-labelledby="ai-h">
-    <h2 id="ai-h">用 AI 助理安裝（建議）</h2>
-    <p class="small muted">複製下面這段提示詞，貼給 Claude、Gemini、ChatGPT 等 AI。能操作電腦的 AI 會直接幫你裝好；不能操作的，會一步一步教你。</p>
-    <button type="button" class="btn btn-primary btn-block" id="copy-a">複製安裝提示詞</button>
-    <details class="dl-preview">
-      <summary>預覽提示詞</summary>
-      <pre id="prompt-a" class="dl-pre"></pre>
-    </details>
-  </section>
+  <div id="phone" class="note dl-phone" hidden>
+    <div>MV Studio 要安裝在電腦上。先把這一頁的連結傳給自己，回到電腦再打開。</div>
+    <button type="button" class="btn btn-primary" id="send-link">把連結傳到我的電腦</button>
+  </div>
 
-  <section class="card" aria-labelledby="file-h">
-    <h2 id="file-h">安裝包</h2>
-    <dl class="dl-meta">
-      <dt>檔案</dt><dd><a id="dl-link" href="/download/memory-mv-studio.zip" download>memory-mv-studio.zip</a> <span id="dl-size" class="muted small"></span></dd>
-      <dt>版本</dt><dd id="dl-ver">—</dd>
-      <dt>SHA-256</dt><dd><code id="dl-sha" class="mono dl-sha">讀取中…</code> <button type="button" class="btn" id="copy-sha">複製</button></dd>
-    </dl>
-    <p class="small muted">需要 Python 3.10 以上與 FFmpeg，約 3 GB 空間。Mac 裝在 ~/MVStudio，Windows 裝在 C:\MVStudio（不要放在 OneDrive 同步的資料夾）。</p>
-  </section>
+  <div class="dl-two">
+    <section class="card" aria-labelledby="need-h">
+      <h2 id="need-h">安裝前先確認</h2>
+      <ul>
+        <li>Mac 或 Windows 電腦，手機和平板不能安裝</li>
+        <li>約 3 GB 空間，記憶體建議 8 GB 以上</li>
+        <li>最好有能操作電腦的 AI 助理，可以幫你裝到好</li>
+        <li>手邊有歌曲檔、正確的歌詞、活動照片</li>
+      </ul>
+    </section>
+    <section class="card" aria-labelledby="alt-h">
+      <h2 id="alt-h">可能不需要 MV Studio</h2>
+      <ul>
+        <li>只要字幕檔：<a href="/subtitle/">用網頁字幕工具</a>，不用安裝</li>
+        <li>只想收照片：<a href="/">建立照片募集活動</a></li>
+        <li>只要幾十秒的短片：Google 相簿或剪映範本比較快</li>
+      </ul>
+    </section>
+  </div>
 
-  <section class="card" aria-labelledby="manual-h">
-    <h2 id="manual-h">自己安裝</h2>
-    <ol class="dl-steps">
-      <li>下載安裝包並解壓縮。</li>
-      <li>Mac：把 <code class="mono">app</code> 資料夾內容複製到 <code class="mono">~/MVStudio</code>，在終端機執行 <code class="mono">./setup.sh</code>。</li>
-      <li>Windows：複製到 <code class="mono">C:\MVStudio</code>，雙擊 <code class="mono">setup.bat</code>。</li>
-      <li>看到「環境就緒」後，執行 <code class="mono">setup.sh serve</code>（Windows：<code class="mono">setup.bat serve</code>）開啟網頁介面。</li>
+  <section aria-labelledby="flow-h">
+    <h2 id="flow-h" class="dl-h2">做一支 MV 的五個步驟</h2>
+    <ol class="dl-flow">
+      <li><b>1 收集素材</b><span>放入歌曲、歌詞和照片</span></li>
+      <li class="you"><b>2 歌詞與段落</b><span>字幕自動對時，<strong>你來確認對不對</strong></span></li>
+      <li><b>3 整理素材</b><span>AI 看照片、挑出適合的</span></li>
+      <li class="you"><b>4 編排時間軸</b><span>照片自動排好，<strong>你來換掉不合適的</strong></span></li>
+      <li><b>5 匯出影片</b><span>輸出有字幕的 MP4</span></li>
     </ol>
+  </section>
+
+  <section class="card card-accent dl-install">
+    <div>
+      <h2 id="ai-h">請 AI 助理幫你安裝（建議）</h2>
+      <p>複製提示詞，貼給 Claude、Gemini、ChatGPT 等 AI。能操作電腦的 AI 會直接幫你裝好；不能操作的，會一步一步教你。</p>
+      <button type="button" class="btn btn-primary btn-block" id="copy-a">複製安裝提示詞</button>
+      <p class="small muted dl-tight">已經裝過的人也用同一份提示詞更新，做到一半的專案會保留。</p>
+      <details class="dl-preview">
+        <summary>預覽提示詞</summary>
+        <pre id="prompt-a" class="dl-pre"></pre>
+      </details>
+    </div>
+    <div>
+      <h2 id="manual-h">自己安裝</h2>
+      <ol class="dl-steps">
+        <li><a id="dl-link" href="/download/memory-mv-studio.zip" download>下載安裝包</a> <span id="dl-size" class="muted small"></span>，解壓縮。</li>
+        <li>先裝好 Python 3.10 以上與 FFmpeg。</li>
+        <li>把 <code class="mono">app</code> 資料夾裡的內容，複製到 Mac 的 <code class="mono">~/MVStudio</code>（你的個人資料夾裡），或 Windows 的 <code class="mono">C:\MVStudio</code>。</li>
+        <li>Mac 雙擊 <code class="mono">start.command</code>，Windows 雙擊 <code class="mono">start.bat</code>。第一次會自動安裝需要的套件，要等一段時間，完成後會打開網頁。</li>
+      </ol>
+      <details class="dl-preview">
+        <summary>版本與檢查碼</summary>
+        <dl class="dl-meta">
+          <dt>版本</dt><dd id="dl-ver">—</dd>
+          <dt>SHA-256</dt><dd><code id="dl-sha" class="mono dl-sha">讀取中…</code> <button type="button" class="btn" id="copy-sha">複製</button></dd>
+        </dl>
+      </details>
+    </div>
+  </section>
+
+  <section id="faq" aria-labelledby="faq-h">
+    <h2 id="faq-h" class="dl-h2">第一次常遇到的狀況</h2>
+    <div class="card dl-faq">
+      <details><summary>Mac 說「無法驗證開發者」</summary><p>在 <code class="mono">start.command</code> 上按右鍵，選「打開」。還是不行的話，到「系統設定 → 隱私權與安全性」往下找，按「強制打開」。</p></details>
+      <details><summary>Windows 裝到一半很慢，或說檔案被鎖住</summary><p>不要放在桌面、文件或 OneDrive，改放 <code class="mono">C:\MVStudio</code>。</p></details>
+      <details><summary>字幕出現方框</summary><p>電腦缺繁體中文字型。請 AI 助理執行 <code class="mono">mvctl fonts</code>，會自動下載需要的字型。</p></details>
+      <details><summary>已經用網頁字幕工具做好 SRT</summary><p>在「收集素材 → 素材與設定」的字幕檔案欄位選擇這個 SRT，就不用再自動對時。</p></details>
+      <details><summary>照片會被傳到網路上嗎</summary><p>MV Studio 在自己的電腦上運作。但請 AI 助理看照片，或使用 Gemini 自動分析時，照片縮圖會交給該 AI 服務處理。</p></details>
+    </div>
   </section>
 </main>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
