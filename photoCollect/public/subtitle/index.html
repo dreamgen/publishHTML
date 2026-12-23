@@ -45,9 +45,9 @@
     </section>
     <section class="card sb-col">
       <label for="lyrics" class="sb-h2">歌詞</label>
-      <div class="sb-sub">一行就是一句字幕。太長的句子先按 Enter 分成兩行。</div>
+      <div class="sb-sub">一行就是一句字幕，段落之間空一行。重複唱的段落只要貼一次。</div>
       <textarea id="lyrics" class="textarea sb-lyrics" rows="10" placeholder="把歌詞貼在這裡" spellcheck="false"></textarea>
-      <div class="small muted" id="lyrics-info">[主歌]、[副歌] 這類標記會自動略過。</div>
+      <div class="small muted" id="lyrics-info">寫 [主歌]、[副歌] 會當成段落名稱。</div>
     </section>
   </div>
   <div class="sb-foot">
@@ -57,51 +57,64 @@
 </main>
 
 <main id="s2" class="sb-main sb-tapview" hidden>
-  <h1 id="tap-guide" class="sb-guide">先按播放。聽到中間這一句開始唱，就按一下大按鈕</h1>
-  <div class="sb-stage">
-    <div class="sb-prev"><span id="tap-ptime" class="mono"></span><span id="tap-prev"></span></div>
-    <div id="tap-cur" class="sb-cur" aria-live="polite"></div>
-    <div id="tap-next" class="sb-nextline"></div>
-  </div>
-  <div class="sb-tapbox">
-    <button id="tap" class="sb-tap" type="button">開始播放</button>
-    <div class="sb-taptip"><span class="only-key">電腦也可以按空白鍵。</span>間奏前唱完時，可以按「這句唱完了」讓字幕先消失。</div>
-  </div>
-  <div class="sb-panel">
-    <div class="sb-count"><span id="tap-count"></span><span class="mono" id="tap-clock"></span></div>
-    <div class="sb-bar"><span id="tap-bar"></span></div>
-    <div class="sb-row">
-      <button class="sb-dark" id="tap-end" type="button">這句唱完了</button>
-      <button class="sb-dark" id="tap-undo" type="button">按錯了，退回上一句</button>
-      <button class="sb-dark" id="tap-pause" type="button">暫停</button>
-      <button class="sb-dark" id="tap-slow" type="button" aria-pressed="false">放慢到 0.75 倍</button>
-      <button class="sb-dark" id="tap-restart" type="button">從頭再來</button>
+  <section class="sb-tapmain" aria-label="對時">
+    <h1 id="tap-guide" class="sb-guide"></h1>
+    <div class="sb-stage">
+      <div class="sb-prev"><span id="tap-plabel"></span> <span id="tap-ptime" class="mono"></span> <span id="tap-prev"></span></div>
+      <div><div id="tap-where" class="sb-where"></div><div id="tap-cur" class="sb-cur" aria-live="polite"></div></div>
+      <div id="tap-next" class="sb-nextline"></div>
     </div>
-  </div>
+    <div class="sb-tapbox">
+      <button id="tap" class="sb-tap" type="button">開始播放</button>
+      <button id="tap-end" class="sb-dark sb-tapend" type="button">這句唱完，後面留空</button>
+      <div class="sb-taptip only-key">空白鍵：這一句開始了　E：後面留空　1 到 9：跳段落　↑↓：換下一句</div>
+    </div>
+    <div class="sb-panel">
+      <div class="sb-count"><span id="tap-count"></span><span class="mono" id="tap-clock"></span></div>
+      <div class="sb-bar"><span id="tap-bar"></span></div>
+      <div class="sb-row">
+        <button class="sb-dark" id="tap-pause" type="button">暫停</button>
+        <button class="sb-dark" id="tap-undo" type="button">退回上一步</button>
+        <button class="sb-dark" id="tap-slow" type="button" aria-pressed="false">放慢到 0.75 倍</button>
+        <button class="sb-dark" id="tap-restart" type="button">從頭再來</button>
+        <button class="sb-dark" id="tap-check" type="button">去檢查字幕</button>
+      </div>
+    </div>
+  </section>
+  <section class="sb-jump" aria-labelledby="jump-h">
+    <div class="sb-jumphead">
+      <h2 id="jump-h" class="sb-h2">接下來唱哪裡</h2>
+      <p>會自動往下接。唱到重複的段落，點段落或點那一句。</p>
+      <div id="jump-secs" class="sb-row"></div>
+    </div>
+    <div id="jump-list" class="sb-script"></div>
+  </section>
 </main>
 
 <main id="s3" class="sb-main" hidden>
   <div class="sb-headrow">
     <div>
       <h1 class="sb-h1">聽一遍，修好再下載</h1>
-      <p class="sb-lead">按播放鍵從那一句開始聽。時間不準就按加減，每次 0.1 秒。</p>
+      <p class="sb-lead">字幕會一句接一句。想讓某一句提早消失，點它的結束時間，就能在後面留空。</p>
     </div>
     <div class="sb-row sb-shift"><span>全部字幕一起</span><button class="btn" id="all-minus" type="button">提早 0.1 秒</button><button class="btn" id="all-plus" type="button">延後 0.1 秒</button><button class="btn" id="undo" type="button" disabled>復原</button></div>
   </div>
   <div class="sb-edit">
     <section class="sb-side" aria-label="預覽與下載">
+      <div class="sb-mode" role="group" aria-label="字幕模式"><button id="mode-plain" type="button">一般字幕</button><button id="mode-ktv" type="button">KTV 模式</button></div>
       <div id="screen" class="sb-screen"><div id="media-slot"></div><div id="cap" class="sb-cap"></div></div>
       <div class="sb-player">
         <button id="play" class="sb-ic" type="button" aria-label="播放"></button>
         <input id="seek" type="range" min="0" max="1000" value="0" aria-label="播放位置">
         <span class="mono small" id="time"></span>
       </div>
+      <p id="mode-tip" class="sb-modetip"></p>
       <div id="nomedia" class="note" hidden>還沒有放入歌曲，可以先改文字和時間。<button class="sb-link" id="add-media" type="button">放入歌曲</button></div>
       <div class="card sb-dl">
         <h2 class="sb-h2">下載字幕檔</h2>
         <div id="dl-warn" class="warn" hidden></div>
+        <button class="sb-file sb-file-main" data-dl="ass" type="button" hidden><b>KTV 逐字字幕 ASS</b><span>歌詞隨演唱變色，燒進影片時使用</span></button>
         <button class="sb-file sb-file-main" data-dl="srt" type="button"><b>一般字幕 SRT</b><span>放進 MV Studio、剪映或 YouTube</span></button>
-        <button class="sb-file" data-dl="ass" type="button"><b>KTV 逐字字幕 ASS</b><span>歌詞隨演唱變色，燒進影片時使用</span></button>
         <button class="sb-file" data-dl="lrc" type="button"><b>歌詞檔 LRC</b><span>給音樂播放器顯示歌詞</span></button>
         <details class="sb-more"><summary>想把字幕燒進影片</summary>
           <p>照片回顧影片：把 SRT 放進 <a href="/download/">MV Studio</a>，輸出時會一起燒進去。</p>

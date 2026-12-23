@@ -1,6 +1,6 @@
 {
   "name": "mv-photo-collect",
-  "version": "1.10.1",
+  "version": "1.10.2",
   "scripts": {
     "dev": "wrangler dev --local --port 8787",
     "dev:staging": "wrangler dev --local --env staging --port 8788",

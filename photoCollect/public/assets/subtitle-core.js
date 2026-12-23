@@ -1,28 +1,108 @@
 // 字幕工具的純邏輯：解析歌詞／SRT／LRC、計算每句結束時間、匯出 SRT／LRC／ASS（KTV）
 // 不碰 DOM，瀏覽器與 Node 測試共用（test/subtitle.test.mjs）
 //
-// 一句字幕：{ text, start: 秒|null, end: 秒|null, hold: bool }
-//   end  = 使用者明確標的結束時間（按「這句唱完了」）；null = 自動推算
-//   hold = true 時，不管間奏多長都顯示到下一句開始
+// 歌詞稿 script：{ text, sec }[] ＋ sections：{ name, auto }[]；每句只有一份
+// 一句字幕（依演唱順序，重複的段落各有一份）：
+//   { text, src: 對應歌詞稿第幾句|null, start: 秒|null, end: 秒|null, words?: { 第幾字的邊界: 秒 } }
+//   end   = 使用者設定的結束時間（「這句後要留空」）；null = 接續到下一句，最後一句留到播完
+//   words = KTV 微調過的邊界：key k 是第 k 個字的開始（k = 字數時是整句唱完），沒列到的平均分配
 
 export const MIN_GAP = 0.1;      // 相鄰兩句開始時間至少相差（秒）
-export const LONG_GAP = 6;       // 距離下一句超過這個秒數，才視為有間奏、讓字幕先消失
+export const LONG_LINE = 10;     // 一句停留超過這個秒數，微調時提醒是不是要留空（不會自動改）
+export const JOIN_GAP = 0.5;     // 匯入字幕檔時，短於這個秒數的空隙直接接上
+export const WORD_STEP = 0.05;   // KTV 逐字微調每次的秒數，也是一個字最短的長度
 export const TAP_DELAY = 0.15;   // 人聽到再按的平均延遲（秒），對時會自動往前修
 
 const round = (n) => Math.round(n * 1000) / 1000;
 const pad = (n, w = 2) => String(n).padStart(w, '0');
-const newLine = (text, start = null, end = null) => ({ text, start, end, hold: false });
+const newLine = (text, start = null, end = null) => ({ text, start, end });
 
 // ---------- 解析 ----------
 // 去掉不可見字元、統一換行
 const clean = (t) => String(t ?? '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/[\u200B\u2060]/g, '');
 
-/** 純文字歌詞 → 每行一句；空行與 [主歌]、(間奏) 這類整行標記略過 */
-export function parseLyrics(text) {
-  return clean(text).split('\n').map((s) => s.trim())
-    .filter((s) => s && !/^\[[^\]]*\]$/.test(s) && !/^[（(][^）)]*[）)]$/.test(s))
-    .map((s) => newLine(s));
+const BREAK = /^(?:間奏|前奏|尾奏|intro|interlude|solo|outro)\b|^(?:間奏|前奏|尾奏)/i;
+
+/**
+ * 純文字歌詞 → { script, sections }。空行分段；[副歌]、(副歌) 這類整行標記當段落名稱，間奏標記只分段。
+ * 每句之間都空一行的歌詞（網頁複製常見）改成連續兩個空行才分段。
+ */
+export function parseScript(text) {
+  const rows = clean(text).split('\n').map((s) => s.trim());
+  const build = (minBlank) => {
+    const script = [];
+    const sections = [];
+    let blank = 0;
+    let name = null; // 等著給下一段用的名稱
+    let fresh = true;
+    for (const s of rows) {
+      if (!s) { blank++; continue; }
+      const m = /^\[([^\]]*)\]$/.exec(s) || /^[（(]([^）)]*)[）)]$/.exec(s);
+      if (m) { fresh = true; name = m[1].trim() && !BREAK.test(m[1].trim()) ? m[1].trim() : null; blank = 0; continue; }
+      if (blank >= minBlank) fresh = true;
+      blank = 0;
+      if (fresh) { sections.push({ name: name || '', auto: !name }); fresh = false; name = null; }
+      script.push({ text: s, sec: sections.length - 1 });
+    }
+    return { script, sections };
+  };
+  let out = build(1);
+  if (out.sections.length >= 4 && out.sections.length === out.script.length && out.sections.every((x) => x.auto)) out = build(2);
+  const seen = {};
+  out.sections.forEach((x, i) => {
+    if (x.auto) x.name = `第 ${i + 1} 段`;
+    else { seen[x.name] = (seen[x.name] || 0) + 1; if (seen[x.name] > 1) x.name += ` ${seen[x.name]}`; }
+  });
+  return out;
 }
+
+/** 歌詞稿還原成文字（回到步驟 1 時用） */
+export function scriptText({ script, sections }) {
+  let sec = -1;
+  return script.map((l) => {
+    if (l.sec === sec) return l.text;
+    const head = sections[l.sec] && !sections[l.sec].auto ? `[${sections[l.sec].name}]\n` : '';
+    const gap = sec < 0 ? '' : '\n';
+    sec = l.sec;
+    return gap + head + l.text;
+  }).join('\n');
+}
+
+/** 純文字歌詞 → 每行一句；空行與整行標記略過 */
+export const parseLyrics = (text) => parseScript(text).script.map((l) => newLine(l.text));
+
+/** 由已有時間的字幕反推歌詞稿（匯入字幕檔、舊版進度）：一句對一句，不分段 */
+export function scriptFrom(lines) {
+  return { script: lines.map((l) => ({ text: l.text, sec: 0 })), sections: lines.length ? [{ name: '第 1 段', auto: true }] : [] };
+}
+
+/** 每個段落在演唱順序中的標題：回 { 第幾句: '副歌　第 2 次' }；只有一段又沒重複時不標 */
+export function headings(lines, { script, sections }) {
+  const marks = [];
+  let sec = -1;
+  let src = -1;
+  lines.forEach((l, i) => {
+    if (l.src === null || l.src === undefined || !script[l.src]) return;
+    const s = script[l.src].sec;
+    if (s !== sec || l.src <= src) marks.push([i, s]);
+    sec = s;
+    src = l.src;
+  });
+  const total = {};
+  for (const [, s] of marks) total[s] = (total[s] || 0) + 1;
+  if (marks.length < 2) return {};
+  const nth = {};
+  return Object.fromEntries(marks.map(([i, s]) => {
+    nth[s] = (nth[s] || 0) + 1;
+    return [i, sections[s].name + (total[s] > 1 ? `　第 ${nth[s]} 次` : '')];
+  }));
+}
+
+/** 匯入的字幕：幾乎連著的句子直接接上，不當成留空 */
+const joinClose = (lines) => lines.map((l, i) => {
+  const next = lines[i + 1];
+  return l.end !== null && next && next.start - l.end < JOIN_GAP ? { ...l, end: null } : l;
+});
 
 const srtTime = (s) => {
   const m = /^(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})$/.exec(s.trim());
@@ -42,7 +122,7 @@ export function parseSrt(text) {
     if (start === null || !body) continue;
     out.push(newLine(body, start, end !== null && end > start ? end : null));
   }
-  return sortTimed(out);
+  return joinClose(sortTimed(out));
 }
 
 export function parseLrc(text) {
@@ -80,26 +160,24 @@ export function parseAny(text) {
 // ---------- 時間 ----------
 const isCjk = (c) => /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]|[\ud840-\ud87f][\udc00-\udfff]/.test(c);
 
-/** 估計唱完一句要幾秒（只用在間奏前與最後一句） */
+/** 估計唱完一句要幾秒（設定留空的預設值；沒有歌曲時的最後一句） */
 export function singSeconds(text) {
   const units = tokens(text).reduce((n, t) => n + t.weight, 0);
-  return Math.min(LONG_GAP, Math.max(3, units * 0.5 + 0.5));
+  return Math.min(6, Math.max(3, units * 0.5 + 0.5));
 }
 
-/** 每句的顯示結束時間。未對時的句子回 null */
+/** 這一句最晚可以顯示到哪裡：下一句開始，或整首歌播完 */
+function capOf(lines, i, duration = 0) {
+  for (let j = i + 1; j < lines.length; j++) if (lines[j].start !== null) return Math.max(lines[i].start + 0.05, lines[j].start);
+  return Math.max(lines[i].start + 0.05, duration > 0 ? duration : lines[i].end ?? lines[i].start + singSeconds(lines[i].text));
+}
+
+/** 每句的顯示結束時間：接續到下一句，除非設定了留空。未對時的句子回 null */
 export function endTimes(lines, duration = 0) {
-  const limit = duration > 0 ? duration : Infinity;
   return lines.map((l, i) => {
     if (l.start === null) return null;
-    let next = null;
-    for (let j = i + 1; j < lines.length; j++) if (lines[j].start !== null) { next = lines[j].start; break; }
-    const cap = Math.max(l.start + 0.05, next !== null ? next : limit);
-    let end;
-    if (l.hold) end = Number.isFinite(cap) ? cap : l.start + singSeconds(l.text);
-    else if (l.end !== null && l.end > l.start) end = l.end;
-    else if (next !== null && next - l.start <= LONG_GAP) end = next;
-    else end = l.start + singSeconds(l.text);
-    return round(Math.min(end, cap));
+    const cap = capOf(lines, i, duration);
+    return round(l.end !== null && l.end > l.start ? Math.min(l.end, cap) : cap);
   });
 }
 
@@ -118,7 +196,27 @@ export function setStart(lines, i, t, duration = 0) {
   for (let j = i + 1; j < lines.length; j++) if (lines[j].start !== null) { hi = lines[j].start - MIN_GAP; break; }
   const v = round(Math.max(lo, Math.min(hi, t)));
   if (hi < lo) return lines;
-  return lines.map((l, k) => (k === i ? { ...l, start: v, end: l.end !== null && l.end <= v ? null : l.end } : l));
+  return lines.map((l, k) => {
+    if (k === i) return { ...l, start: v, end: l.end !== null && l.end <= v ? null : l.end };
+    return k < i && l.end !== null && l.end >= v ? { ...l, end: null } : l; // 前一句的留空被蓋過就接上
+  });
+}
+
+/** 設定某句的結束時間（後面留空）；調到碰到下一句或歌曲結尾，就變回接續 */
+export function setEnd(lines, i, t, duration = 0) {
+  if (lines[i].start === null) return lines;
+  const v = round(Math.max(lines[i].start + 0.2, t));
+  const last = !lines.slice(i + 1).some((l) => l.start !== null);
+  const open = last && !(duration > 0); // 沒有歌曲長度的最後一句：沒有上限
+  return lines.map((l, k) => (k === i ? { ...l, end: !open && v >= capOf(lines, i, duration) - 0.001 ? null : v } : l));
+}
+
+/** 按「這句後要留空」時的預設結束時間：播放位置在這句裡就用它，否則依字數估計 */
+export function defaultEnd(lines, i, now, duration = 0) {
+  const { start, text } = lines[i];
+  const cap = capOf(lines, i, duration);
+  if (now > start + 0.3 && now < cap - 0.1) return round(now);
+  return round(Math.max(start + (cap - start) / 2, Math.min(start + singSeconds(text), cap - 1)));
 }
 
 /** 全部一起提早／延後；第一句不會早於 0（整體少移一點，保持相對時間） */
@@ -127,7 +225,7 @@ export function shiftAll(lines, delta) {
   if (!first) return lines;
   const d = Math.max(delta, -first.start);
   const mv = (v) => (v === null ? null : round(v + d));
-  return lines.map((l) => ({ ...l, start: mv(l.start), end: mv(l.end) }));
+  return lines.map((l) => ({ ...l, start: mv(l.start), end: mv(l.end), ...(l.words ? { words: Object.fromEntries(Object.entries(l.words).map(([k, v]) => [k, mv(v)])) } : {}) }));
 }
 
 /** 目前時間落在哪一句；沒有就回 -1 */
@@ -158,9 +256,52 @@ export function tokens(text) {
   return out;
 }
 
-/** 目前時間在這一句唱到的比例（0–1），依字數平均分配 */
-export function sungRatio(start, end, t) {
-  return end > start ? Math.max(0, Math.min(1, (t - start) / (end - start))) : 0;
+/**
+ * 每個字的邊界時間（長度 = 字數 + 1）。微調過的邊界照設定，其餘在兩個邊界之間平均分配。
+ * 超出這一句、或前後順序不對的設定略過（例如之後又改了句子的時間）。
+ */
+export function wordTimes(line, end) {
+  const toks = tokens(line.text);
+  const n = toks.length;
+  const sum = [0];
+  toks.forEach((t) => sum.push(sum[sum.length - 1] + t.weight));
+  const pins = [[0, line.start]];
+  const own = Object.entries(line.words || {}).map(([k, v]) => [+k, v]).filter(([k]) => k > 0 && k <= n).sort((a, b) => a[0] - b[0]);
+  for (const [k, v] of own) if (v > pins[pins.length - 1][1] && (k === n ? v <= end : v < end)) pins.push([k, v]);
+  if (pins[pins.length - 1][0] !== n) pins.push([n, end]);
+  const out = [];
+  for (let p = 0; p + 1 < pins.length; p++) {
+    const [a, ta] = pins[p];
+    const [b, tb] = pins[p + 1];
+    for (let k = a; k < b; k++) out[k] = ta + ((tb - ta) * (sum[k] - sum[a])) / (sum[b] - sum[a]);
+  }
+  out[n] = pins[pins.length - 1][1];
+  return out;
+}
+
+/** 移動第 k 個邊界（1 = 第二個字的開始，字數 = 整句唱完）；前後的字至少保留 WORD_STEP。
+ *  hold：調的是第 k 個字的長度，連同它的開始一起固定，之後調別的字不會跟著變 */
+export function moveWord(line, end, k, delta, hold = false) {
+  const b = wordTimes(line, end);
+  const n = b.length - 1;
+  if (k < 1 || k > n) return line;
+  const keys = Object.keys(line.words || {}).map(Number).filter((x) => x > 0 && x <= n && Math.abs(line.words[x] - b[x]) < 0.0005);
+  if (hold && k > 1 && !keys.includes(k - 1)) keys.push(k - 1);
+  const lo = Math.max(0, ...keys.filter((x) => x < k));
+  const hi = Math.min(n, ...keys.filter((x) => x > k));
+  const min = b[lo] + WORD_STEP * (k - lo);
+  const max = k === n ? end : b[hi] - WORD_STEP * (hi - k);
+  if (max < min) return line;
+  const v = round(Math.max(min, Math.min(max, b[k] + delta)));
+  const words = Object.fromEntries(keys.map((x) => [x, round(b[x])]));
+  return { ...line, words: { ...words, [k]: v } };
+}
+
+/** 改歌詞文字；字數變了，逐字微調就對不上，要清掉 */
+export function setText(line, text) {
+  const next = { ...line, text };
+  if (next.words && tokens(text).length !== tokens(line.text).length) { delete next.words; delete next.tuned; }
+  return next;
 }
 
 // ---------- 匯出 ----------
@@ -181,7 +322,7 @@ export function clock(sec, tenth = true) {
 
 const timed = (lines, duration) => {
   const ends = endTimes(lines, duration);
-  return lines.map((l, i) => ({ text: l.text.replace(/\s+/g, ' ').trim(), start: l.start, end: ends[i] }))
+  return lines.map((l, i) => ({ text: l.text.replace(/\s+/g, ' ').trim(), start: l.start, end: ends[i], words: l.words }))
     .filter((l) => l.start !== null && l.text);
 };
 
@@ -195,14 +336,14 @@ export function toLrc(lines, duration = 0, title = '') {
   L.forEach((l, i) => {
     out.push(lrcStamp(l.start) + l.text);
     const next = L[i + 1];
-    if (!next || next.start - l.end > 0.5) out.push(lrcStamp(l.end)); // 間奏：放一行空白讓歌詞消失
+    if (!next || next.start - l.end > 0.5) out.push(lrcStamp(l.end)); // 留空：放一行空白讓歌詞消失
   });
   return out.join('\n') + '\n';
 }
 
 const assText = (s) => s.replace(/\\/g, '＼').replace(/\{/g, '｛').replace(/\}/g, '｝');
 
-/** KTV 逐字變色字幕（ASS \kf）。一句內依字數平均分配時間 */
+/** KTV 逐字變色字幕（ASS \kf）。沒微調過的字平均分配 */
 export function toAss(lines, duration = 0, title = '') {
   const head = [
     '[Script Info]', `Title: ${title.replace(/\s+/g, ' ').trim() || 'KTV'}`, 'ScriptType: v4.00+', 'PlayResX: 1920', 'PlayResY: 1080',
@@ -215,16 +356,13 @@ export function toAss(lines, duration = 0, title = '') {
   ];
   const ev = timed(lines, duration).map((l) => {
     const toks = tokens(l.text);
-    const total = cs(l.end) - cs(l.start);
-    const sum = toks.reduce((n, t) => n + t.weight, 0);
-    let acc = 0;
+    const at = wordTimes(l, l.end);
     let used = 0;
-    const body = toks.map((t) => {
-      acc += t.weight;
-      const upto = Math.round((total * acc) / sum); // 用累計值取整，逐字加總剛好等於整句
-      const k = upto - used;
+    const body = toks.map((t, k) => {
+      const upto = cs(at[k + 1]) - cs(l.start); // 用累計值取整，逐字加總不會累積誤差
+      const kf = upto - used;
       used = upto;
-      return `{\\kf${k}}${assText(t.text)}`;
+      return `{\\kf${kf}}${assText(t.text)}`;
     }).join('');
     return `Dialogue: 0,${assStamp(l.start)},${assStamp(l.end)},KTV,,0,0,0,,${body}`;
   });

@@ -101,7 +101,7 @@ flowchart TB
 | `GUEST_GPHOTOS` | `[vars]` | 選填 | `"0"` | `src/plan.js`、`src/gphotos.js`（訪客能否存回自己的 Google 相簿） | 設 `"1"` 前先通過 Google 審核：每位連結的訪客都會用掉 100 人額度中的 1 位，用掉不能收回 |
 | `GOOGLE_DRIVE_CLIENT_ID` | `[vars]` | 選填 | `""` | `src/oauth-common.js`（專用 Drive OAuth Client ID，解耦 Restricted `drive` scope） | 設定時須同步設定 Secret `GOOGLE_DRIVE_CLIENT_SECRET`，並於 GCP 登記 `/oauth/gdrive/callback`；留空則向後相容共用 `GOOGLE_CLIENT_ID` |
 | `IMPORT_TZ_OFFSET_MIN` | `[vars]` | 選填 | 程式預設 `480`（UTC+8） | `src/importer.js`（`localIsoFromMs` 將相簿與影片時間轉為當地時間） | 海外跨時區活動若不調整，自動歸類環節會依 UTC+8 計算 |
-| `APP_VERSION` | `[vars]` | 版號單一來源 | `"1.10.1"` | `src/router.js`（`/api/health` 回傳 `app_version`）、`test/static-assets.test.mjs` | 須與 `package.json` `version` 及 `[env.staging.vars].APP_VERSION` 一致 |
+| `APP_VERSION` | `[vars]` | 版號單一來源 | `"1.10.2"` | `src/router.js`（`/api/health` 回傳 `app_version`）、`test/static-assets.test.mjs` | 須與 `package.json` `version` 及 `[env.staging.vars].APP_VERSION` 一致 |
 | `DEV_MODE`、`DEV_TEST_JWKS`、`IMPORT_TEST_ORIGIN` | **僅限本機 `.dev.vars`** | **正式環境嚴禁設定** | `.dev.vars.example` | `src/auth-google.js`、`src/importer.js`、`src/gdrive.js` | `test/fixtures/test-jwk-private.json` 已進版控；正式環境絕不可設定，以免開發測試通道外洩 |
 
 > **環境與可觀測性**：`wrangler.toml` 已包含 `[observability] enabled = true`（同時套用於預設正式環境與 `[env.staging]`）。`[env.staging]` 會部署為獨立 Worker `mv-photo-collect-staging` 並綁定獨立 R2 bucket `mv-photo-collect-staging`，需額外為該環境設定獨立 Secrets（`npx wrangler secret put ... --env staging`）。
@@ -233,7 +233,7 @@ flowchart TB
 
 | 驗收項目 | 驗證方式 | 預期結果 |
 |---|---|---|
-| 服務健康度 | `curl -s https://<網域>/api/health`（`deploy.sh` 已自動檢查） | `{"ok":true,"version":"1","app_version":"1.10.1"}` |
+| 服務健康度 | `curl -s https://<網域>/api/health`（`deploy.sh` 已自動檢查） | `{"ok":true,"version":"1","app_version":"1.10.2"}` |
 | 登入設定 | `curl -s https://<網域>/api/auth/config` | 若已啟用 Google 登入，回傳正確 `google_client_id`（非 `null`） |
 | 建立與上傳（圖片） | 開啟 `/` 用 Google 登入或 `CREATE_SECRET` 建測試活動 → 設為開放上傳 → 進 `/u/{code}` 傳 1 張照片 | `/api/u/{code}/info` 回 `is_open: true`，上傳成功、管理頁即時進度與縮圖可見 |
 | 訪客模式 | `curl -s https://<網域>/api/plans`；用沒開通的 Google 帳號建一場訪客活動，連結雲端硬碟並存一份 | `guest.enabled: true`；上限由 100 變 300，雲端硬碟出現活動資料夾。驗收後在「安全」刪除照片釋放名額 |
