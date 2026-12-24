@@ -2,7 +2,7 @@
 import { HttpError, json, readJson, HASH_RE, EXT_MIME, ALL_EXT_MIME } from './util.js';
 import { requireSync } from './auth.js';
 import { parsePhoto, loadOverrides } from './stats.js';
-import { mutateConfig, segmentOf } from './config.js';
+import { mutateConfig, segmentOf, isOpenNow, deleteAt } from './config.js';
 import { effectiveOf, labelTags, ensureTagFields } from './tags.js';
 import { loadVotes } from './album.js';
 import { rotationsPublic } from './rotation.js';
@@ -42,6 +42,8 @@ export async function manifest(env, req, id, url) {
   return json({
     event: {
       id: cfg.id, name: cfg.basic.name, date: cfg.basic.date, end_date: cfg.basic.end_date || null, location: cfg.basic.location, organizer: cfg.basic.organizer,
+      // MV Studio「提醒大家補照片」與自動檢查用
+      upload_url: `${url.origin}/u/${cfg.upload_code}`, is_open: isOpenNow(cfg), closes_at: cfg.upload.closes_at || null, delete_at: deleteAt(cfg),
     },
     segments: cfg.segments,
     rotations: rotationsPublic(cfg),

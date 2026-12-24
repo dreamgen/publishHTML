@@ -538,10 +538,12 @@ function wordPanel(i) {
   const from = num('開始', 0);
   const len = num('長度', 1);
   const name = el('strong');
+  const cal = el('button', { type: 'button', className: 'btn sb-cal', disabled: !st.media, onclick: () => calibrate() }, '校準', el('span', { className: 'only-key', textContent: '(W)' }));
+  cal.title = '把這個字的開始，設在目前播放的位置';
   const even = el('button', { type: 'button', className: 'btn', textContent: '整句恢復平均', onclick: () => edit((L) => L.map((x, j) => { if (j !== i) return x; const { words, tuned, ...y } = x; return y; }), { redraw: false }) });
   const root = el('div', { className: 'sb-words' }, el('div', { className: 'sb-strip' }, ...chars.map((c) => c.root), rest),
-    el('div', { className: 'sb-wordctl' }, name, from.root, len.root, even),
-    el('p', { textContent: '點一個字再調整。沒調過的字會自動在剩下的時間重新平均。' }));
+    el('div', { className: 'sb-wordctl' }, name, cal, from.root, len.root, even),
+    el('p', { textContent: '邊播邊按「校準」，選到的字就從那一刻開始，並自動換到下一個字。沒調過的字會重新平均。' }));
   return { root, chars, rest, from, len, name, even, text: st.lines[i].text };
 }
 function refreshWords(i, w) {
@@ -563,6 +565,40 @@ function refreshWords(i, w) {
   w.from.m.disabled = w.from.p.disabled = k === 0;
   w.even.disabled = !l.words;
 }
+
+// 校準：選到的字從目前播放位置開始。播放中會扣掉按鍵延遲，並接著選下一個字，可以跟著唱一路按
+function calibrate() {
+  const i = st.word;
+  const l = st.lines[i];
+  if (!st.ktv || !l || l.start === null || !st.media || !rowEls[i].words) return;
+  const k = st.char;
+  const playing = !player.paused;
+  const t = playing ? tapTime() : player.currentTime;
+  const mark = (x) => ({ ...x, tuned: [...new Set([...(x.tuned || []), k])] });
+  if (k === 0) { // 第一個字的開始就是整句的開始
+    const p = lastTimed(i);
+    if (t >= ends[i] - 0.1 || (p >= 0 && t < st.lines[p].start + S.MIN_GAP)) { toast('播放位置不在這一句，先播到這句再按'); return; }
+    edit((L) => S.setStart(L, i, t, st.dur), { redraw: false });
+  } else {
+    const y = S.pinWord(l, ends[i], k, t);
+    if (y === l) { toast('播放位置不在這個字的範圍，先播到這句再按'); return; }
+    edit((L) => L.map((x, j) => (j === i ? mark(y) : x)), { redraw: false });
+  }
+  const chars = rowEls[i].words.chars;
+  if (playing && k + 1 < chars.length) {
+    st.char = k + 1;
+    refreshWords(i, rowEls[i].words);
+    const c = chars[k + 1].root;
+    const strip = c.parentElement;
+    if (strip.scrollWidth > strip.clientWidth) strip.scrollLeft = c.offsetLeft - strip.offsetLeft - strip.clientWidth / 3;
+  }
+}
+document.addEventListener('keydown', (e) => {
+  if (st.step !== 3 || e.code !== 'KeyW' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+  if (e.target.closest?.('input:not([type="range"]), textarea') || !st.ktv || st.word < 0) return; // 正在打字時不觸發
+  e.preventDefault();
+  calibrate();
+});
 
 function insertSection(i, k) { // 在第 i 句後面補一段：回到對時，只記這一段
   const before = snap();

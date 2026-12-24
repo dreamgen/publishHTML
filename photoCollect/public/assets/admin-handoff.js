@@ -1,6 +1,6 @@
-// 「交給 MV 製作者」分頁：同步金鑰、三份提示詞（A 安裝／B 製作／C 接續）
+// 「照片收好之後」分頁：做 MV（連結碼）、把照片留下來、只上字幕；以及給 AI 助理的三份提示詞
 import { h, mount, copyText, flashLabel, toast } from './admin-common.js';
-import { installPrompt, makePrompt, resumePrompt } from './prompts.js';
+import { installPrompt, makePrompt, resumePrompt, linkCode } from './prompts.js';
 
 export function renderHandoff(ctx, panel) {
   let showKey = false;
@@ -43,6 +43,41 @@ export function renderHandoff(ctx, panel) {
     return h('details', { class: 'pv' }, h('summary', { text: title }), h('pre', { text }));
   }
 
+  /** 複製連結碼；還沒有金鑰就先產生一把 */
+  async function copyCode(btn) {
+    btn.disabled = true;
+    try {
+      if (!ctx.cfg.sync?.key) { await makeKey(false); showKey = false; draw(); }   // 複製就好，金鑰不顯示在畫面上
+      const key = ctx.cfg.sync?.key;
+      if (!key) return;
+      const code = linkCode(getSyncUrl(), key);
+      const now = panel.querySelector('[data-code]') || btn;       // 產生金鑰後畫面會重畫
+      if (await copyText(code)) { flashLabel(now, '已複製，到 MV Studio 貼上'); toast('已複製連結碼'); } else prompt('請複製這段連結碼', code);
+    } finally { btn.disabled = false; }
+  }
+
+  /** 三個去向：做 MV、留下照片、只上字幕 */
+  function nextSteps() {
+    const n = ctx.data?.stats?.total ?? 0;
+    const code = h('button', { type: 'button', class: 'btn btn-primary btn-big', 'data-code': '', text: '複製連結碼' });
+    code.addEventListener('click', () => copyCode(code));
+    return h('section', { class: 'stack', 'aria-labelledby': 'after-h' },
+      h('h2', { id: 'after-h', class: 'h2', text: '照片收好之後，接著做什麼？' }),
+      h('p', { class: 'lead', style: 'margin:0' }, '已收到 ', h('span', { 'data-total': '', text: String(n) }), ' 張。收照片的期間也可以先開始，新照片會繼續補進去。'),
+      h('div', { class: 'ho-cards' },
+        h('div', { class: 'card card-accent stack' }, h('h3', { class: 'h3', text: '做活動回顧 MV' }),
+          h('p', { text: '在電腦打開 MV Studio，照片來源選「活動照片募集」，貼上連結碼。' }),
+          h('p', { class: 'small muted', text: '拿到連結碼的人能下載全部照片，只傳給製作者。' }),
+          code, h('a', { href: '/download/', target: '_blank', rel: 'noopener', text: '還沒安裝 MV Studio' })),
+        h('div', { class: 'card stack' }, h('h3', { class: 'h3', text: '把照片留下來' }),
+          h('p', { text: '下載到電腦，或存到自己的 Google 帳號。' }),
+          h('p', { class: 'small muted', text: '活動截止後，網站上的照片會依設定的天數刪除。' }),
+          h('button', { type: 'button', class: 'btn', onclick: () => ctx.switchTab('gphotos') }, '下載或存一份')),
+        h('div', { class: 'card stack' }, h('h3', { class: 'h3', text: '只幫歌曲或影片上字幕' }),
+          h('p', { text: '不用照片。只要字幕檔，在網頁就能做；要把字幕加進影片，用 MV Studio 的「只做字幕」。' }),
+          h('a', { class: 'btn', href: '/subtitle/', target: '_blank', rel: 'noopener', text: '打開網頁字幕工具' }))));
+  }
+
   function draw() {
     // 檢視者看不到同步金鑰與提示詞（後端也不會回金鑰）
     if (!ctx.canWrite) {
@@ -78,8 +113,9 @@ export function renderHandoff(ctx, panel) {
     if (!key) { bBtn.disabled = true; bBtn.title = '請先產生同步金鑰'; }
 
     mount(panel,
-      h('section', { class: 'card card-accent stack', 'aria-labelledby': 'mv-h' },
-        h('h2', { id: 'mv-h', class: 'h2', text: '交給 MV 製作者' }),
+      nextSteps(),
+      h('section', { class: 'card stack', 'aria-labelledby': 'mv-h' },
+        h('h2', { id: 'mv-h', class: 'h2', text: '改用 AI 助理製作' }),
         h('div', { class: 'lead', style: 'margin:0', text: '複製下面的提示詞，貼給製作者電腦上的 AI（Claude、Gemini 等）。AI 會用同步金鑰下載照片，並一步步帶著完成 MV。' }),
         keySec,
         h('div', { class: 'prompt-btns' },
@@ -101,8 +137,14 @@ export function renderHandoff(ctx, panel) {
   // 自動更新時只在相關資料改變才重繪，避免收合中的預覽與焦點被重設
   let last = '';
   ctx.on((d, src) => {
+    const total = ctx.data?.stats?.total;
     const sig = [ctx.cfg.sync?.key, ctx.cfg.basic?.name, ctx.id, ctx.canWrite].join('|');
-    if (src === 'refresh' && sig === last) return;
+    if (src === 'refresh' && sig === last) {               // 只有張數變了就只改那行字
+      const n = panel.querySelector('[data-total]');
+      if (n && total !== undefined) n.textContent = String(total);
+      return;
+    }
+
     last = sig;
     draw();
   });

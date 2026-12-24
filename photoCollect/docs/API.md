@@ -163,6 +163,7 @@ site/gdrive.json                     全站影片 Google 雲端硬碟 OAuth 與 
 - 錯誤：`401 unauthorized`、`404 not_found`
 
 ### 5.5 同步（`Authorization: Bearer {sync_key}`）
+- 連結碼＝`{sync_url}#k={sync_key}`（一段文字，貼進 MV Studio；`#` 後面不會送到伺服器）。`manifest.event` 自 1.11.0 起另含 `upload_url`、`is_open`、`closes_at`、`delete_at`。
 - `GET /api/sync/{id}/manifest?cursor=` → 
   ```json
   {"event":{"id","name","date","location","organizer"},

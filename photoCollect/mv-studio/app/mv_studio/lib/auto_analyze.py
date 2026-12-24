@@ -295,6 +295,27 @@ def analyze_photos_batch(
         ctx.log("📝 寫入分析結果至 catalog…")
 
     updated = 0
+    photos_lib.CATALOG_LOCK.acquire()
+    try:
+        updated = _write_results(catalog_path, results, model_name)
+    finally:
+        photos_lib.CATALOG_LOCK.release()
+
+    ctx.progress(len(pending), len(pending), "完成")
+    ctx.log(f"\n🎉 分析完成！成功 {updated} 張，失敗 {len(errors)} 張。")
+    if errors:
+        ctx.log(f"   失敗檔案：{', '.join(errors[:10])}")
+
+    ctx.set_result({
+        "analyzed": updated,
+        "failed": len(errors),
+        "total_pending": len(pending),
+    })
+
+
+def _write_results(catalog_path, results, model_name) -> int:
+    from lib.photos import load_catalog, save_catalog, normalize_protagonists
+    updated = 0
     catalog = load_catalog(catalog_path)  # 重新讀取以避免並發問題
     photo_index = {p["filename"]: p for p in catalog["photos"]}
 
@@ -318,14 +339,4 @@ def analyze_photos_batch(
         updated += 1
 
     save_catalog(catalog_path, catalog)
-
-    ctx.progress(len(pending), len(pending), "完成")
-    ctx.log(f"\n🎉 分析完成！成功 {updated} 張，失敗 {len(errors)} 張。")
-    if errors:
-        ctx.log(f"   失敗檔案：{', '.join(errors[:10])}")
-
-    ctx.set_result({
-        "analyzed": updated,
-        "failed": len(errors),
-        "total_pending": len(pending),
-    })
+    return updated

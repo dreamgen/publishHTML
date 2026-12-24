@@ -1035,6 +1035,7 @@ def _match_theme_by_exif_time(exif_time_str: str | None, schedule_slots: list[di
     return None
 
 
+@photos_lib.catalog_locked
 def handle_uploaded_photos(
     project_id: str,
     proj: dict,

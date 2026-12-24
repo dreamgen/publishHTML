@@ -9,6 +9,9 @@ lib/photos.py
 
 import re
 import json
+import os
+import threading
+import functools
 import hashlib
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
@@ -191,6 +194,17 @@ def normalize_protagonists(raw) -> list[str]:
     return out
 
 
+CATALOG_LOCK = threading.RLock()   # 背景下載與網頁編輯會同時改照片清單：讀→改→寫要在同一把鎖內
+
+
+def catalog_locked(fn):
+    @functools.wraps(fn)
+    def run(*a, **k):
+        with CATALOG_LOCK:
+            return fn(*a, **k)
+    return run
+
+
 def load_catalog(catalog_path: Path) -> dict:
     if catalog_path.exists():
         return json.loads(catalog_path.read_text(encoding="utf-8"))
@@ -200,7 +214,15 @@ def load_catalog(catalog_path: Path) -> dict:
 def save_catalog(catalog_path: Path, catalog: dict):
     catalog["last_updated"] = _now_tw()
     catalog["total_photos"] = len(catalog["photos"])
-    catalog_path.write_text(json.dumps(catalog, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp = catalog_path.with_name(catalog_path.name + ".tmp")   # 先寫暫存再換上，其他執行緒不會讀到寫一半的檔案
+    tmp.write_text(json.dumps(catalog, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, catalog_path)
+
+
+def paths_by_name(catalog_path: Path) -> dict:
+    """{檔名: 實際路徑}：照片可以來自多個資料夾，輸出影片時依這份表找檔案。"""
+    return {p["filename"]: p["abs_path"] for p in load_catalog(catalog_path)["photos"]
+            if p.get("abs_path") and Path(p["abs_path"]).exists()}
 
 
 def catalog_filenames(catalog: dict) -> set:
@@ -217,14 +239,18 @@ def scan_new_photos(photos_dir: Path, catalog_path: Path, batch_id: int) -> dict
     if not photos_dir.exists():
         raise FileNotFoundError(f"照片目錄不存在：{photos_dir}")
 
-    catalog = load_catalog(catalog_path)
-    known = catalog_filenames(catalog)
-    added = []
+    known = catalog_filenames(load_catalog(catalog_path))
+    found, same_name = [], []
+    paths = {p["filename"]: p.get("abs_path") for p in load_catalog(catalog_path)["photos"]}
 
     for f in sorted(photos_dir.iterdir()):
         if not f.is_file():   # 子資料夾（例如雲端同步移入的 _excluded/）不掃描
             continue
-        if f.name in SKIP_FILENAMES or f.name in known:
+        if f.name in SKIP_FILENAMES:
+            continue
+        if f.name in known:
+            if paths.get(f.name) and paths[f.name] != str(f.resolve()) and f.suffix.lower() in PHOTO_EXTS:
+                same_name.append(f.name)      # 別的資料夾已經有同名照片：不覆蓋，回報給使用者
             continue
         if f.suffix.lower() not in PHOTO_EXTS:
             continue
@@ -255,11 +281,17 @@ def scan_new_photos(photos_dir: Path, catalog_path: Path, batch_id: int) -> dict
             "auto_tagged": False,
             "orient_v": ORIENT_VERSION,
         }
-        catalog["photos"].append(entry)
-        added.append(entry["filename"])
+        found.append(entry)
 
-    save_catalog(catalog_path, catalog)
+    with CATALOG_LOCK:
+        catalog = load_catalog(catalog_path)
+        known = catalog_filenames(catalog)
+        new = [e for e in found if e["filename"] not in known]
+        catalog["photos"].extend(new)
+        added = [e["filename"] for e in new]
+        save_catalog(catalog_path, catalog)
     return {
+        "same_name": same_name,
         "batch_id": batch_id,
         "added_pending": len(added),
         "added_filenames": added,
@@ -272,6 +304,7 @@ def next_batch_id(catalog: dict) -> int:
     return (max(ids) + 1) if ids else 1
 
 
+@catalog_locked
 def update_photo(catalog_path: Path, filename: str, fields: dict, valid_themes: list, tag_schema: dict = None) -> dict:
     catalog = load_catalog(catalog_path)
     idx = catalog_index_by_filename(catalog)
@@ -325,6 +358,7 @@ def update_photo(catalog_path: Path, filename: str, fields: dict, valid_themes: 
     return entry
 
 
+@catalog_locked
 def auto_detect_focus_batch(catalog_path: Path, photos_dir: Path, overwrite: bool = False) -> dict:
     """
     對 catalog 中所有照片批次執行人臉/主體視覺重心座標 (focus_x, focus_y) 偵測。
@@ -421,6 +455,7 @@ def _fix_focus_in_place(d: dict, orientation: int):
     d["focus_y"] = round(max(0.05, min(0.95, fy)), 3)
 
 
+@catalog_locked
 def migrate_orientation(catalog_path: Path, photos_dir: Path) -> dict:
     """
     一次性遷移：舊版的 dims 與焦點座標是在「未依 EXIF 轉正」的畫面上記錄的。

@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -28,6 +29,7 @@ from . import store, photos as photos_lib
 USER_AGENT = "MVStudio-mvctl/1.0"   # 部分 CDN 會擋掉預設的 Python-urllib 識別字串
 RETRIES = 3
 TIMEOUT = 40
+VIDEO_EXTS = {".mp4", ".mov", ".webm", ".3gp", ".m4v"}
 _SYNC_URL_RE = re.compile(r"^(https?://[^/\s]+)/api/sync/(ev_[A-Za-z0-9_-]{12})$")
 
 
@@ -60,6 +62,35 @@ def parse_sync_url(raw: str) -> tuple[str, str]:
     if not m:
         raise SyncError("同步網址格式不正確，應為 https://<主機>/api/sync/ev_xxxxxxxxxxxx（請從雲端管理頁整段複製）")
     return s, m.group(2)
+
+
+CODE_HELP = "請到活動管理頁的「MV 交件」，按「複製連結碼」後整段貼上"
+
+
+def parse_link_code(raw: str) -> tuple[str, str, str]:
+    """
+    解析連結碼 https://<主機>/api/sync/ev_xxx#k=<金鑰>，回傳 (sync_url, event_id, key)。
+    也接受舊的兩段式（網址與金鑰一起貼上），或直接貼整份製作提示詞。
+    """
+    s = str(raw or "").strip()
+    if not s:
+        raise SyncError(f"還沒貼上連結碼。{CODE_HELP}")
+    m = re.search(r"https?://[^/\s\"'<>]+/api/sync/ev_[A-Za-z0-9_-]{12}", s)
+    if not m:
+        if re.search(r"/admin#|/u/|[?&#]e=ev_", s):
+            raise SyncError(f"這是管理連結或上傳連結，不是連結碼。{CODE_HELP}")
+        raise SyncError(f"看不懂這段連結碼。{CODE_HELP}")
+    url, event_id = parse_sync_url(m[0])
+    host = urllib.parse.urlsplit(url)
+    if host.scheme != "https" and host.hostname not in ("localhost", "127.0.0.1"):
+        raise SyncError("連結碼的網址要以 https:// 開頭")
+    rest = s[m.end():]
+    k = re.search(r"#k=([A-Za-z0-9_-]{20,64})(?![A-Za-z0-9_-])", rest) \
+        or re.search(r"(?:同步金鑰|金鑰|key)\s*[：:=]?\s*([A-Za-z0-9_-]{20,64})(?![A-Za-z0-9_-])", rest, re.I) \
+        or re.match(r"[\s,，]+([A-Za-z0-9_-]{20,64})\s*$", rest)
+    if not k:
+        raise SyncError(f"連結碼不完整，少了後半段的金鑰。{CODE_HELP}")
+    return url, event_id, k[1]
 
 
 def _request(url: str, key: str, method: str = "GET", body: dict | None = None,
@@ -224,6 +255,15 @@ def segments_to_schedule_text(segments: list[dict]) -> str:
 # link
 # ───────────────────────────────────────────────────────────────
 
+def _shots(manifest: dict) -> list[dict]:
+    segments = manifest.get("segments") or []
+    return [{
+        **sh, "theme": sh.get("segment", ""), "title": sh.get("segment", ""),
+        "time_range": next((f"{s['start']}-{s['end']}" for s in segments if s["name"] == sh.get("segment")), ""),
+        "target_photos": sh.get("target", 0),
+    } for sh in (manifest.get("shots") or [])]
+
+
 def apply_manifest_to_project(pid: str, proj: dict, manifest: dict) -> dict:
     """把雲端活動資訊寫入專案（event_info、themes）。回傳更新後的專案。"""
     from . import event_prep
@@ -245,11 +285,7 @@ def apply_manifest_to_project(pid: str, proj: dict, manifest: dict) -> dict:
     } for s in plain]
     ev["expected_groups"] = list(manifest.get("groups") or [])
     # 保留雲端欄位（segment/target/source），同時補上本地既有格式（theme/title/target_photos）以相容舊畫面
-    ev["shot_checklist"] = [{
-        **sh, "theme": sh.get("segment", ""), "title": sh.get("segment", ""),
-        "time_range": next((f"{s['start']}-{s['end']}" for s in segments if s["name"] == sh.get("segment")), ""),
-        "target_photos": sh.get("target", 0),
-    } for sh in (manifest.get("shots") or [])]
+    ev["shot_checklist"] = _shots(manifest)
 
     patch = {"event_info": ev}
     if not proj.get("themes") and segments:
@@ -261,26 +297,56 @@ def apply_manifest_to_project(pid: str, proj: dict, manifest: dict) -> dict:
     return store.update_project(pid, patch)
 
 
-def link(pid: str, raw_url: str, key: str) -> dict:
-    """驗證並保存雲端連結，把活動資訊寫入專案。回傳 {proj, manifest_first, cards_error}。"""
-    url, event_id = parse_sync_url(raw_url)
-    key = (key or "").strip()
-    if not key:
-        raise SyncError("缺少同步金鑰（--key）")
+def is_own_dir(pid: str, d) -> bool:
+    """照片資料夾在專案裡面＝MV Studio 自己的；在外面＝使用者的，不往裡面放檔案。"""
+    try:
+        Path(d).resolve().relative_to(store.project_dir(pid).resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def cloud_dir(pid: str, proj: dict) -> Path:
+    """雲端照片放哪裡：照片資料夾是使用者自己的，就改放專案內的 photos/，不動到他的資料夾。"""
+    d = proj.get("photos_dir")
+    return Path(d) if d and is_own_dir(pid, d) else store.project_dir(pid) / "photos"
+
+
+def link(pid: str, raw_url: str, key: str = "") -> dict:
+    """驗證並保存雲端連結，把活動資訊寫入專案。raw_url 可以是連結碼，或同步網址（另外給 key）。"""
+    if (key or "").strip():
+        url, event_id = parse_sync_url(raw_url)
+        key = key.strip()
+    else:
+        url, event_id, key = parse_link_code(raw_url)
     cloud = {"url": url, "event_id": event_id, "key": key}
     first = fetch_manifest_page(cloud)           # 401 會在這裡丟 SyncAuthError
     proj = store.get_project(pid)
-    proj = store.update_project(pid, {"cloud": {**cloud, "linked_at": _now_tw()}})
+    old = proj.get("cloud") or {}
+    keep = {k: old[k] for k in ("last_sync_at", "auto") if k in old} if old.get("event_id") == event_id else {}
+    proj = store.update_project(pid, {"cloud": {**cloud, **keep, **_event_state(first), "linked_at": _now_tw()}})
     proj = apply_manifest_to_project(pid, proj, first)
 
     cards_error = None
-    try:   # 片頭片尾失敗不影響連結
-        from . import event_prep
-        ev = event_prep.ensure_event_info(proj)
-        event_prep.generate_event_cards(Path(proj["photos_dir"]), ev, proj)
-    except Exception as e:
-        cards_error = str(e)
+    if is_own_dir(pid, proj["photos_dir"]):
+        try:   # 片頭片尾失敗不影響連結；使用者自己的資料夾不放檔案進去
+            from . import event_prep
+            ev = event_prep.ensure_event_info(proj)
+            event_prep.generate_event_cards(Path(proj["photos_dir"]), ev, proj)
+        except Exception as e:
+            cards_error = str(e)
     return {"proj": store.get_project(pid), "first": first, "cards_error": cards_error}
+
+
+def unlink(pid: str):
+    """中斷連結：只移除網址與金鑰，已下載的照片和活動資訊都留著。"""
+    store.update_project(pid, {"cloud": None})
+
+
+def _event_state(manifest: dict) -> dict:
+    """收照片的狀態與上傳連結（舊版雲端沒有這些欄位時不寫）。"""
+    ev = manifest.get("event") or {}
+    return {k: ev.get(k) for k in ("upload_url", "closes_at", "is_open", "delete_at") if k in ev}
 
 
 # ───────────────────────────────────────────────────────────────
@@ -385,89 +451,182 @@ def tags_schema(manifest: dict) -> dict | None:
     }
 
 
-def _move_excluded(catalog: dict, excluded: list[str], photos_dir: Path) -> list[str]:
-    """雲端已排除的照片：本地若有，檔案移到 photos_dir/_excluded/，並從 catalog 移除。回傳被移除的檔名。"""
-    ex = set(excluded)
-    removed = []
-    keep = []
-    for p in catalog["photos"]:
-        if p.get("cloud_hash") in ex:
-            src = Path(p.get("abs_path") or (photos_dir / p["filename"]))
-            if src.exists():
-                dst_dir = photos_dir / "_excluded"
-                dst_dir.mkdir(parents=True, exist_ok=True)
-                dst = dst_dir / src.name
-                if dst.exists():
-                    dst = dst_dir / f"{src.stem}_{int(time.time())}{src.suffix}"
-                shutil.move(str(src), str(dst))
-            removed.append(p["filename"])
-        else:
+def _move_out(path: Path, photos_dir: Path):
+    if not path.exists():
+        return
+    dst_dir = photos_dir / "_excluded"
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    dst = dst_dir / path.name
+    if dst.exists():
+        dst = dst_dir / f"{path.stem}_{int(time.time())}{path.suffix}"
+    shutil.move(str(path), str(dst))
+
+
+def _is_video(ph: dict) -> bool:
+    return ph.get("media") == "video" or f".{(ph.get('ext') or '').lower()}" in VIDEO_EXTS
+
+
+def _commit(pid: str, new: list[dict], patches: dict, excluded: set, photos_dir: Path) -> list[str]:
+    """把這一批結果併進最新的照片清單（下載期間使用者可能改過清單，不能整份蓋掉）。回傳被移除的檔名。"""
+    path, removed = store.catalog_file(pid), []
+    with photos_lib.CATALOG_LOCK:
+        catalog = photos_lib.load_catalog(path)
+        keep, have = [], set()
+        for p in catalog["photos"]:
+            h = p.get("cloud_hash")
+            if h and h in excluded:
+                _move_out(Path(p.get("abs_path") or (photos_dir / p["filename"])), photos_dir)
+                removed.append(p["filename"])
+                continue
+            if h and Path(p["filename"]).suffix.lower() in VIDEO_EXTS:
+                continue                    # 舊版把影片當成照片登記：移出照片清單，改由影片清單管理
+            if h and h in patches:
+                hint, groups, extras = patches[h]
+                p["theme_hint"], p["cloud_groups"] = hint, groups
+                if not p.get("analyzed"):
+                    p["protagonists"] = list(groups)
+                p.update(extras)            # 上傳者改了備註、主辦者改了 MV 優先、票數變動都隨雲端更新
+            if h:
+                have.add(h)
             keep.append(p)
-    catalog["photos"] = keep
+        catalog["photos"] = keep + [e for e in new if e["cloud_hash"] not in have]
+        photos_lib.save_catalog(path, catalog)
     return removed
 
 
-def sync_once(pid: str, log=print) -> dict:
+def _sync_videos(pid: str, got: dict, excluded: set, photos_dir: Path) -> list[str]:
+    """下載好的影片登記到影片清單（整理素材 → 影片）。got：{檔名: 雲端資料}。"""
+    from . import videos as videos_lib
+    path, removed = store.project_dir(pid) / "clip_catalog.json", []
+    if got:
+        videos_lib.scan_videos(photos_dir, path)
+    if not path.exists():
+        return removed
+    with videos_lib._lock:
+        data = videos_lib.load_catalog(path)
+        keep, dirty = [], False
+        for v in data["videos"]:
+            ph = got.get(v["filename"])
+            if ph and not v.get("cloud_hash"):
+                v.update(cloud_hash=ph["hash"], source="cloud", uploader=ph.get("uploader") or "", theme_hint=ph.get("_hint"))
+                v["exif_time"] = ph.get("exif_time") or v.get("exif_time")
+                v["protagonists"] = v.get("protagonists") or photos_lib.normalize_protagonists(ph.get("groups"))
+                dirty = True
+            if v.get("cloud_hash") in excluded and not v.get("missing"):
+                _move_out(Path(v["abs_path"]), photos_dir)
+                removed.append(v["filename"])
+                dirty = True
+                if not any(c.get("source") == v["filename"] for c in data.get("clips") or []):
+                    continue
+                v["missing"] = True         # 已經挑過片段：留著紀錄，讓使用者自己換掉
+            keep.append(v)
+        if dirty:
+            data["videos"] = keep
+            videos_lib.save_catalog(path, data)
+    return removed
+
+
+_sync_guard = threading.Lock()
+_syncing = set()
+
+
+def sync_once(pid: str, log=print, progress=None, cancelled=lambda: False) -> dict:
     """執行一次同步。回傳統計 dict（added/skipped/excluded/failed/by_segment/by_group）。"""
+    with _sync_guard:
+        if pid in _syncing:
+            raise SyncError("正在下載照片，請稍候")
+        _syncing.add(pid)
+    try:
+        return _sync_once(pid, log, progress, cancelled)
+    finally:
+        with _sync_guard:
+            _syncing.discard(pid)
+
+
+def _sync_once(pid, log, progress, cancelled) -> dict:
     proj = store.get_project(pid)
     cloud = proj.get("cloud")
     if not cloud:
-        raise SyncError(f"專案 {pid} 尚未連結雲端，請先執行 mvctl link")
+        raise SyncError(f"專案 {pid} 尚未連結雲端活動")
     manifest = fetch_manifest(cloud)
     segments = manifest.get("segments") or []
-
-    photos_dir = Path(proj.get("photos_dir") or (store.project_dir(pid) / "photos"))
+    photos_dir = cloud_dir(pid, proj)
     photos_dir.mkdir(parents=True, exist_ok=True)
-    cat_path = store.catalog_file(pid)
-    catalog = photos_lib.load_catalog(cat_path)
-    by_hash = {p["cloud_hash"]: p for p in catalog["photos"] if p.get("cloud_hash")}
+    catalog = photos_lib.load_catalog(store.catalog_file(pid))
+    known = {p["cloud_hash"] for p in catalog["photos"] if p.get("cloud_hash")}
     batch_id = photos_lib.next_batch_id(catalog)
 
-    added = skipped = failed = 0
-    ex_set = set(manifest["excluded"])
-    todo = [ph for ph in manifest["photos"] if ph.get("hash") and ph["hash"] not in ex_set]
-    for i, ph in enumerate(todo, 1):
+    excluded = set(manifest["excluded"])
+    todo = [ph for ph in manifest["photos"] if ph.get("hash") and ph["hash"] not in excluded]
+    patches, new, videos, video_new = {}, [], {}, 0
+    added = failed = 0
+    fresh = []
+    for ph in todo:
         hint = segment_of(ph, segments, manifest.get("rotations"))
-        have = by_hash.get(ph["hash"])
-        if have:
-            have["theme_hint"] = hint   # 主辦者可能改了環節時間，提示隨雲端更新
-            have["cloud_groups"] = photos_lib.normalize_protagonists(ph.get("groups"))
-            if not have.get("analyzed"):
-                have["protagonists"] = list(have["cloud_groups"])
-            have.update(_cloud_extras(ph))   # 上傳者改了備註、主辦者改了 MV 優先、票數變動都隨雲端更新
-            skipped += 1
-            continue
+        ph["_hint"] = hint
+        if ph["hash"] in known and not _is_video(ph):
+            patches[ph["hash"]] = (hint, photos_lib.normalize_protagonists(ph.get("groups")), _cloud_extras(ph))
+        else:
+            fresh.append(ph)
+    removed = _commit(pid, [], patches, excluded, photos_dir)
+    skipped = len(patches)
+    need = []
+    for ph in fresh:      # 影片每次都會走到這裡：檔案還在就不用再下載
         dest = photos_dir / local_filename(ph)
+        ok_size = dest.exists() and (not int(ph.get("size") or 0) or dest.stat().st_size == int(ph["size"]))
+        if _is_video(ph) and ok_size:
+            videos[dest.name] = ph
+            skipped += 1
+        else:
+            need.append((ph, dest, ok_size))
+    for i, (ph, dest, ok_size) in enumerate(need, 1):
+        if cancelled():
+            break
+        if progress:
+            progress(i - 1, len(need))
         try:
-            expect = int(ph.get("size") or 0)
-            if not (dest.exists() and (not expect or dest.stat().st_size == expect)):
-                _download(cloud, ph, dest)       # 檔案不存在或大小不符就（重新）下載
-            entry = _build_entry(ph, dest, hint, batch_id)
+            if not ok_size:
+                _download(cloud, ph, dest)
+            if _is_video(ph):
+                videos[dest.name] = ph
+                video_new += 1
+            else:
+                new.append(_build_entry(ph, dest, ph["_hint"], batch_id))
         except SyncAuthError:
+            _commit(pid, new, {}, set(), photos_dir)
             raise
         except Exception as e:
             failed += 1
             log(f"   ⚠️ 下載失敗 {ph['hash'][:10]}：{e}")
             continue
-        catalog["photos"].append(entry)
-        by_hash[ph["hash"]] = entry
         added += 1
-        if added % 20 == 0:   # 定期存檔，Ctrl+C 中斷也不會丟進度
-            photos_lib.save_catalog(cat_path, catalog)
-            log(f"   … 已下載 {added} 張（{i}/{len(todo)}）")
+        if len(new) >= 10:       # 定期存檔，中斷也不會丟進度
+            _commit(pid, new, {}, set(), photos_dir)
+            new = []
+        if added % 20 == 0:
+            log(f"   … 已下載 {added} 張（{i}/{len(need)}）")
+    if new:
+        _commit(pid, new, {}, set(), photos_dir)
+    if progress:
+        progress(len(need), len(need))
+    try:
+        removed += _sync_videos(pid, videos, excluded, photos_dir)
+    except Exception as e:
+        log(f"   ⚠️ 影片登記失敗：{e}")
 
-    removed = _move_excluded(catalog, manifest["excluded"], photos_dir)
-    photos_lib.save_catalog(cat_path, catalog)
-
-    cloud_new = {**cloud, "last_sync_at": _now_tw()}
-    patch = {"cloud": cloud_new}
+    now = store.get_project(pid)
+    if not now.get("cloud") or now["cloud"].get("event_id") != cloud["event_id"]:
+        raise SyncError("下載途中已中斷連結")
+    patch = {"cloud": {**now["cloud"], **_event_state(manifest), "last_sync_at": _now_tw(), "failed": failed,
+                       "total": len(todo), "auto_error": None}}
     schema = tags_schema(manifest)
     if schema is not None:
         patch["cloud_tags_schema"] = schema   # 照片分配的「依比例選片」用
+    patch["event_info"] = {**(now.get("event_info") or {}), "shot_checklist": _shots(manifest)}
     store.update_project(pid, patch)
 
     by_segment, by_group, by_tag = {}, {}, {}
-    for p in catalog["photos"]:
+    for p in photos_lib.load_catalog(store.catalog_file(pid))["photos"]:
         if p.get("source") != "cloud":
             continue
         by_segment[p.get("theme_hint") or "未分類"] = by_segment.get(p.get("theme_hint") or "未分類", 0) + 1
@@ -477,9 +636,118 @@ def sync_once(pid: str, log=print) -> dict:
             d = by_tag.setdefault(dim, {})
             for v in vals:
                 d[v] = d.get(v, 0) + 1
-    return {"added": added, "skipped": skipped, "excluded": len(removed), "failed": failed,
+    return {"added": added, "videos": video_new, "skipped": skipped, "excluded": len(removed), "failed": failed,
             "by_segment": by_segment, "by_group": by_group, "by_tag": by_tag, "batch_id": batch_id if added else None,
-            "cloud_total": len(todo)}
+            "cloud_total": len(todo), "cancelled": bool(cancelled())}
+
+
+# ───────────────────────────────────────────────────────────────
+# 網頁：背景下載、每 5 分鐘自動檢查、收集進度
+# ───────────────────────────────────────────────────────────────
+
+AUTO_EVERY = 300          # 秒
+AUTO_GRACE = 2 * 86400    # 截止後再檢查兩天（補傳、主辦者排除照片）就停
+
+
+def start_sync(pid: str) -> bool:
+    from . import jobs
+
+    def run(ctx):
+        ctx.progress(0, 0, "查詢新照片")
+        res = sync_once(pid, log=ctx.log, progress=lambda a, b: ctx.progress(a, b, "下載照片"), cancelled=ctx.is_cancelled)
+        ctx.set_result({k: res[k] for k in ("added", "videos", "excluded", "failed", "cloud_total", "cancelled")})
+    return jobs.start_job(store.job_file(pid, "cloud_sync"), run)
+
+
+def _iso_ts(s) -> float | None:
+    try:
+        return datetime.fromisoformat(str(s).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def auto_due(cloud: dict, now: float) -> bool:
+    """現在該不該自動檢查這場活動。"""
+    if not cloud or not cloud.get("auto") or cloud.get("auto_error"):
+        return False
+    end = _iso_ts(cloud.get("closes_at"))
+    if end is None:      # 沒有截止時間：連結後 30 天為限
+        end = (_iso_ts(cloud.get("linked_at")) or 0) + 30 * 86400
+    last = _iso_ts(cloud.get("last_sync_at")) or 0
+    return now < end + AUTO_GRACE and now - last >= AUTO_EVERY
+
+
+def auto_tick(tried: dict):
+    """每分鐘呼叫一次。tried：{專案: 上次嘗試時間}，連不上網時也不會一直重試。"""
+    now = time.time()
+    for entry in store.load_index().get("projects", []):
+        pid = entry["id"]
+        if entry.get("archived") or now - tried.get(pid, 0) < AUTO_EVERY:
+            continue
+        try:
+            cloud = store.get_project(pid).get("cloud")
+            if not auto_due(cloud, now):
+                continue
+            tried[pid] = now
+            sync_once(pid, log=lambda *_: None)
+        except SyncAuthError as e:      # 金鑰被重發：停下來，等使用者重新連結
+            store.update_project(pid, {"cloud": {**store.get_project(pid)["cloud"], "auto_error": str(e)}})
+        except Exception:
+            continue
+
+
+def start_auto_thread():
+    def loop():
+        tried = {}
+        while True:
+            time.sleep(60)
+            try:
+                auto_tick(tried)
+            except Exception:
+                pass
+    threading.Thread(target=loop, daemon=True, name="cloud-auto-sync").start()
+
+
+def progress_view(pid: str, proj: dict) -> dict:
+    """「活動照片收集進度」：每個環節收了幾張、MV 需要幾張。"""
+    from . import jobs
+    c = proj.get("cloud")
+    if not c:
+        return {"linked": False}
+    ev = proj.get("event_info") or {}
+    got, unsorted_n, total = {}, 0, 0
+    for p in photos_lib.load_catalog(store.catalog_file(pid))["photos"]:
+        if p.get("source") != "cloud":
+            continue
+        total += 1
+        t = p.get("theme") or p.get("theme_hint")
+        if t:
+            got[t] = got.get(t, 0) + 1
+        else:
+            unsorted_n += 1
+    plan = {}
+    f = store.content_plan_file(pid)
+    if f.exists():
+        try:
+            plan = {k: int(v.get("photos_needed") or 0) for k, v in (json.loads(f.read_text(encoding="utf-8")).get("theme_requirements") or {}).items()}
+        except (ValueError, AttributeError):
+            plan = {}
+    shots = {s.get("segment"): int(s.get("target") or 0) for s in ev.get("shot_checklist") or [] if s.get("segment")}
+    names = [t["name"] for t in proj.get("themes") or []]
+    names += [n for n in list(shots) + list(got) if n not in names]
+    rows = [{"name": n, "got": got.get(n, 0), "need": plan.get(n, 0) if plan else shots.get(n, 0)} for n in dict.fromkeys(names)]
+    job = jobs.read_status(store.job_file(pid, "cloud_sync"))
+    if job["status"] == "running" and not jobs.is_running(store.job_file(pid, "cloud_sync")):
+        job["status"] = "idle"           # 上次下載到一半程式就關了
+    parts = urllib.parse.urlsplit(c["url"])
+    return {
+        "linked": True, "event_name": ev.get("event_name") or "", "event_date": ev.get("event_date") or "",
+        "total": total, "cloud_total": c.get("total"), "unsorted": unsorted_n, "failed": c.get("failed") or 0,
+        "last_sync_at": c.get("last_sync_at"), "auto": bool(c.get("auto")), "auto_error": c.get("auto_error"),
+        "upload_url": c.get("upload_url") or "", "closes_at": c.get("closes_at"), "is_open": c.get("is_open"), "delete_at": c.get("delete_at"),
+        "site": f"{parts.scheme}://{parts.netloc}/", "need_from": "plan" if plan else "shots", "rows": rows,
+        "job": {k: job.get(k) for k in ("status", "progress", "error", "result")},
+    }
 
 
 # ───────────────────────────────────────────────────────────────
@@ -490,7 +758,7 @@ def push_requirements(pid: str) -> dict:
     proj = store.get_project(pid)
     cloud = proj.get("cloud")
     if not cloud:
-        raise SyncError(f"專案 {pid} 尚未連結雲端，請先執行 mvctl link")
+        raise SyncError(f"專案 {pid} 尚未連結雲端，請先連結活動")
     plan_path = store.content_plan_file(pid)
     if not plan_path.exists():
         raise SyncError("尚未建立 content_plan，請先執行 mvctl plan")

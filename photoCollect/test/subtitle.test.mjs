@@ -45,6 +45,9 @@ export async function subtitleTests() {
   eq(S.wordTimes(S.moveWord(S.moveWord(w, 14, 3, 0.5, true), 14, 1, 0.4, true), 14).map((x) => +x.toFixed(2)), [10, 11.4, 12, 13.5, 14], '調過長度的字，之後調別的字不會跟著變');
   eq(S.wordTimes(S.moveWord(w2, 14, 4, -0.4), 14), [10, 11.5, 13, 13.3, 13.6], '最後一個字縮短：句尾先唱完');
   eq([S.moveWord(w, 14, 1, -9).words[1], S.moveWord(w, 14, 3, 9).words[3], S.moveWord(w, 14, 0, 1).words], [10.05, 13.95, undefined], '每個字至少 0.05 秒，第一個字的開始就是句首');
+  eq(S.wordTimes(S.pinWord(w, 14, 2, 13), 14), [10, 11.5, 13, 13.5, 14], '校準：指定某個字的開始，其餘重新平均');
+  eq(S.pinWord({ ...w, words: { 1: 12, 3: 12.5 } }, 14, 2, 13).words, { 1: 12, 2: 13 }, '校準：以這次為準，順序衝突的舊設定清掉');
+  eq([S.pinWord(w, 14, 2, 9).words, S.pinWord(w, 14, 2, 14).words, S.pinWord(w, 14, 0, 11).words], [undefined, undefined, undefined], '校準：播放位置不在這一句就不改');
   eq(S.wordTimes(w2, 12.5), [10, 10.625, 11.25, 11.875, 12.5], '句子變短、設定超出範圍時改回平均');
   eq(S.shiftAll([w2], 1)[0].words, { 2: 14 }, '整體延後時逐字一起移動');
   eq([S.setText(w2, '一二三五').words, S.setText(w2, '一二三').words], [{ 2: 13 }, undefined], '改錯字保留逐字，字數變了才清掉');

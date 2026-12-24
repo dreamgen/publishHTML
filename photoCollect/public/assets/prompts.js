@@ -57,6 +57,9 @@ export function installPrompt({ downloadUrl }) {
 過程中請用繁體中文、白話說明，我不熟指令。`;
 }
 
+/** 連結碼：同步網址＋金鑰合成一段。金鑰放在 # 後面，就算被當成網址打開也不會送到伺服器 */
+export const linkCode = (syncUrl, key) => `${syncUrl}#k=${key}`;
+
 /** B：製作提示詞。含同步金鑰，請勿公開貼上 */
 export function makePrompt({ name: rawName, syncUrl, key, downloadUrl = '' }) {
   const name = oneLine(rawName);

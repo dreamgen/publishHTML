@@ -17,6 +17,7 @@ lib/subtitle.py
 """
 
 import importlib.util
+import hashlib
 import json
 import os
 import re
@@ -32,7 +33,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from lib import jobs as jobs_lib
-from lib import portable, store
+from lib import portable, song_order, store
 from lib.fs_browser import AUDIO_EXTS, VIDEO_EXTS
 from lib.lyrics import format_srt_timestamp
 
@@ -242,7 +243,10 @@ def normalize(lines, duration=0) -> list[dict]:
             ch = [[round(float(a), 3), round(float(b), 3)] for a, b in ch]
             if len(ch) != len(tokens(text)):
                 ch = None
-        out.append(line(text, s, e, ch, x.get("low")))
+        l = line(text, s, e, ch, x.get("low"))
+        if isinstance(x.get("grp"), int) and x.get("sec"):
+            l.update(grp=x["grp"], sec=str(x["sec"])[:30], auto=bool(x.get("auto")))
+        out.append(l)
     return _finish(out, duration)
 
 
@@ -824,14 +828,32 @@ def list_all() -> list[dict]:
         for f in store.PROJECTS_DIR.glob("sub_*/subtitle.json"):
             try:
                 d = json.loads(f.read_text(encoding="utf-8"))
+                if d.get("internal"):        # MV 專案內部使用，首頁只列 MV 本身
+                    continue
             except (OSError, ValueError):
                 continue
             if not d.get("archived"):
-                out.append({k: d.get(k) for k in ("id", "name", "updated_at", "has_video", "duration")} | {"count": len(d.get("lines") or []), "burned": any(o["kind"] == "video" for o in d.get("outputs") or [])})
+                st = jobs_lib.read_status(f.parent / "jobs" / "align.json") if (f.parent / "jobs" / "align.json").exists() else {}
+                running = st.get("status") == "running" and jobs_lib.is_running(f.parent / "jobs" / "align.json")
+                pr = st.get("progress") or {}
+                out.append({k: d.get(k) for k in ("id", "name", "updated_at", "has_video", "duration")} | {
+                    "count": len(d.get("lines") or []), "low": sum(1 for l in d.get("lines") or [] if l.get("low")),
+                    "outputs": len(d.get("outputs") or []), "burned": any(o["kind"] == "video" for o in d.get("outputs") or []),
+                    "aligning": running, "pct": round(100 * (pr.get("done") or 0) / (pr.get("total") or 100)) if running else None})
     return sorted(out, key=lambda x: x["updated_at"] or "", reverse=True)
 
 
-def create(media, lyrics_text="", sub_file="") -> dict:
+def clean_order(text, order):
+    """唱的順序：None＝讓電腦判斷；否則是段落編號的清單。"""
+    if order is None:
+        return None
+    n = len(song_order.split_parts(text)[0])
+    if not isinstance(order, list) or not order or len(order) > 200 or not all(isinstance(x, int) and 0 <= x < n for x in order):
+        raise ValueError("唱的順序和歌詞對不上，請重新排一次")
+    return order
+
+
+def create(media, lyrics_text="", sub_file="", order=None) -> dict:
     p = Path(str(media or "").strip()).expanduser()
     if not str(media or "").strip() or not p.is_file():
         raise ValueError("找不到影片或歌曲檔，請重新選擇")
@@ -849,10 +871,11 @@ def create(media, lyrics_text="", sub_file="") -> dict:
         raise ValueError("請貼上歌詞，一行一句")
     elif not info["has_audio"]:
         raise ValueError("這支影片沒有聲音，無法自動對時。請改用已經有時間的字幕檔。")
+    order = None if sub_file else clean_order(lyrics_text, order)
     sid = f"sub_{uuid.uuid4().hex[:10]}"
     folder(sid).mkdir(parents=True)
     now = store._now_tw()
-    return _write({"id": sid, "name": p.stem, "media": str(p.resolve()), "lyrics": lyrics, "lines": lines, "style": dict(STYLE_DEFAULT),
+    return _write({"id": sid, "name": p.stem, "media": str(p.resolve()), "lyrics": lyrics, "lyrics_text": "" if sub_file else _clean(lyrics_text), "order": order, "lines": lines, "style": dict(STYLE_DEFAULT),
                    "source": "file" if sub_file else "lyrics", "outputs": [], "created_at": now, "updated_at": now,
                    **{k: info.get(k) for k in ("duration", "has_audio", "has_video", "width", "height", "hdr")}})
 
@@ -892,11 +915,124 @@ def do_align(sid, model, ctx, python=sys.executable) -> dict:
         lf.write_text("\n".join(d["lyrics"]), encoding="utf-8")
         transcribe(media, lf, model, raw, ctx, python)
     ctx.progress(100, 100, "對上每一句歌詞")
-    lines = align(d["lyrics"], json.loads(raw.read_text(encoding="utf-8")), d.get("duration") or 0)
-    low = sum(1 for l in lines if l["low"])
+    raw = json.loads(raw.read_text(encoding="utf-8"))
+    seq = sung_lines(d, raw)
+    lines = align([x["text"] for x in seq], raw, d.get("duration") or 0)
+    for l, x in zip(lines, seq):
+        l.update(sec=x["sec"], grp=x["grp"], auto=x["auto"])
     update(sid, lines=lines, model=model)
-    ctx.set_result({"count": len(lines), "low": low})
-    return {"count": len(lines), "low": low}
+    res = {"count": len(lines), "low": sum(1 for l in lines if l["low"]), "added": len({l["grp"] for l in lines if l["auto"]})}
+    ctx.set_result(res)
+    return res
+
+
+def sung_lines(d, raw) -> list[dict]:
+    """照「實際唱的順序」攤開歌詞：使用者排過就照他的；已經把重複的段落都貼出來就照貼的；否則由電腦判斷。"""
+    text = d.get("lyrics_text") or "\n".join(d["lyrics"])
+    parts, pasted = song_order.split_parts(text)
+    if d.get("order"):
+        return song_order.expand(parts, d["order"])
+    if len(pasted) > len(parts):
+        return song_order.expand(parts, pasted)
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    import align_lyrics_dp as dp
+    T = dp.build_chars_from_words(raw.get("segments") or [])
+    return song_order.guess(parts, [x["char"] for x in T], dp.score_match, [(x["start"], x["end"]) for x in T])
+
+
+def _digest(path) -> str:
+    return hashlib.sha1(Path(path).read_bytes()).hexdigest()
+
+
+def for_project(pid, order=None) -> str:
+    """MV 的「對時與檢查」共用同一套畫面：開（或沿用）這個專案的字幕。"""
+    proj = store.get_project(pid)
+    lt = proj.get("lyrics_text_file")
+    text = Path(lt).read_text(encoding="utf-8", errors="replace") if lt and Path(lt).is_file() else ""
+    srt = store.resolved_srt_file(proj)
+    music = proj.get("music_file") or ""
+    if not music or not Path(music).is_file():
+        raise ValueError("請先在「收集素材」選好歌曲")
+    sid = proj.get("from_subtitle")
+    if sid:
+        try:
+            d = load(sid)
+            same_song = Path(d["media"]).is_file() and (Path(d["media"]) == Path(music).resolve() or d["has_video"])
+            touched = srt.is_file() and d.get("synced") != _digest(srt)      # 字幕在別的地方改過：以專案裡的為準
+            new_text = not srt.is_file() and text.strip() and _clean(text) != (d.get("lyrics_text") or "")
+            if same_song and not touched and not new_text:
+                update(sid, project_id=pid)
+                return sid
+        except (FileNotFoundError, ValueError):
+            pass
+    if srt.is_file() and parse_srt(read_text(srt)):
+        d = create(music, sub_file=str(srt))
+    elif text.strip():
+        d = create(music, text, order=order)
+    else:
+        raise ValueError("請先貼上歌詞")
+    update(d["id"], project_id=pid, internal=True, name=proj.get("song_title") or proj["name"],
+           synced=_digest(srt) if srt.is_file() else None)
+    store.update_project(pid, {"from_subtitle": d["id"]})
+    return d["id"]
+
+
+def import_to_project(pid, path) -> int:
+    """把使用者的字幕檔帶進 MV 專案（複製一份，不動原檔）。"""
+    p = Path(str(path or "").strip()).expanduser()
+    if not str(path or "").strip() or not p.is_file():
+        raise ValueError("找不到字幕檔，請重新選擇")
+    lines = parse_subtitle_file(p)
+    if not lines:
+        raise ValueError("這個檔案裡沒有字幕")
+    proj, pdir = store.get_project(pid), store.project_dir(pid)
+    (pdir / "generated.srt").write_text(to_srt(lines), encoding="utf-8")
+    (pdir / "lyrics.txt").write_text("\n".join(l["text"] for l in lines) + "\n", encoding="utf-8")
+    store.update_project(pid, {"srt_file": str(pdir / "generated.srt"), "lyrics_text_file": str(pdir / "lyrics.txt"), "from_subtitle": "",
+                               "status": {**proj.get("status", {}), "lyrics_aligned": True}})
+    return len(lines)
+
+
+def to_project(sid) -> str:
+    """把檢查好的字幕放回它的 MV 專案。原本的字幕檔若是使用者自己的檔案，不覆蓋。"""
+    d = load(sid)
+    if not d["lines"]:
+        raise ValueError("還沒有字幕，請先完成對時")
+    try:
+        proj = store.get_project(d.get("project_id") or "")
+    except FileNotFoundError:
+        raise ValueError("找不到這份字幕所屬的 MV 專案")
+    pdir = store.project_dir(proj["id"])
+    (pdir / "generated.srt").write_text(to_srt(d["lines"]), encoding="utf-8")
+    update(sid, synced=_digest(pdir / "generated.srt"))
+    store.update_project(proj["id"], {"srt_file": str(pdir / "generated.srt"), "status": {**proj.get("status", {}), "lyrics_aligned": True}})
+    return proj["id"]
+
+
+def to_mv(sid) -> str:
+    """用這份字幕開一個 MV 專案：歌曲、字幕、歌詞直接帶過去。"""
+    d = load(sid)
+    if not d["lines"]:
+        raise ValueError("還沒有字幕，請先完成對時")
+    media = Path(d["media"])
+    if not media.is_file():
+        raise ValueError("找不到原本的影片或歌曲，可能被移動或改名了")
+    music = media
+    if media.suffix.lower() not in AUDIO_EXTS:
+        music = audio_proxy(sid)
+    proj = store.create_project(d["name"], d["name"])
+    pdir = store.project_dir(proj["id"])
+    if music != media:                       # 影片：抽出聲音放進專案，不依賴原影片
+        shutil.copyfile(music, pdir / f"{media.stem}.m4a")
+        music = pdir / f"{media.stem}.m4a"
+    (pdir / "lyrics.txt").write_text("\n".join(l["text"] for l in d["lines"]) + "\n", encoding="utf-8")
+    srt = pdir / "generated.srt"
+    srt.write_text(to_srt(d["lines"]), encoding="utf-8")
+    store.update_project(proj["id"], {"music_file": str(music), "srt_file": str(srt), "lyrics_text_file": str(pdir / "lyrics.txt"), "from_subtitle": sid,
+                                      "status": {**proj.get("status", {}), "lyrics_aligned": True}})
+    update(sid, project_id=proj["id"], synced=_digest(srt))
+    return proj["id"]
 
 
 def unique_path(p: Path) -> Path:

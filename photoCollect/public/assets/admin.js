@@ -252,7 +252,7 @@ $('open-toggle').addEventListener('click', async () => {
 // ---------- 工具面板：首頁是總覽，其他功能從右側工具列（手機為底部）打開側邊面板 ----------
 const TITLES = {
   setup: '活動設定', tags: '標籤設定', progress: '照片與即時進度', balance: '拍攝平衡', album: '相簿與票選',
-  gphotos: 'Google 相簿', handoff: '交給 MV 製作者', security: '安全與保存', members: '共同管理',
+  gphotos: 'Google 相簿', handoff: '照片收好之後', security: '安全與保存', members: '共同管理',
 };
 const tabHooks = {};                                            // 打開某個面板時要做的事（共同管理＝重新讀名單）
 let curTool = null;

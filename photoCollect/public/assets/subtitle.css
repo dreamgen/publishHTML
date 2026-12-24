@@ -113,6 +113,7 @@ body[data-step="2"] { background: #12211F; color: #F1F6F5; }
 .sb-ch[aria-pressed="true"] { background: var(--c-accent); border-color: var(--c-accent); color: #fff; }
 .sb-rest { flex: 0 0 0; }
 .sb-wordctl { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; } .sb-wordctl strong { font-size: 18px; }
+.sb-cal { border-color: var(--c-accent); color: var(--c-accent-ink); font-weight: 700; gap: 4px; touch-action: manipulation; }
 .sb-mode { background: #fff; border: 1px solid var(--c-line-strong); border-radius: 12px; padding: 4px; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 .sb-mode button { min-height: 44px; border: 0; border-radius: 8px; background: transparent; color: var(--c-ink-2); font: inherit; cursor: pointer; }
 .sb-mode button[aria-pressed="true"] { background: var(--c-accent); color: #fff; font-weight: 700; }

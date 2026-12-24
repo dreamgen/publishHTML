@@ -128,7 +128,7 @@ if shutil.which("ffmpeg"):
         # 已有辨識結果就不再辨識；改歌詞可重新對時
         d3 = S.create(str(v), "今天我們一起出發")
         (S.folder(d3["id"]) / "raw_small.json").write_text(json.dumps({"segments": [{"text": "", "words": words("今天我们一起出发", 1)}]}), encoding="utf-8")
-        ok(S.do_align(d3["id"], "small", Ctx()) == {"count": 1, "low": 0} and S.load(d3["id"])["lines"][0]["start"] == 1.0, "對齊寫回")
+        ok(S.do_align(d3["id"], "small", Ctx()) == {"count": 1, "low": 0, "added": 0} and S.load(d3["id"])["lines"][0]["start"] == 1.0, "對齊寫回")
         for bad in ("../x", "sub_zz", "proj_1"):
             try:
                 S.load(bad); ok(False, "壞 id")
@@ -136,4 +136,74 @@ if shutil.which("ffmpeg"):
                 ok(True, "")
 else:
     print("（沒有 FFmpeg，略過實際燒錄）")
+# ── 段落與唱的順序 ──
+import align_lyrics_dp as dp  # noqa: E402
+from lib import song_order as O  # noqa: E402
+LY = """[主歌]
+晨光走進小小的教室
+你把笑容放在我手裡
+
+[副歌]
+唱吧把心打開來唱
+讓溫暖一直一直傳下去
+
+[主歌]
+黃昏把影子輕輕拉長
+我們的約定還在發光
+"""
+P, od = O.split_parts(LY)
+ok([p["name"] for p in P] == ["主歌", "副歌", "主歌 2"] and od == [0, 1, 2], "分段與名稱", P)
+ok(O.split_parts("a\nb\n\nc\n\na\nb")[1] == [0, 1, 0], "貼了兩次的段落合併")
+ok(len(O.split_parts("(間奏)\n[Solo]\n")[0]) == 0, "只有標記不算段落")
+
+
+def sing(order, noise=""):
+    return list("".join("".join(P[k]["lines"]) + noise for k in order))
+
+
+def g(heard, times=None):
+    return O.guess(P, heard, dp.score_match, times)
+
+
+def names(seq):
+    return [x["sec"] for i, x in enumerate(seq) if not i or x["grp"] != seq[i - 1]["grp"]]
+
+
+ok(names(g(sing([0, 1, 2]))) == ["主歌", "副歌", "主歌 2"], "沒有重複就不加")
+r = g(sing([0, 1, 2, 1, 1]))
+ok(names(r) == ["主歌", "副歌", "主歌 2", "副歌", "副歌"] and [x["auto"] for x in r] == [False] * 6 + [True] * 4, "副歌唱三次", names(r))
+ok(names(g(sing([0, 1, 2, 1], "啦啦啦"))) == ["主歌", "副歌", "主歌 2", "副歌"], "有和聲雜字")
+ok([x["text"] for x in g(sing([0, 1, 2]) + list("讓溫暖一直一直傳下去"))][-1] == "讓溫暖一直一直傳下去", "只重複最後一句")
+ok(names(g(sing([0, 2]))) == ["主歌", "副歌", "主歌 2"], "沒聽到的段落留在原位", names(g(sing([0, 2]))))
+ok(names(g(sing([1, 0, 1, 2]))) == ["副歌", "主歌", "副歌", "主歌 2"], "副歌先唱")
+ok(len(g([])) == 6 and len(g(list("完全不相干的聲音在這裡"))) == 6, "聽不懂也不漏句")
+h = sing([0, 1, 2]) + list("讓溫暖一直一直傳下去")
+t = [(i * .3, i * .3 + .3) for i in range(len(h) - 10)]
+t += [(t[-1][1] + 20 + i * .05, t[-1][1] + 20.05 + i * .05) for i in range(10)]
+ok(len(g(h, t)) == 6, "太快的重複是幻聽，不加")
+for bad in ([], [9], "0", [True, -1]):
+    try:
+        S.clean_order(LY, bad); ok(False, "壞的順序")
+    except ValueError:
+        ok(True, "")
+# 對時 → 手動順序 → 帶去做 MV
+tmp = Path(tempfile.mkdtemp())
+wav = tmp / "歌.wav"
+store.PROJECTS_DIR, store.INDEX_FILE = tmp / "projects", tmp / "projects" / "index.json"   # 不碰使用者真正的專案
+if shutil.which("ffmpeg"):
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=f=300:d=60", str(wav)], check=True)
+    d = S.create(str(wav), LY)
+    H = sing([0, 1, 2, 1])
+    (S.folder(d["id"]) / "raw_small.json").write_text(json.dumps({"segments": [{"text": "", "words": [{"word": c, "start": i * .5, "end": i * .5 + .5} for i, c in enumerate(H)]}]}), encoding="utf-8")
+    res = S.do_align(d["id"], "small", Ctx()); L = S.load(d["id"])["lines"]
+    ok(res["count"] == 8 and res["added"] == 1 and L[-1]["auto"] and not L[0]["auto"] and not res["low"], "自動加上副歌", res)
+    N = S.normalize(L, 60)
+    ok([(x["sec"], x["grp"], x["auto"]) for x in N] == [(x["sec"], x["grp"], x["auto"]) for x in L], "存檔保留段落")
+    S.update(d["id"], order=S.clean_order(LY, [1, 0]))
+    ok(S.do_align(d["id"], "small", Ctx())["count"] == 4 and S.load(d["id"])["lines"][0]["sec"] == "副歌", "照使用者排的順序")
+    pid = S.to_mv(d["id"]); pj = store.get_project(pid)
+    ok(pj["music_file"] == str(wav.resolve()) and Path(pj["srt_file"]).read_text(encoding="utf-8").count("-->") == 4 and pj["status"]["lyrics_aligned"] and Path(pj["lyrics_text_file"]).exists(), "帶去做 MV")
+    ok(any(x["id"] == d["id"] and x["count"] == 4 and x["pct"] is None for x in S.list_all()), "首頁清單欄位")
+
+shutil.rmtree(tmp, ignore_errors=True)
 print(f"test_subtitle：{n} 項通過")

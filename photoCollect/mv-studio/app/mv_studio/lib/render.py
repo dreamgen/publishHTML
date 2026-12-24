@@ -414,12 +414,14 @@ def _encode_clip(scene, prev_scene, next_scene, output_path, duration, clip_id, 
 
 def render_project(photos_dir: Path, srt_file: Path, music_file: Path, output_file: Path,
                     ordered_photos: list, srt_entries: list, ctx,
-                    clip_data: dict = None, transition_default: str = "fade") -> dict:
+                    clip_data: dict = None, transition_default: str = "fade", paths: dict = None) -> dict:
     """
     ordered_photos: [{"filename": str, "duration": float}, ...]（依播放順序）
     srt_entries: parse_srt() 的結果
     ctx: JobContext（需有 .log() 與 .progress()）
+    paths: {檔名: 實際路徑}；照片可以來自多個資料夾，沒列到的到 photos_dir 找
     """
+    paths = paths or {}
     ctx.log("🔎 檢查 FFmpeg / FFprobe 是否安裝...")
     check_dependencies()
 
@@ -437,7 +439,7 @@ def render_project(photos_dir: Path, srt_file: Path, music_file: Path, output_fi
     default_fallback = None
     for entry in ordered_photos:
         fname = entry.get("filename") if isinstance(entry, dict) else str(entry)
-        p = photos_dir / fname
+        p = Path(paths.get(fname) or photos_dir / fname)
         if p.exists():
             default_fallback = p
             break
@@ -499,7 +501,7 @@ def render_project(photos_dir: Path, srt_file: Path, music_file: Path, output_fi
         # 片頭卡／片尾卡一律靜態（舊的 ordered_photos.json 沒有 static 欄位時，依檔名判斷）
         if Path(filename).stem in STATIC_CARD_STEMS:
             static = True
-        photo_path = photos_dir / filename
+        photo_path = Path(paths.get(filename) or photos_dir / filename)
         ext = os.path.splitext(filename)[1].lower()
         renderable = {".jpg", ".jpeg", ".png", ".webp", ".bmp"} | ({".heic", ".heif"} if portable.HEIF_ENABLED else set())
         if filename == "__MISSING__" or ext not in renderable or not photo_path.exists():

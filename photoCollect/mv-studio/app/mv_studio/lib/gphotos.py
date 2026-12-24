@@ -185,6 +185,7 @@ def fetch_album_items(share_url: str, max_items: Optional[int] = None) -> Dict[s
     }
 
 
+@photos_lib.catalog_locked
 def import_gphotos_to_catalog(project_id: str, share_url: str) -> Dict[str, Any]:
     """
     將 Google 相簿的照片匯入到指定專案的 photo_catalog.json 中。
@@ -437,8 +438,14 @@ def download_selected_photos(project_id: str, ctx=None, max_workers: int = 4) ->
                 if ctx:
                     ctx.log(f"  [{done_count}/{len(pending)}] ❌ 下載失敗：{fname}")
 
-    # 儲存更新後的 catalog
-    photos_lib.save_catalog(catalog_path, catalog)
+    # 儲存更新後的 catalog（下載期間清單可能被改過：重新讀取，只寫回這次下載的欄位）
+    with photos_lib.CATALOG_LOCK:
+        latest = photos_lib.load_catalog(catalog_path)
+        for p in latest.get("photos", []):
+            mine = cat_by_name.get(p["filename"])
+            if mine and mine.get("downloaded") and not p.get("downloaded"):
+                p.update({k: mine[k] for k in ("downloaded", "abs_path", "size_kb", "dims") if k in mine})
+        photos_lib.save_catalog(catalog_path, latest)
 
     if ctx:
         ctx.log(f"🎉 原圖下載完成！成功 {success_count} 張，失敗 {failed_count} 張。")

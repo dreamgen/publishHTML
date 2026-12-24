@@ -514,6 +514,7 @@ def _normalize_theme(raw_theme: str, fit_scores: dict, valid_themes: list[str]) 
     return valid_themes[0]
 
 
+@photos_lib.catalog_locked
 def import_subagent_analyses(
     project_id: str,
     proj: dict,

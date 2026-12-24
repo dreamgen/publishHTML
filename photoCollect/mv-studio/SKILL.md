@@ -51,7 +51,8 @@ mvctl subtitle <影片> --sub 歌.srt --burn                     # 已有 SRT／
 ```
 
 - 樣式：`--style plain|ktv`、`--size s|m|l`、`--position bottom|top`、`--color teal|yellow|pink|blue`；字幕檔格式：`--format srt lrc ass`（ass＝KTV 逐字變色）。
-- **把關點：對時後一定要請使用者校對**。`mvctl serve` 後開 `http://localhost:8787/#/subtitle/<編號>`，指令會列出沒把握的句子，請他先看這幾句；改完再 `--burn`。
+- **把關點：對時後一定要請使用者校對**。`mvctl serve` 後開 `http://localhost:8787/#/subtitle/<編號>/check`，指令會列出沒把握的句子，請他先看這幾句；改完再 `--burn`。
+- **重複的段落貼一次就好**：沒指定時由電腦依聽到的內容判斷唱了幾次（1.8.0 起），指令會印出自動加上幾段；檢查頁標示「電腦加上的」，可移除。歌詞裡已經把重複段落都貼出來時，照貼的順序。
 - 字幕文字一律用使用者的歌詞，不用辨識出來的字。改歌詞重新對時不會重跑語音辨識。
 - 永遠另存新檔，不覆蓋原影片。資料在 `mv_studio/projects/sub_…/`，更新程式時會保留。
 - 台語歌、合唱辨識較差：可換 `--model large`，或請使用者用網頁字幕工具邊聽邊按對時，再用 `--sub` 帶入。
@@ -69,7 +70,7 @@ mvctl new --name "<活動名稱>" --music <歌.mp3> --lyrics <歌詞.txt> --phot
 
 | 階段 | 指令 | 產出 | 人工把關 |
 |---|---|---|---|
-| 0a 雲端收照片（選用） | `mvctl link <ID> --event <網址> --key <金鑰>` → `mvctl sync <ID>` | 活動資訊、小隊、拍攝清單；照片進 catalog | 確認環節與小隊對得上 |
+| 0a 雲端收照片（選用） | `mvctl link <ID> --event "<連結碼>"` → `mvctl sync <ID>` | 活動資訊、小隊、拍攝清單；照片進 catalog | 確認環節與小隊對得上 |
 | 0 活動前籌備（選用） | `mvctl event <ID> --schedule 流程表.txt --handbook 手冊.docx …` | 主題、小隊名單、拍攝清單、片頭／片尾圖、上傳 QR | 確認主題清單 |
 | 1 歌詞強制對齊 | `mvctl align <ID>` | `generated.srt`、`*_校對用.mp4` | **把關點 1：看校對影片** |
 | 2 主題與時槽規劃 | `mvctl themes` → `mvctl map` → `mvctl plan`（有雲端連結會自動 `push-requirements`） | `content_plan.json`、各主題照片需求表 | 確認主題對應與張數 |
@@ -81,7 +82,7 @@ mvctl new --name "<活動名稱>" --music <歌.mp3> --lyrics <歌詞.txt> --phot
 
 ### 雲端收照片（選用）
 使用者若給了**同步網址**（`https://…/api/sync/ev_…`）與**同步金鑰**，代表活動照片由參加者用手機傳到雲端，不必手動收照片。流程：
-1. 建立專案後（`mvctl new …`；照片資料夾用預設即可）：`mvctl link <ID> --event "<同步網址>" --key "<同步金鑰>"`。
+1. 建立專案後（`mvctl new …`；照片資料夾用預設即可）：`mvctl link <ID> --event "<連結碼>"`（連結碼＝同步網址#k=金鑰；使用者分開給網址與金鑰時，用 `--event "<同步網址>" --key "<同步金鑰>"`）。網頁上也能做：「收集素材 → 照片 → 活動照片募集」貼上連結碼，之後會自動下載並顯示缺哪些環節。
    - 會驗證金鑰、把活動名稱／日期／地點／主辦、流程表、小隊、拍攝清單寫進專案；專案沒有主題時以流程環節建立主題（關鍵字留空，之後視需要補）；並自動產生片頭／片尾圖。
    - 回報「同步金鑰不正確或已被主辦者重發」時，請使用者回雲端管理頁重新複製金鑰。金鑰存在 `project.json`，**不要貼到對話以外的地方或分享專案資料夾**。
 2. `mvctl sync <ID>`：下載新照片進照片資料夾與 catalog（已下載的會略過；主辦者在雲端「排除」的照片會移到 `_excluded/`）。輸出會列各環節與各小隊張數，回報給使用者。

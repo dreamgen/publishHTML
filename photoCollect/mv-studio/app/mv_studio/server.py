@@ -25,6 +25,7 @@ import os
 import json
 import argparse
 import mimetypes
+import threading
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, unquote
@@ -34,7 +35,7 @@ ROOT = STUDIO_DIR.parent
 STATIC_DIR = STUDIO_DIR / "static"
 
 sys.path.insert(0, str(STUDIO_DIR))
-from lib import store, themes as themes_lib, lyrics as lyrics_lib, photos as photos_lib, manifest as manifest_lib, jobs as jobs_lib, render as render_lib, subagent_batch as subagent_lib, beats as beats_lib, fs_browser as fs_lib, event_prep as event_lib, gphotos as gphotos_lib, similar as similar_lib, videos as videos_lib, tagging as tagging_lib, subtitle as subtitle_lib  # noqa: E402
+from lib import store, themes as themes_lib, lyrics as lyrics_lib, photos as photos_lib, manifest as manifest_lib, jobs as jobs_lib, render as render_lib, subagent_batch as subagent_lib, beats as beats_lib, fs_browser as fs_lib, event_prep as event_lib, gphotos as gphotos_lib, similar as similar_lib, videos as videos_lib, tagging as tagging_lib, subtitle as subtitle_lib, cloud_sync as cloud_lib, materials as materials_lib  # noqa: E402
 
 SERVER_PORT = 8787
 
@@ -73,6 +74,41 @@ def venv_python() -> str:
 # ═══════════════════════════════════════════════════════════════
 # 🔧 專案輔助
 # ═══════════════════════════════════════════════════════════════
+
+def _no_key(proj: dict) -> dict:
+    """同步金鑰只留在電腦的專案檔裡，不送到網頁。"""
+    c = proj.get("cloud")
+    return {**proj, "cloud": {k: v for k, v in c.items() if k != "key"}} if c else proj
+
+
+# ── 現場同一個 Wi-Fi：需要時才開放手機連線 ──
+# 平常只聽 127.0.0.1；開放時另外在區網位址聽同一個連接埠。外來的連線只能用上傳頁（見 _is_local_client）。
+_lan = {"server": None, "ip": "", "all": False}
+
+
+def lan_state() -> dict:
+    return {"on": bool(_lan["server"] or _lan["all"]), "ip": _lan["ip"] or event_lib.get_lan_ip(), "fixed": _lan["all"]}
+
+
+def lan_set(on: bool) -> dict:
+    if _lan["all"]:
+        return lan_state()
+    if _lan["server"] and (not on or _lan["ip"] != event_lib.get_lan_ip()):    # 換了 Wi-Fi 要重開
+        s, _lan["server"] = _lan["server"], None
+        s.shutdown()
+        s.server_close()
+    if on and not _lan["server"]:
+        ip = event_lib.get_lan_ip()
+        if not ip or ip.startswith("127."):
+            raise ValueError("這台電腦沒有連上 Wi-Fi 或區域網路")
+        try:
+            s = ThreadingHTTPServer((ip, SERVER_PORT), Handler)
+        except OSError as e:
+            raise ValueError(f"無法開放手機連線：{e.strerror or e}")
+        _lan.update(server=s, ip=ip)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+    return lan_state()
+
 
 def photos_dir_of(proj: dict) -> Path:
     p = proj.get("photos_dir") or str(store.project_dir(proj["id"]) / "photos")
@@ -271,11 +307,13 @@ class Handler(BaseHTTPRequestHandler):
 
             if path == "/subtitle.js":
                 return self._send_file(STATIC_DIR / "subtitle.js", "application/javascript; charset=utf-8")
+            if path == "/collect.js":
+                return self._send_file(STATIC_DIR / "collect.js", "application/javascript; charset=utf-8")
             if path == "/subtitle.css":
                 return self._send_file(STATIC_DIR / "subtitle.css", "text/css; charset=utf-8")
 
             if path == "/api/projects":
-                return self._send_json({"projects": store.list_projects()})
+                return self._send_json({"projects": [_no_key(p) for p in store.list_projects()]})
             if path == "/api/subtitles":
                 return self._send_json({"items": subtitle_lib.list_all()})
             if path.startswith("/api/subtitles/"):
@@ -387,6 +425,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_json(res)
 
             body = self._read_json_body()
+            if path == "/api/lan":
+                if "application/json" not in (self.headers.get("Content-Type") or ""):
+                    return self._err("需要 application/json", 415)
+                try:
+                    return self._send_json(lan_set(bool(body.get("on"))))
+                except ValueError as e:
+                    return self._err(str(e))
             if path == "/api/subtitles" or path.startswith("/api/subtitles/"):
                 return self.route_subtitle_post(path.split("/")[3:], body)
             if path == "/api/projects":
@@ -475,7 +520,7 @@ class Handler(BaseHTTPRequestHandler):
         if not (self.headers.get("Content-Type") or "").startswith("application/json"):
             return self._err("請求格式不正確", 415)
         if not parts:
-            d = subtitle_lib.create(body.get("media"), body.get("lyrics_text") or "", body.get("sub_file") or "")
+            d = subtitle_lib.create(body.get("media"), body.get("lyrics_text") or "", body.get("sub_file") or "", body.get("order"))
             return self._send_json({"id": d["id"]})
         sid, what = parts[0], "/".join(parts[1:])
         d = subtitle_lib.load(sid)
@@ -492,6 +537,8 @@ class Handler(BaseHTTPRequestHandler):
                 patch["lyrics"] = subtitle_lib.parse_lyrics(body["lyrics_text"])
                 if not patch["lyrics"]:
                     return self._err("歌詞是空的")
+                patch["lyrics_text"] = subtitle_lib._clean(body["lyrics_text"])
+                patch["order"] = subtitle_lib.clean_order(body["lyrics_text"], body.get("order"))
             subtitle_lib.update(sid, **patch)
             return self._send_json({"ok": True})
         if what in ("align", "burn"):
@@ -514,6 +561,10 @@ class Handler(BaseHTTPRequestHandler):
         if what == "reveal":
             subtitle_lib.reveal(sid, body.get("path"))
             return self._send_json({"ok": True})
+        if what == "to_mv":
+            return self._send_json({"project_id": subtitle_lib.to_mv(sid)})
+        if what == "to_project":
+            return self._send_json({"project_id": subtitle_lib.to_project(sid)})
         if what == "archive":
             if busy:
                 return self._err("工作還在進行，請先取消", 409)
@@ -573,10 +624,16 @@ class Handler(BaseHTTPRequestHandler):
         ensure_orientation(project_id, proj)
 
         if sub == "":
-            return self._send_json(proj)
+            return self._send_json(_no_key(proj))
+
+        if sub == "materials":
+            return self._send_json(materials_lib.overview(project_id, proj))
+
+        if sub == "cloud":
+            return self._send_json(cloud_lib.progress_view(project_id, proj))
 
         if sub == "event":
-            return self._send_json(event_lib.get_collection_stats(project_id, proj, port=SERVER_PORT))
+            return self._send_json({**event_lib.get_collection_stats(project_id, proj, port=SERVER_PORT), "lan": lan_state()})
 
         if sub == "lyrics/text":
             lt = proj.get("lyrics_text_file")
@@ -665,14 +722,53 @@ class Handler(BaseHTTPRequestHandler):
 
         return self._err("Not found", 404)
 
+    def route_cloud_post(self, pid, proj, what, body):
+        """活動照片募集：連結、下載、自動檢查、中斷連結。"""
+        if "application/json" not in (self.headers.get("Content-Type") or ""):
+            return self._err("需要 application/json", 415)
+        try:
+            if what == "link":
+                cloud_lib.link(pid, body.get("code"))
+                c = store.get_project(pid)["cloud"]
+                store.update_project(pid, {"cloud": {**c, "auto": c.get("auto", True), "auto_error": None}})
+                cloud_lib.start_sync(pid)
+            elif not proj.get("cloud"):
+                return self._err("還沒連結活動")
+            elif what == "sync":
+                if not cloud_lib.start_sync(pid):
+                    return self._err("正在下載照片，請稍候")
+            elif what == "cancel":
+                jobs_lib.cancel_job(store.job_file(pid, "cloud_sync"))
+            elif what == "auto":
+                store.update_project(pid, {"cloud": {**proj["cloud"], "auto": bool(body.get("on")), "auto_error": None}})
+            elif what == "unlink":
+                jobs_lib.cancel_job(store.job_file(pid, "cloud_sync"))
+                cloud_lib.unlink(pid)
+            else:
+                return self._err("Not found", 404)
+        except cloud_lib.SyncError as e:
+            return self._err(str(e))
+        return self._send_json(cloud_lib.progress_view(pid, store.get_project(pid)))
+
     # ---- /api/projects/<id>/... POST ----
     def route_project_post(self, project_id, sub, body):
         proj = store.get_project(project_id)
         ensure_orientation(project_id, proj)
 
         if sub == "":
+            for k in ("cloud", "extra_photo_dirs"):      # 這兩項只能從下面的專用功能修改
+                body.pop(k, None)
             updated = store.update_project(project_id, body)
-            return self._send_json(updated)
+            return self._send_json(_no_key(updated))
+
+        if sub == "materials/folder":
+            try:
+                return self._send_json(materials_lib.add_folder(project_id, proj, body.get("path")))
+            except ValueError as e:
+                return self._err(str(e))
+
+        if sub == "cloud" or sub.startswith("cloud/"):
+            return self.route_cloud_post(project_id, proj, sub[6:], body)
 
         if sub == "event/prepare":
             res = event_lib.prepare_collection_environment(
@@ -700,6 +796,26 @@ class Handler(BaseHTTPRequestHandler):
             path.write_text(body.get("text", ""), encoding="utf-8")
             store.update_project(project_id, {"lyrics_text_file": str(path)})
             return self._send_json({"ok": True, "lyrics_text_file": str(path)})
+
+        if sub == "lyrics/import":
+            try:
+                n = subtitle_lib.import_to_project(project_id, body.get("path"))
+            except ValueError as e:
+                return self._err(str(e))
+            return self._send_json({"ok": True, "count": n})
+
+        if sub == "lyrics/reset":           # 換歌詞：舊字幕改名留底，不再使用
+            old = store.project_dir(project_id) / "generated.srt"
+            if old.exists():
+                old.replace(old.with_name("generated.old.srt"))
+            store.update_project(project_id, {"srt_file": "", "from_subtitle": "", "status": {**proj.get("status", {}), "lyrics_aligned": False}})
+            return self._send_json({"ok": True})
+
+        if sub == "lyrics/subtitle":        # 用「只做字幕」同一套畫面對時與檢查
+            try:
+                return self._send_json({"id": subtitle_lib.for_project(project_id)})
+            except ValueError as e:
+                return self._err(str(e))
 
         if sub == "lyrics/align/start":
             return self.start_align_job(project_id, proj, body)
@@ -756,9 +872,10 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(files, list) or not files:
                 return self._err("需要 filenames")
             cat_path = store.catalog_file(project_id)
-            catalog = photos_lib.load_catalog(cat_path)
-            n = tagging_lib.batch_update(catalog["photos"], files, body, tagging_lib.schema_of(proj))
-            photos_lib.save_catalog(cat_path, catalog)
+            with photos_lib.CATALOG_LOCK:
+                catalog = photos_lib.load_catalog(cat_path)
+                n = tagging_lib.batch_update(catalog["photos"], files, body, tagging_lib.schema_of(proj))
+                photos_lib.save_catalog(cat_path, catalog)
             return self._send_json({"ok": True, "updated": n})
 
         if sub == "tags/schema":
@@ -1000,6 +1117,12 @@ class Handler(BaseHTTPRequestHandler):
         catalog = photos_lib.load_catalog(catalog_path)
         batch_id = photos_lib.next_batch_id(catalog)
         result = photos_lib.scan_new_photos(photos_dir_of(proj), catalog_path, batch_id)
+        for extra in proj.get("extra_photo_dirs") or []:      # 「收集素材」加入的其他資料夾
+            if Path(extra).is_dir():
+                more = photos_lib.scan_new_photos(Path(extra), catalog_path, batch_id)
+                result["added_pending"] += more["added_pending"]
+                result["added_filenames"] += more["added_filenames"]
+                result["total_in_catalog"] = more["total_in_catalog"]
         try:
             result["videos"] = videos_lib.scan_videos(photos_dir_of(proj), clip_catalog_of(project_id))
         except Exception as e:
@@ -1616,7 +1739,8 @@ class Handler(BaseHTTPRequestHandler):
             clip_data = videos_lib.load_catalog(clip_catalog_of(project_id))
             result = render_lib.render_project(pdir, srt_file, music_file, output_file, ordered_photos, srt_entries, ctx,
                                                clip_data=clip_data,
-                                               transition_default=proj.get("transition_default", "fade"))
+                                               transition_default=proj.get("transition_default", "fade"),
+                                               paths=photos_lib.paths_by_name(store.catalog_file(project_id)))
             store.update_project(project_id, {
                 "output_file": str(output_file),
                 "status": {**proj.get("status", {}), "rendered": True},
@@ -1649,6 +1773,8 @@ def main():
     SERVER_PORT = args.port
     if args.lan:
         args.host = "0.0.0.0"
+    _lan["all"] = args.host == "0.0.0.0"
+    cloud_lib.start_auto_thread()
 
     store._ensure_dirs()
     server = ThreadingHTTPServer((args.host, args.port), Handler)

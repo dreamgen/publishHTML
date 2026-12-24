@@ -486,3 +486,9 @@ body.sheet-open { overflow: hidden; }
 .gs-opt { display: flex; flex-direction: column; gap: 10px; padding-bottom: 18px; border-bottom: 1px solid var(--c-line); }
 .gs-opt[hidden] { display: none; }
 .gs-opt p, #full-desc { margin: 0; line-height: 1.7; }
+
+/* 照片收好之後：三個去向 */
+.ho-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 14px; }
+.ho-cards p { margin: 0; line-height: 1.7; }
+.ho-cards .btn { align-self: flex-start; flex: none; }
+.ho-cards a.btn { text-decoration: none; }

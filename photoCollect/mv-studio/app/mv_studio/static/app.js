@@ -24,7 +24,7 @@ const state = {
 
 // 五步驟主線：每一步包含 1~2 個既有分頁（hash 路由沿用原本的分頁 key）
 const STEPS = [
-  { label: "收集素材",   tabs: [["settings", "素材與設定"], ["event_prep", "活動與現場募集"]] },
+  { label: "收集素材",   tabs: [["collect", "收集素材"]], also: { cloud: "活動照片收集進度", event_prep: "現場同一個 Wi-Fi", settings: "專案設定" } },
   { label: "歌詞與段落", tabs: [["lyrics", "歌詞對齊"], ["content_plan", "主題與段落"]] },
   { label: "整理素材",   tabs: [["photos", "整理素材"]] },
   { label: "編排時間軸", tabs: [["manifest", "編排時間軸"]] },
@@ -33,13 +33,13 @@ const STEPS = [
 const TABS = STEPS.flatMap((s) => s.tabs);
 
 function stepIndexOfTab(tab) {
-  const i = STEPS.findIndex((s) => s.tabs.some(([k]) => k === tab));
+  const i = STEPS.findIndex((s) => s.tabs.some(([k]) => k === tab) || (s.also && tab in s.also));
   return i < 0 ? 0 : i;
 }
 function stepDone(proj, i) {
   const s = (proj && proj.status) || {};
   return [
-    !!(proj.music_file && (proj.photos_dir || proj.gphotos_url || s.event_prepared)),
+    !!(proj.music_file && (proj.photos_dir || proj.gphotos_url)),
     !!(s.lyrics_aligned && s.content_planned),
     (s.photos_analyzed || 0) > 0,
     !!s.manifest_built,
@@ -55,7 +55,7 @@ function firstOpenStep(proj) {
 }
 function nextTarget(tab) {
   const order = TABS.map((t) => t[0]);
-  const i = order.indexOf(tab);
+  const i = order.indexOf(tab in (STEPS[0].also || {}) ? "collect" : tab);
   if (i < 0 || i >= order.length - 1) return null;
   const [key, label] = TABS[i + 1];
   const si = stepIndexOfTab(key);
@@ -149,9 +149,9 @@ function parseHash() {
   const h = location.hash.replace(/^#\/?/, "");
   const parts = h.split("/").filter(Boolean);
   if (parts[0] === "p" && parts[1]) {
-    return { view: "project", projectId: parts[1], tab: parts[2] || "settings" };
+    return { view: "project", projectId: parts[1], tab: parts[2] || "collect" };
   }
-  if (parts[0] === "subtitle") return { view: "subtitle", id: parts[1] || "" };
+  if (parts[0] === "subtitle") return { view: "subtitle", id: parts[1] || "", step: parts[2] || "" };
   return { view: "home" };
 }
 
@@ -165,7 +165,7 @@ async function router() {
     await renderHome();
   } else if (r.view === "subtitle") {
     state.projectId = null;
-    await renderSubtitle(r.id);   // subtitle.js
+    await renderSubtitle(r.id, r.step);   // subtitle.js
   } else {
     state.projectId = r.projectId;
     state.tab = r.tab;
@@ -200,60 +200,82 @@ function statusBadges(proj) {
   ).join("");
 }
 
+const HOME_ICON = {
+  sub: '<rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M7 16h6M16 16h1M7 12.5h3M13 12.5h4"></path>',
+  mv: '<rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M10 9.2v5.6l4.8-2.8z"></path><path d="M6 5v14M18 5v14"></path>',
+};
+const homeIcon = (k) => `<svg aria-hidden="true" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${HOME_ICON[k]}</svg>`;
+
+function homeSubtitleRow(x) {
+  const row = { kind: "字幕", key: "sub", name: x.name, at: x.updated_at, id: x.id };
+  if (x.aligning) return { ...row, status: "正在對時，可以先做別的事", pct: x.pct, act: "看進度", href: `#/subtitle/${x.id}` };
+  if (!x.count) return { ...row, status: "第 1 步：還沒對時", act: "繼續", href: `#/subtitle/${x.id}` };
+  if (x.low) return { ...row, status: `第 3 步：還有 ${x.low} 句要檢查`, act: "繼續檢查", href: `#/subtitle/${x.id}/check` };
+  if (x.outputs) return { ...row, status: `已輸出${x.burned ? "影片" : "字幕檔"}，共 ${x.count} 句`, act: "打開", href: `#/subtitle/${x.id}/output` };
+  return { ...row, status: `第 3 步：檢查，共 ${x.count} 句`, act: "繼續檢查", href: `#/subtitle/${x.id}/check` };
+}
+
+function homeProjectRow(p) {
+  const done = doneStepCount(p), i = firstOpenStep(p), all = done === STEPS.length;
+  return {
+    kind: "MV", key: "mv", name: p.song_title || p.name, at: p.updated_at,
+    status: all ? "影片已輸出" : `第 ${i + 1} 步：${STEPS[i].label}`, act: all ? "看影片" : "繼續",
+    href: `#/p/${p.id}/${STEPS[i].tabs[0][0]}`,
+  };
+}
+
 async function renderHome() {
   const app = document.getElementById("app");
   app.innerHTML = `
-    <header class="topbar">
-      <div class="brand">MV Studio</div>
-      ${themePickerHtml()}
-    </header>
-    <main>
-      <div class="home-hero">
-        <h1>我的 MV 專案</h1>
-        <button id="btnNewProject" class="btn primary">＋ 新增專案</button>
-      </div>
-      <a class="sb-entry" href="#/subtitle"><b>只做字幕</b><span>不用照片。把歌詞自動對上歌曲，或把字幕加到現成的影片。</span><span class="sb-entry-go">開始 →</span></a>
-      <div id="projectGrid" class="project-grid"></div>
-    </main>
-  `;
-  document.getElementById("btnNewProject").addEventListener("click", createProjectFlow);
+    <header class="topbar"><div class="brand">MV Studio</div>${themePickerHtml()}</header>
+    <main class="hm">
+      <section aria-labelledby="hmT">
+        <h1 id="hmT">今天要完成什麼？</h1>
+        <div class="hm-cards">
+          <div class="hm-card"><div class="hm-head">${homeIcon("sub")}<h2>只做字幕</h2></div>
+            <p>幫現成的影片加上歌詞字幕，或做出一份字幕檔。</p>
+            <p class="hm-dim">準備好：影片或歌曲、歌詞</p>
+            <div class="hm-acts"><a class="btn primary" href="#/subtitle">開始做字幕</a></div></div>
+          <div class="hm-card"><div class="hm-head">${homeIcon("mv")}<h2>做活動回顧 MV</h2></div>
+            <p>一首歌加一批活動照片，依歌詞排好照片，輸出成影片。</p>
+            <p class="hm-dim">準備好：歌曲、歌詞、活動照片。照片可以之後再收。</p>
+            <div class="hm-acts"><button type="button" class="btn primary" data-new="collect">開始做 MV</button><button type="button" class="btn" data-new="collect">活動還沒辦，先收照片</button></div></div>
+        </div>
+      </section>
+      <section id="hmWork" aria-labelledby="hmW" hidden>
+        <div class="hm-bar"><h2 id="hmW">繼續做</h2><div role="group" aria-label="篩選" id="hmF"></div></div>
+        <ul class="hm-list" id="hmList"></ul>
+      </section>
+    </main>`;
   bindThemeSelects(app);
-
-  try {
-    const data = await api("/api/projects");
-    const grid = document.getElementById("projectGrid");
-    if (data.projects.length === 0) {
-      grid.innerHTML = `
-        <div class="empty-state">
-          <span class="icon">🎵</span>
-          <div>還沒有任何專案</div>
-          <div style="font-size:12px;color:var(--text-muted);margin-top:8px;">點「新增專案」開始製作第一支 MV</div>
-        </div>`;
-      return;
-    }
-    grid.innerHTML = "";
-    data.projects.forEach((proj) => {
-      const doneCount = doneStepCount(proj);
-      const openIdx = firstOpenStep(proj);
-      const card = document.createElement("div");
-      card.className = "project-card";
-      card.innerHTML = `
-        <h3>${esc(proj.song_title || proj.name)}</h3>
-        <div class="sub">${esc(proj.name)} ・ 更新於 ${esc((proj.updated_at || "").slice(0, 16).replace("T", " "))}</div>
-        <div class="home-progress ${doneCount === STEPS.length ? "complete" : ""}"><div style="width:${Math.round(doneCount / STEPS.length * 100)}%"></div></div>
-        <div class="home-card-next">${doneCount === STEPS.length
-          ? `<b>已完成輸出</b><span>查看影片 →</span>`
-          : `<span>步驟 ${openIdx + 1}／${STEPS.length}・下一步：<b>${STEPS[openIdx].label}</b></span><span>繼續 →</span>`}</div>
-      `;
-      card.addEventListener("click", () => navigate(`#/p/${proj.id}/${STEPS[openIdx].tabs[0][0]}`));
-      grid.appendChild(card);
-    });
-  } catch (e) {
-    toast(e.message, true);
-  }
+  app.querySelectorAll("[data-new]").forEach((b) => b.addEventListener("click", () => createProjectFlow(b.dataset.new)));
+  let filter = "all";
+  const load = async () => {
+    const [p, s] = await Promise.all([api("/api/projects"), api("/api/subtitles")]);
+    const rows = [...p.projects.map(homeProjectRow), ...s.items.map(homeSubtitleRow)].sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
+    if (!app.querySelector("#hmList")) return;
+    const both = new Set(rows.map((r) => r.key)).size > 1;
+    if (!both) filter = "all";
+    app.querySelector("#hmWork").hidden = !rows.length;
+    app.querySelector("#hmF").innerHTML = both ? [["all", "全部"], ["sub", "字幕"], ["mv", "MV"]].map(([k, l]) => `<button type="button" class="btn small${filter === k ? " primary" : ""}" data-f="${k}" aria-pressed="${filter === k}">${l}</button>`).join("") : "";
+    app.querySelector("#hmList").innerHTML = rows.filter((r) => filter === "all" || r.key === filter).map((r) => `<li>
+      <span class="hm-tag">${r.kind}</span>
+      <div class="hm-info"><b>${esc(r.name)}</b><span class="hm-dim">${esc(r.status)}</span>${r.pct == null ? "" : `<span class="progress-bar-outer"><span class="progress-bar-inner" style="width:${r.pct}%"></span></span>`}</div>
+      <span class="hm-acts"><a class="btn" href="${r.href}" aria-label="${r.act}：${esc(r.name)}">${r.act}</a>${r.key === "sub" && r.pct == null ? `<button type="button" class="btn small" data-del="${r.id}" aria-label="移除 ${esc(r.name)}">移除</button>` : ""}</span></li>`).join("");
+    if (rows.some((r) => r.pct != null)) { clearPoll(); state.pollTimer = setInterval(() => load().catch(() => {}), 3000); } else clearPoll();
+  };
+  app.querySelector("#hmF").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (b) { filter = b.dataset.f; load().catch((x) => toast(x.message, true)); } });
+  app.querySelector("#hmList").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-del]"); if (!b) return;
+    if (!confirm("從清單移除這份字幕？影片、歌曲和已輸出的檔案都會留著。")) return;
+    try { await api(`/api/subtitles/${b.dataset.del}/archive`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); await load(); } catch (x) { toast(x.message, true); }
+  });
+  try { await load(); } catch (e) { toast(e.message, true); }
 }
 
-function createProjectFlow() {
+let newProjectTab = "collect";
+function createProjectFlow(tab = "collect") {
+  newProjectTab = tab;
   let overlay = document.getElementById("newProjectModal");
   if (!overlay) {
     overlay = document.createElement("div");
@@ -286,7 +308,7 @@ function createProjectFlow() {
           body: JSON.stringify({ name, song_title: name }),
         });
         close();
-        navigate(`#/p/${proj.id}/settings`);
+        navigate(`#/p/${proj.id}/${newProjectTab}`);
       } catch (err) {
         toast(err.message, true);
       }
@@ -313,21 +335,23 @@ async function renderProject() {
 
   const si = stepIndexOfTab(state.tab);
   const step = STEPS[si];
-  const nxt = nextTarget(state.tab);
+  const extra = step.also && step.also[state.tab];
+  const nxt = state.tab === "settings" ? null : nextTarget(state.tab);
   app.innerHTML = `
     <div class="app-shell">
       <nav class="side-nav" aria-label="製作步驟">
         <button type="button" class="side-brand" id="brandHome" title="回到專案列表">MV Studio</button>
         <div class="side-proj" title="${esc(proj.song_title || proj.name)}">${esc(proj.song_title || proj.name)}</div>
         <div id="stepNav">${stepNavHtml(proj, si)}</div>
+        <button type="button" class="step-link side-set ${state.tab === "settings" ? "active" : ""}" data-tab="settings">專案設定</button>
         <div class="side-spacer"></div>
         ${themePickerHtml()}
       </nav>
       <div class="work">
         <div class="step-header">
           <div>
-            <div class="step-kicker">步驟 ${si + 1}／${STEPS.length}</div>
-            <h1 class="step-title">${step.label}</h1>
+            <div class="step-kicker">${extra ? `<a href="#/p/${state.projectId}/collect">回收集素材</a>` : `步驟 ${si + 1}／${STEPS.length}`}</div>
+            <h1 class="step-title">${extra || step.label}</h1>
             ${step.tabs.length > 1 ? `<div class="sub-tabs" role="tablist">${step.tabs.map(([k, l]) =>
               `<button type="button" role="tab" aria-selected="${k === state.tab}" class="sub-tab ${k === state.tab ? "active" : ""}" data-tab="${k}">${l}</button>`
             ).join("")}</div>` : ""}
@@ -346,6 +370,8 @@ async function renderProject() {
   bindThemeSelects(app);
 
   const renderers = {
+    collect:      renderCollectTab,       // collect.js
+    cloud:        renderCloudTab,
     event_prep:   renderEventPrepTab,
     settings:     renderSettingsTab,
     lyrics:       renderLyricsTab,
@@ -354,7 +380,7 @@ async function renderProject() {
     manifest:     renderManifestTab,
     render:       renderRenderTab,
   };
-  const fn = renderers[state.tab] || renderEventPrepTab;
+  const fn = renderers[state.tab] || renderCollectTab;
   await fn(proj);
 }
 
@@ -631,7 +657,11 @@ async function renderLyricsTab(proj) {
     lyricsText = r.text || "";
   } catch (e) { /* ignore */ }
 
+  const timed = !!(proj.status || {}).lyrics_aligned;
   el.innerHTML = `
+    <section class="ly-new"><div><h2>${timed ? "字幕已對好時間" : "對時與檢查"}</h2><p>${timed ? "要修改文字或時間，打開檢查畫面，改好後放回 MV。" : "電腦聽歌，把每句歌詞對上時間，再由你檢查。重複的副歌會自動判斷。"}</p></div>
+      <button type="button" class="btn primary" id="btnCheckLyrics">${timed ? "檢查字幕" : "對時與檢查"}</button></section>
+    <details class="ly-old"><summary>進階：直接編輯字幕表，或用指令方式對齊</summary>
     <h2 style="margin-top:0;">1. 貼上歌詞文字</h2>
     <textarea id="lyricsText" rows="8" placeholder="每行一句歌詞，會用來跟音樂做逐字比對">${esc(lyricsText)}</textarea>
     <div style="margin:8px 0 24px;">
@@ -656,7 +686,9 @@ async function renderLyricsTab(proj) {
 
     <h2>3. 字幕預覽 / 手動微調</h2>
     <div id="srtArea"></div>
+    </details>
   `;
+  document.getElementById("btnCheckLyrics").addEventListener("click", (e) => clCheckLyrics(e.target));
 
   document.getElementById("btnSaveLyrics").addEventListener("click", async () => {
     try {
@@ -1071,7 +1103,7 @@ async function renderPhotosTab(proj) {
                 ${proj.gemini_api_key
                   ? `使用 <b>${esc(proj.gemini_model || 'gemini-3.8-flash')}</b> 整理照片`
                   : `<span style="color:var(--orange);">還沒設定 Gemini API Key</span>`}
-                <div class="hint" style="margin:0;">API Key 與模型在「收集素材 › 素材與設定」的 AI 設定區修改。<a href="#/p/${state.projectId}/settings">前往設定</a></div>
+                <div class="hint" style="margin:0;">API Key 與模型在左側「專案設定」的 AI 照片分析設定修改。<a href="#/p/${state.projectId}/settings">前往設定</a></div>
               </div>
             </div>
             <div>
@@ -3654,6 +3686,7 @@ async function renderEventPrepTab(proj) {
   const groupsStr = Array.isArray(ev.expected_groups) ? ev.expected_groups.join("、") : (ev.expected_groups || "");
 
   el.innerHTML = `
+    <p class="cl-lead">手機和這台電腦連同一個 Wi-Fi，掃 QR Code 就能把照片傳進來。這台電腦要一直開著，離開現場就不能再傳。不限地點的收法請用<a href="#/p/${state.projectId}/collect">活動照片募集</a>。</p>
     <div class="event-prep-layout">
       <!-- 左側：活動前資料輸入與一鍵建置 -->
       <div class="event-form-col">
@@ -3908,7 +3941,7 @@ function renderEventPortalCard(data) {
   card.innerHTML = `
     <div class="portal-header">
       <div>
-        <span class="badge done" style="margin-bottom:6px;display:inline-block;">📡 即時照片收集伺服器運行中</span>
+        <span class="badge done" style="margin-bottom:6px;display:inline-block;">${data.lan?.on ? "手機可以連線" : "手機還不能連線"}</span>
         <h3 style="margin:0;font-size:17px;">📸 拍攝人員專屬上傳入口</h3>
       </div>
       <label class="filter-label" style="cursor:pointer;">
@@ -3916,7 +3949,8 @@ function renderEventPortalCard(data) {
       </label>
     </div>
 
-    <div class="qr-box">
+    ${lanBoxHtml(data)}
+    <div class="qr-box" ${data.lan?.on || up.public_url ? "" : "hidden"}>
       <div class="qr-svg-wrap">${up.qr_svg || ""}</div>
       <div class="qr-info">
         <div style="font-size:12px;color:var(--text-dim);margin-bottom:4px;">📱 手機連上同一 Wi-Fi 掃描 QR Code 或開啟網址：</div>
@@ -3983,6 +4017,7 @@ function renderEventPortalCard(data) {
     </div>
   `;
 
+  bindLanBox(card);
   document.getElementById("btnCopyUploadUrl")?.addEventListener("click", () => {
     navigator.clipboard.writeText(up.primary_url || up.lan_url).then(() => toast("✓ 已複製拍攝上傳網址！"));
   });

@@ -297,6 +297,7 @@ export async function coreTests() {
   r = await api('GET', `/api/sync/${id}/manifest`, { token: AK });
   ok(r.status === 401, '管理碼不能當同步金鑰');
   r = await api('GET', `/api/sync/${id}/manifest`, { token: SK });
+  ok(r.data.event.upload_url === `${BASE}/u/${UC}` && 'is_open' in r.data.event && 'closes_at' in r.data.event && 'delete_at' in r.data.event, 'manifest 帶上傳連結與收照片狀態', r.data.event);
   eq(r.status, 200, 'manifest 200');
   eq(r.data.photos.length, 1, 'manifest 不含已排除');
   const mp = r.data.photos[0];

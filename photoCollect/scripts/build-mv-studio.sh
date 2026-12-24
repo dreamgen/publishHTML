@@ -44,6 +44,8 @@ if python3 -c "import PIL, numpy, pypinyin" 2>/dev/null; then
   echo "測試通過：test_render_guards"
   python3 "$SRC/app/tests/test_subtitle.py" >/dev/null || { echo "測試失敗：test_subtitle，已停止，下載頁沒有更新" >&2; exit 1; }
   echo "測試通過：test_subtitle"
+  python3 "$SRC/app/tests/test_cloud.py" >/dev/null || { echo "測試失敗：test_cloud，已停止，下載頁沒有更新" >&2; exit 1; }
+  echo "測試通過：test_cloud"
 else
   echo "（略過 MV Studio 測試：這台電腦的 python3 缺少 Pillow、numpy 或 pypinyin）"
 fi

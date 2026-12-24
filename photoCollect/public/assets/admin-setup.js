@@ -698,7 +698,7 @@ export function renderSetup(ctx, panel) {
     return {
       node: h('div', { class: 'stack' }, field('MV 製作者', maker), field('歌曲', song),
         h('div', { class: 'muted small', text: '製作者可以在活動前就先安裝 MV Studio、對齊歌詞，活動當天邊收照片邊分析，結束後很快就能出片。' }),
-        h('div', {}, h('button', { type: 'button', class: 'btn', text: '前往「交給 MV 製作者」複製提示詞', onclick: () => ctx.switchTab('handoff') }))),
+        h('div', {}, h('button', { type: 'button', class: 'btn', text: '前往「MV 交件」複製連結碼', onclick: () => ctx.switchTab('handoff') }))),
       collect: () => ({ mv: { ...m, maker: maker.value.trim(), song: song.value.trim() } }),
     };
   }

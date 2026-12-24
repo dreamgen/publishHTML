@@ -23,11 +23,11 @@ mvctl.py — 照片回憶 MV 製作流程的「單一指令入口」
   python mvctl.py serve [--lan]                       # 開啟網頁介面（--lan 才允許手機上傳）
 
 只做字幕（不需要專案、照片）：
-  python mvctl.py subtitle <影片或歌曲> --lyrics lyrics.txt            # 自動對時，字幕檔存在素材旁邊
+  python mvctl.py subtitle <影片或歌曲> --lyrics lyrics.txt            # 自動對時（重複的副歌貼一次就好），字幕檔存在素材旁邊
   python mvctl.py subtitle <影片> --sub 歌.srt --burn [--style ktv]    # 把字幕燒進影片（先加 --preview 試看 15 秒）
 
 雲端收照片（選用）：
-  python mvctl.py link <ID> --event <同步網址> --key <同步金鑰>   # 連結雲端活動並帶入流程表／小隊／拍攝清單
+  python mvctl.py link <ID> --event "<連結碼>"   # 連結雲端活動並帶入流程表／小隊／拍攝清單
   python mvctl.py sync <ID> [--watch [--interval 300]]            # 下載雲端新照片（--watch 持續同步）
   python mvctl.py push-requirements <ID>                          # 把各主題需要張數回寫雲端拍攝清單
 """
@@ -492,7 +492,7 @@ def cmd_link(args):
     print("   主題標籤：" + (", ".join(t["name"] for t in p.get("themes", [])) or "（未設定）"))
     if res["cards_error"]:
         print(f"⚠️ 片頭／片尾圖卡產生失敗（可稍後用 event 指令補做）：{res['cards_error']}")
-    else:
+    elif cloud_sync.is_own_dir(args.project, p["photos_dir"]):
         print(f"   片頭／片尾圖卡已產生於 {p.get('photos_dir')}")
     print(f"👉 下一步：python mvctl.py sync {args.project}")
 
@@ -649,7 +649,8 @@ def cmd_render(args):
     clip_data = videos_lib.load_catalog(store.project_dir(pid) / "clip_catalog.json")   # 影片片段（網頁「整理素材 → 影片」標的）
     result = render_lib.render_project(photos_dir_of(proj), srt, Path(proj["music_file"]), out,
                                        ordered, lyrics_lib.parse_srt(srt), ctx,
-                                       clip_data=clip_data, transition_default=proj.get("transition_default", "fade"))
+                                       clip_data=clip_data, transition_default=proj.get("transition_default", "fade"),
+                                       paths=photos_lib.paths_by_name(store.catalog_file(pid)))
     store.update_project(pid, {"output_file": str(out)})
     set_status(pid, rendered=True)
     print(f"🎉 完成：{out}\n{json.dumps(ctx.result or result or {}, ensure_ascii=False)}")
@@ -705,6 +706,8 @@ def cmd_subtitle(args):
         if args.lyrics and (d["source"] == "lyrics" and not d["lines"]):
             res = sub.do_align(sid, args.model, ctx, venv_python())
             print(f"✅ 對好 {res['count']} 句" + (f"，其中 {res['low']} 句沒把握，請優先檢查：" if res["low"] else ""))
+            if res.get("added"):
+                print(f"🔁 聽到重複的段落，自動加上 {res['added']} 段（請在檢查時確認）")
             for i, l in enumerate(sub.load(sid)["lines"], 1):
                 if l["low"]:
                     print(f"   第 {i} 句 {int(l['start'] // 60)}:{l['start'] % 60:04.1f} {l['text']}")
@@ -816,8 +819,8 @@ def main():
 
     p = sp.add_parser("link", help="連結雲端收照片活動（同步網址＋同步金鑰）")
     p.add_argument("project")
-    p.add_argument("--event", required=True, help="同步網址 https://<主機>/api/sync/<event_id>")
-    p.add_argument("--key", required=True, help="同步金鑰")
+    p.add_argument("--event", required=True, help="連結碼（活動管理頁「複製連結碼」）；或同步網址，另外加 --key")
+    p.add_argument("--key", default="", help="同步金鑰（--event 給的是連結碼時不用）")
 
     p = sp.add_parser("sync", help="從雲端下載新照片到專案照片資料夾")
     p.add_argument("project")

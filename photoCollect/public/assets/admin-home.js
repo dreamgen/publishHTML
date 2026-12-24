@@ -2,7 +2,6 @@
 // 其他功能收在工具列，由 ctx.switchTab(name) 打開側邊面板
 import { h, mount, fmtBytes, fmtDateTime, relTime, copyText, flashLabel, toast } from './admin-common.js';
 import { qrSvgNode, lineMessage, printPoster } from './admin-setup.js';
-import { makePrompt } from './prompts.js';
 
 const FREE_BYTES = 10 * 1024 ** 3;
 
@@ -24,11 +23,6 @@ export function renderHome(ctx, root) {
     return b;
   };
 
-  function promptText() {
-    const c = ctx.cfg;
-    return makePrompt({ name: c.basic?.name || '', syncUrl: `${location.origin}/api/sync/${ctx.id}`, key: c.sync?.key || '', downloadUrl: `${location.origin}/download/` });
-  }
-
   // ---------- 現在要做的（依階段） ----------
   function todos() {
     const d = ctx.data, c = d.config, s = d.stats || {};
@@ -40,9 +34,7 @@ export function renderHome(ctx, root) {
       desc: `${gaps.length} 個項目低於目標，最缺：${gaps.slice(0, 2).map((g) => g.label).join('、')}${urgentOn ? `（急徵中 ${urgentOn} 項）` : ''}`,
       action: h('button', { type: 'button', class: 'btn btn-warn-o', 'data-nav': '', onclick: () => root.querySelector('#hm-gaps')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }, '去設急徵'),
     } : null;
-    const handoff = c.sync?.key
-      ? { tone: 'main', title: '交給 MV 製作者', desc: '同步金鑰已產生，把製作提示詞貼給製作者電腦上的 AI', action: copyBtn('複製製作提示詞', promptText, 'btn btn-primary') }
-      : { tone: 'main', title: '交給 MV 製作者', desc: '產生同步金鑰後，製作者的 AI 才能下載照片', action: nav('產生同步金鑰', 'handoff', 'btn btn-primary') };
+    const handoff = { tone: 'main', title: '交給 MV 製作者', desc: '複製連結碼，貼到 MV Studio 就會自動下載照片', action: nav('複製連結碼', 'handoff', 'btn btn-primary') };
     const g = d.guest;
     const album = { tone: 'opt', title: g ? '開放參與者相簿' : '開放參與者相簿與票選', desc: g ? '選填 · 讓參加的人看到大家拍的照片' : '選填 · 讓大家挑最佳照片，票數高的 MV 優先用', done: !!c.album?.enabled, action: nav(c.album?.enabled ? '相簿設定' : '設定相簿', 'album') };
     switch (d.stage) {

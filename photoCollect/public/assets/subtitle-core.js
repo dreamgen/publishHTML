@@ -297,6 +297,21 @@ export function moveWord(line, end, k, delta, hold = false) {
   return { ...line, words: { ...words, [k]: v } };
 }
 
+/**
+ * 校準：把第 k 個字（1 起算是第二個字）的開始指定在 t。以這次指定的為準，
+ * 前後順序衝突的舊設定會清掉，其餘沒固定的字重新平均。t 不在這一句裡就原樣回傳。
+ */
+export function pinWord(line, end, k, t) {
+  const n = tokens(line.text).length;
+  const v = round(t);
+  if (k < 1 || k >= n || v < line.start + WORD_STEP * k || v > end - WORD_STEP * (n - k)) return line;
+  const keep = Object.entries(line.words || {}).filter(([x, w]) => {
+    const d = +x - k;
+    return +x > 0 && +x <= n && d !== 0 && (d < 0 ? w <= v + WORD_STEP * d + 0.0005 : w >= v + WORD_STEP * d - 0.0005);
+  });
+  return { ...line, words: { ...Object.fromEntries(keep), [k]: v } };
+}
+
 /** 改歌詞文字；字數變了，逐字微調就對不上，要清掉 */
 export function setText(line, text) {
   const next = { ...line, text };
