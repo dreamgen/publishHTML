@@ -237,6 +237,7 @@
                 <span class="chev">${icon('right')}</span>
               </summary>
               <form id="createSelfForm" style="display:flex;flex-direction:column;gap:12px;">
+                ${hasLineLogin && !state.cloudUid ? '<p role="note" style="margin:0;padding:10px 12px;border-radius:12px;border:2px solid var(--v-alert);color:var(--v-alert);font-weight:700;font-size:14px;line-height:1.6;">請先按上方「使用 LINE 帳號登入」再建立。沒登入就建立的愿力表，之後登入會看不到。</p>' : ''}
                 <label class="v2-q" style="display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:700;">講師姓名
                   <input id="selfName" class="v2-input" type="text" required placeholder="請輸入您的姓名" />
                 </label>
@@ -250,6 +251,7 @@
               </form>
             </details>
 
+            <a href="./guide.html" class="v2-btn v2-btn-text" style="align-self:center;font-size:14px;font-weight:700;">第一次用？看使用說明</a>
             <a href="./index.html" class="v2-btn v2-btn-text" style="align-self:center;font-size:13px;">先看看範例講師的愿力表</a>
           </div>
         </div>
@@ -290,6 +292,7 @@
           <nav class="v2-deskNav" aria-label="功能導覽">
             ${tabs.map(([k, t]) => `<button type="button" class="${state.tab === k ? 'on' : ''}" data-action="go-tab" data-tab="${k}" ${state.tab === k ? 'aria-current="page"' : ''}>${t}</button>`).join('')}
           </nav>
+          <a class="v2-pill-btn" href="./guide.html" aria-label="使用說明" style="text-decoration:none;color:inherit;"><span style="font-size:13px;font-weight:600;">說明</span></a>
           <button type="button" class="v2-pill-btn" data-action="toggle-elder" aria-pressed="${state.elderMode}">
             <span class="v2-serif">${state.elderMode ? '小' : '大'}</span><span style="font-size:13px;font-weight:500;">${state.elderMode ? '標準字' : '字版'}</span>
           </button>
