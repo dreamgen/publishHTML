@@ -90,6 +90,17 @@
     toastTimer = setTimeout(() => box.classList.add('hidden'), 2600);
   }
 
+  /** 存講師資料；雲端沒存到時提示使用者（多人同時使用時，失敗不能靜默） */
+  function saveMine(lec) {
+    return Promise.resolve(saveMine(lec)).then((r) => {
+      if (r && r.ok === false) {
+        const code = (r.error && r.error.code) || '';
+        showToast(code === 'PERMISSION_DENIED' ? '這次沒有存到：沒有權限，請洽單位負責人' : '這次沒有存到雲端，請檢查網路後再按一次');
+      }
+      return r;
+    });
+  }
+
   function getMyLecturer() {
     const list = global.VowStore.getLecturers();
     if (state.cloudUid) {
@@ -794,7 +805,7 @@
     }
     Object.keys(kr).forEach((k) => { delete kr[k]; });
     Object.assign(kr, draft);
-    global.VowStore.saveLecturer(lec);
+    saveMine(lec);
     render();
     if (toastMsg) showToast(toastMsg);
   }
@@ -853,7 +864,7 @@
         const name = document.getElementById('selfName').value.trim();
         const vision = document.getElementById('selfVision').value.trim();
         if (!name || !vision) { showToast('請填寫姓名與年度愿景'); return; }
-        const newId = 'L_' + Date.now();
+        const newId = 'L_' + (global.VowStore.newId ? global.VowStore.newId() : Date.now().toString(36));
         const newLec = {
           id: newId,
           name,
@@ -867,7 +878,7 @@
           goals: []
         };
         if (state.cloudUid) newLec.lineUid = state.cloudUid;
-        global.VowStore.saveLecturer(newLec);
+        saveMine(newLec);
         state.myId = newId;
         state.tab = 'new';
         localStorage.setItem(MY_ID_KEY, newId);
@@ -946,7 +957,7 @@
           }
         }
         state.tab = 'monthly';
-        global.VowStore.saveLecturer(lec);
+        saveMine(lec);
         render();
         global.scrollTo({ top: 0, behavior: 'smooth' });
         showToast(`已新增「${newKr.title}」`);
@@ -1051,7 +1062,7 @@
         if (!global.confirm(`確定要刪除目標「${target.title}」嗎？底下的小目標也會一起刪除。`)) return;
         lec.goals = lec.goals.filter((g) => g.id !== gId);
         if (state.activeGoalIndex >= lec.goals.length) state.activeGoalIndex = Math.max(0, lec.goals.length - 1);
-        global.VowStore.saveLecturer(lec);
+        saveMine(lec);
         render();
         showToast('已刪除目標');
       } else if (action === 'delete-kr') {
@@ -1067,7 +1078,7 @@
           lec.goals = lec.goals.filter((g) => g.id !== goal.id);
           if (state.activeGoalIndex >= lec.goals.length) state.activeGoalIndex = Math.max(0, lec.goals.length - 1);
         }
-        global.VowStore.saveLecturer(lec);
+        saveMine(lec);
         render();
         showToast('已刪除小目標');
       } else if (action === 'select-month') {
@@ -1124,7 +1135,7 @@
         const next = global.prompt('修改年度核心精進愿景：', lec.coreVision);
         if (next && next.trim()) {
           lec.coreVision = next.trim();
-          global.VowStore.saveLecturer(lec);
+          saveMine(lec);
           render();
           showToast('已更新核心精進愿景');
         }
@@ -1152,15 +1163,46 @@
 
   global.addEventListener('resize', () => { if (state.tab === 'print') fitPreview(); });
 
+  /* 300 人同時使用時，別人每存一次，這支手機就會收到一次通知。
+   * 原本每次都整頁重畫，打到一半的字會消失；改成只看和自己有關的資料。 */
+  let lastSig = '';
+  let renderPending = false;
+  function mySig() {
+    const lec = getMyLecturer();
+    const st = global.VowEngine.getSettings ? global.VowEngine.getSettings() : null;
+    const pb = pendingBind();
+    const notes = lec ? Object.values(global.VowStore.get(`reviews/${lec.unit}`) || {}).map((r) => r && r.notes && r.notes[lec.id]) : null;
+    return JSON.stringify([lec, st, pb && pb.req, notes]);
+  }
+  function isEditing() {
+    const a = document.activeElement;
+    return Boolean(a && a.closest && a.closest('#pwaApp') && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+  }
+  function onCloudChange() {
+    const sig = mySig();
+    if (sig === lastSig) return;
+    if (isEditing()) { renderPending = true; return; }
+    lastSig = sig;
+    render();
+  }
+  document.addEventListener('focusout', () => {
+    setTimeout(() => {
+      if (renderPending && !isEditing()) {
+        renderPending = false;
+        lastSig = mySig();
+        render();
+      }
+    }, 300);
+  });
+
   async function boot() {
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
-    const status = await global.VowStore.initCloudIfConfigured(() => {
-      render();
-    });
+    const status = await global.VowStore.initCloudIfConfigured(onCloudChange);
     state.cloudMode = status.mode;
     state.cloudUid = status.uid;
+    lastSig = mySig();
     render();
   }
 
