@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="zh-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>講師愿力表｜使用說明</title>
+  <meta name="description" content="講師愿力表 APP 使用說明：登入、建立愿景與目標、五種衡量方式、每月回報、長輩大字版、星級與呈表列印。">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./icons/lecturerVow.svg">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <meta name="theme-color" content="#7C8B74">
+  <style>
+    :root {
+      --bg: #FAF9F6; --card: #FFFFFF; --line: #EAE6DD; --soft: #F5F2EC;
+      --ink: #2B2B2B; --ink2: #3D3B37; --mute: #6B6862;
+      --moss: #5F6F58; --moss-ink: #3F4D39; --moss-soft: #EFF3ED; --deep: #2F3A2B;
+      --gold-ink: #8A6A1C; --alert: #8F3F22; --alert-soft: #FBEFEA;
+      --serif: "Noto Serif TC", "Source Han Serif TC", "Songti TC", "PMingLiU", serif;
+      --fs: 16px;
+    }
+    body.big { --fs: 21px; }
+    * { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font-size: var(--fs); line-height: 1.75;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
+    header { position: sticky; top: 0; z-index: 10; background: rgba(250,249,246,.96); backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+    .top { max-width: 760px; margin: 0 auto; padding: 10px 16px; display: flex; align-items: center; gap: 10px; }
+    .logo { width: 36px; height: 36px; border-radius: 10px; background: var(--moss); color: var(--bg); display: flex;
+      align-items: center; justify-content: center; font-family: var(--serif); font-weight: 700; flex-shrink: 0; }
+    .top h1 { font-size: 1.05em; margin: 0; flex: 1; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 14px;
+      border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--ink2);
+      font: inherit; font-size: .9em; font-weight: 600; text-decoration: none; cursor: pointer; white-space: nowrap; }
+    .btn.deep { background: var(--deep); color: #fff; border-color: var(--deep); }
+    main { max-width: 760px; margin: 0 auto; padding: 16px 16px 48px; }
+    nav.toc { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 12px 16px; margin-bottom: 16px; }
+    nav.toc b { display: block; margin-bottom: 4px; }
+    nav.toc ol { margin: 0; padding-left: 1.4em; }
+    nav.toc a { color: var(--moss-ink); }
+    section { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 18px 18px 14px; margin-bottom: 16px; scroll-margin-top: 72px; }
+    h2 { font-family: var(--serif); font-size: 1.3em; margin: 0 0 10px; color: var(--deep); line-height: 1.4; }
+    h2 small { display: block; font-family: inherit; font-size: .68em; color: var(--mute); font-weight: 500; }
+    h3 { font-size: 1.05em; margin: 14px 0 4px; }
+    p { margin: 6px 0; }
+    ul, ol { margin: 6px 0; padding-left: 1.3em; }
+    li { margin: 4px 0; }
+    .mute { color: var(--mute); font-size: .92em; }
+    .warn { background: var(--alert-soft); border: 2px solid var(--alert); color: var(--alert); border-radius: 14px; padding: 12px 14px; margin: 10px 0; font-weight: 700; }
+    .warn p { margin: 4px 0; }
+    .tip { background: var(--moss-soft); border-radius: 14px; padding: 10px 14px; margin: 10px 0; color: var(--moss-ink); }
+    .three { counter-reset: n; list-style: none; padding: 0; }
+    .three li { counter-increment: n; position: relative; padding: 10px 12px 10px 52px; background: var(--soft); border-radius: 12px; margin: 8px 0; }
+    .three li::before { content: counter(n); position: absolute; left: 12px; top: 10px; width: 30px; height: 30px; border-radius: 50%;
+      background: var(--deep); color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center; font-size: .9em; }
+    .three b { display: block; }
+    .badge { display: inline-block; padding: 0 8px; border-radius: 6px; background: var(--moss-soft); color: var(--moss-ink); font-weight: 700; white-space: nowrap; }
+    .badge.local { background: #F3EEE3; color: var(--gold-ink); }
+    .cards { display: grid; gap: 10px; }
+    .card { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+    .card b { display: block; color: var(--deep); }
+    .card .how { margin: 2px 0; }
+    .card .ex { color: var(--mute); font-size: .92em; }
+    .steps { counter-reset: s; list-style: none; padding: 0; }
+    .steps li { counter-increment: s; position: relative; padding-left: 40px; margin: 10px 0; }
+    .steps li::before { content: counter(s); position: absolute; left: 0; top: 2px; width: 28px; height: 28px; border-radius: 8px;
+      background: var(--moss); color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center; font-size: .85em; }
+    .steps .map { color: var(--mute); font-size: .9em; }
+    dl.map-table { margin: 0; }
+    dl.map-table div { border-top: 1px solid var(--line); padding: 8px 0; }
+    dl.map-table div:first-child { border-top: 0; }
+    dl.map-table dt { font-weight: 700; color: var(--deep); }
+    dl.map-table dd { margin: 0; }
+    dl.map-table dd.ex { color: var(--mute); font-size: .92em; }
+    details { border-top: 1px solid var(--line); padding: 8px 0; }
+    details:first-of-type { border-top: 0; }
+    summary { cursor: pointer; font-weight: 700; min-height: 44px; display: flex; align-items: center; }
+    .foot { text-align: center; margin-top: 20px; }
+    .back-top { position: fixed; right: 14px; bottom: calc(16px + env(safe-area-inset-bottom)); }
+    @media (min-width: 640px) { .cards { grid-template-columns: 1fr 1fr; } }
+    @media print { header, .back-top, .foot { display: none; } section { break-inside: avoid; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="top">
+      <div class="logo" aria-hidden="true">愿</div>
+      <h1>講師愿力表　使用說明</h1>
+      <button type="button" class="btn" id="bigBtn" aria-pressed="false">大字版</button>
+      <a class="btn deep" href="./pwa.html">回 APP</a>
+    </div>
+  </header>
+
+  <main>
+    <section id="day" aria-labelledby="h-day">
+      <h2 id="h-day">法會當天三件事<small>三百多位講師同時使用，照這樣做資料不漏存</small></h2>
+      <ol class="three">
+        <li><b>在家先用 LINE 登入</b>法會前在家打開 APP，按「使用 LINE 帳號登入」並建立愿力表。現場很多人同時登入，先登好最順。</li>
+        <li><b>當天盡量用手機的行動網路</b>會場 WiFi 人多容易慢，用 4G／5G 存檔比較穩。</li>
+        <li><b>看到「雲端已同步」才算存好</b>名字下方會顯示 <span class="badge">✓ 雲端已同步</span>。如果跳出「網路不穩，還沒存到雲端」，先不要關閉畫面，網路恢復就會補存。</li>
+      </ol>
+      <div class="warn">
+        <p>⚠ 一定要先用 LINE 登入，再建立愿力表。</p>
+        <p>名字下方顯示 <span class="badge local">本機儲存</span> 代表還沒登入，這時建立的資料，之後登入會看不到。</p>
+      </div>
+    </section>
+
+    <nav class="toc" aria-label="目錄">
+      <b>目錄</b>
+      <ol>
+        <li><a href="#start">開啟 APP、找到自己</a></li>
+        <li><a href="#vision">寫下核心精進愿景</a></li>
+        <li><a href="#add">新增目標與關鍵成果（5 步）</a></li>
+        <li><a href="#types">五種衡量方式怎麼選</a></li>
+        <li><a href="#monthly">每月回報與修辦心得</a></li>
+        <li><a href="#elder">長輩大字版</a></li>
+        <li><a href="#print">星級評比與呈表列印</a></li>
+        <li><a href="#line">LINE 小幫手</a></li>
+        <li><a href="#plan">學習計畫填在 APP 的哪裡</a></li>
+        <li><a href="#faq">常見問題</a></li>
+      </ol>
+    </nav>
+
+    <section id="start" aria-labelledby="h-start">
+      <h2 id="h-start">步驟一｜開啟 APP、找到自己</h2>
+      <p>三種開始方式，選一種：</p>
+      <h3>使用 LINE 帳號登入（推薦）</h3>
+      <p>資料自動同步，換手機也不會遺失。請先登入，再建立愿力表。</p>
+      <h3>在法會填過紙本？</h3>
+      <p>輸入服務人員給的綁定碼 VOW-（代碼），按「認領」。單位負責人確認是本人後，就會進入您的愿力表（通常一兩天）。</p>
+      <h3>第一次使用，直接建立</h3>
+      <p>先按「使用 LINE 帳號登入」，再填姓名、所屬單位與年度核心精進愿景，約 1 分鐘。</p>
+      <div class="tip">小提醒：用手機瀏覽器的「加入主畫面」，之後像 App 一樣一點就開。</div>
+    </section>
+
+    <section id="vision" aria-labelledby="h-vision">
+      <h2 id="h-vision">步驟二｜寫下核心精進愿景與目標</h2>
+      <ul>
+        <li>第一次建立時填「年度核心精進愿景」，一句話就好，例如「讓自己的道學更精進」。</li>
+        <li>之後在「總覽」頁頂端看得到愿景，按右側鉛筆可以修改。</li>
+      </ul>
+      <h3>總覽頁看得到</h3>
+      <ul>
+        <li>總達成率圓環與星級</li>
+        <li>本月還有幾項沒回報，按「前往回報」</li>
+        <li>「我的愿力目標」清單，每個目標的達成率與星級</li>
+      </ul>
+      <p class="mute">還沒有目標時，按「新增目標」開始第一個。</p>
+    </section>
+
+    <section id="add" aria-labelledby="h-add">
+      <h2 id="h-add">步驟三｜新增目標與關鍵成果（5 步）</h2>
+      <ol class="steps">
+        <li>放在哪個愿力目標底下（可「＋建立新的愿力目標」）<div class="map">對應學習計畫：目標</div></li>
+        <li>關鍵成果：要做到什麼<div class="map">對應學習計畫：關鍵成果</div></li>
+        <li>怎麼衡量進度（五選一，見下一段）<div class="map">對應學習計畫：進度</div></li>
+        <li>實際做法（選填）<div class="map">對應學習計畫：具體做法</div></li>
+        <li>原因與考量（選填）</li>
+      </ol>
+      <p>按下方「確認新增」就完成。一個目標可以放好幾項關鍵成果；學習計畫表上的一列，就是 APP 裡的一項關鍵成果。</p>
+      <div class="tip">建議把「每週固定進修時段」寫進第 4 步的實際做法。</div>
+    </section>
+
+    <section id="types" aria-labelledby="h-types">
+      <h2 id="h-types">五種衡量方式怎麼選</h2>
+      <div class="cards">
+        <div class="card"><b>百分比進度</b><p class="how">每月拉滑桿，自估完成 0～100%</p><p class="ex">例：複習初級部的講義和筆記</p></div>
+        <div class="card"><b>累積次數</b><p class="how">每月按 ＋／－，記這個月做了幾次</p><p class="ex">例：讀一貫道疑問解答 24 篇、講 12 堂課</p></div>
+        <div class="card"><b>週期達成</b><p class="how">每月選「已達成／進行中／未執行」，期限 3～12 個月</p><p class="ex">例：每週固定進修時段、認養任務</p></div>
+        <div class="card"><b>階段里程碑</b><p class="how">分成幾個階段，完成一個打一個勾</p><p class="ex">例：準備新講題：資料蒐集→講綱→試講修正→上台</p></div>
+        <div class="card"><b>心得自評</b><p class="how">每月給自己 1～5 分，搭配心得</p><p class="ex">例：道心、修養的自我反省</p></div>
+      </div>
+      <p class="mute">單項達成率最高 100%；一個目標的星級，是它底下所有關鍵成果平均達成率換算的。</p>
+    </section>
+
+    <section id="monthly" aria-labelledby="h-monthly">
+      <h2 id="h-monthly">步驟四｜每月回報與修辦心得</h2>
+      <ul>
+        <li>底部「回報」上的紅色數字，是本月還沒回報的項數。</li>
+        <li>上方月份可切換 1～12 月；綠點已回報、黃點部分、灰點未回報。</li>
+        <li>依衡量方式操作：按 ＋／－、拉滑桿、選已達成、打勾階段或給 1～5 分，會自動儲存。</li>
+        <li>按「寫心得」記下這個月的體會，也可按麥克風用說的。</li>
+        <li>按「做法與考量」可回看當初寫的具體做法。</li>
+      </ul>
+      <div class="tip">名字下方顯示 <span class="badge">✓ 雲端已同步</span> 才算存好。網路不穩時，8 秒還沒存上會跳出提示，請先不要關閉畫面；如果出現「這次沒有存到雲端」，請檢查網路後再按一次。</div>
+      <p class="mute">回報期限依單位設定（預設次月 5 日前），過期修改要填理由。</p>
+    </section>
+
+    <section id="elder" aria-labelledby="h-elder">
+      <h2 id="h-elder">長輩大字版：一次一項，大按鈕</h2>
+      <ul>
+        <li>APP 右上角按「大字版」就切換，設定記在自己的手機。這份說明右上角也有「大字版」。</li>
+        <li>回報變成一次一項：看目標、回答「這個月做了幾篇？」，按「下一項」。</li>
+        <li>按「用說的寫心得」，用講的就能記下心得。</li>
+        <li>大字版只保留總覽和回報；要新增目標或列印呈表，按右上「標準字」切回來。</li>
+      </ul>
+      <p class="mute">紙本立愿的前賢，也可請單位服務人員代登，之後再用綁定碼接續自己回報。</p>
+    </section>
+
+    <section id="print" aria-labelledby="h-print">
+      <h2 id="h-print">步驟五｜星級評比與呈表列印</h2>
+      <h3>星級怎麼算</h3>
+      <p>依關鍵成果的平均達成率換算 0～5 顆星，例如 75% 以上「精進標竿」4 星，100%「功德圓滿」5 星。</p>
+      <h3>列印母堂呈表</h3>
+      <ul>
+        <li>底部「呈表」→ 選版型 →「列印 / 存 PDF」。</li>
+        <li>單聯 A4 橫：含做法與考量完整欄位。</li>
+        <li>雙聯 A4 直：上聯呈母堂、下聯講師留存，沿虛線裁開。</li>
+      </ul>
+      <p class="mute">星級門檻與列印標題由單位後台設定，以實際畫面為準。</p>
+    </section>
+
+    <section id="line" aria-labelledby="h-line">
+      <h2 id="h-line">LINE 小幫手與落實提醒</h2>
+      <p>加 LINE 官方帳號「講師愿力表」：</p>
+      <ul>
+        <li>圖文選單：本月回報、我的愿力表、新增目標、呈表列印，一點就開。</li>
+        <li>也可以直接傳「回報」「星級」「呈表」「怎麼用」。</li>
+        <li>單位負責人的提醒，只會傳給已綁定的講師本人。</li>
+      </ul>
+      <h3>讓學習計畫真的落實</h3>
+      <ul>
+        <li>把「每週固定的自我成全／進修時段」排進行事曆。</li>
+        <li>每月第一個進修時段，先花一分鐘回報上個月。</li>
+        <li>認養任務也放進 APP，和個人精進一起每月檢視。</li>
+      </ul>
+    </section>
+
+    <section id="plan" aria-labelledby="h-plan">
+      <h2 id="h-plan">學習計畫填在 APP 的哪裡</h2>
+      <dl class="map-table">
+        <div><dt>核心精進愿景</dt><dd>第一次建立時的「年度核心精進愿景」；總覽頁右上鉛筆可修改</dd><dd class="ex">例：讓自己的道學更精進</dd></div>
+        <div><dt>目標</dt><dd>新增頁第 1 步「愿力目標」</dd><dd class="ex">例：對道義問題能夠思考</dd></div>
+        <div><dt>關鍵成果</dt><dd>第 2 步「關鍵成果」＋第 3 步「怎麼衡量進度」</dd><dd class="ex">例：讀一貫道疑問解答，累積 24 篇</dd></div>
+        <div><dt>具體做法</dt><dd>第 4 步「實際做法」（第 5 步可寫原因與考量）</dd><dd class="ex">例：每週讀一篇＋寫看法、心得</dd></div>
+        <div><dt>進度</dt><dd>每月「回報」，系統自動算達成率與星級，不用自己算 %</dd></div>
+        <div><dt>認養任務（建議做法）</dt><dd>沒有專屬欄位：另建一個「認養任務」目標，用週期達成或階段里程碑記錄</dd><dd class="ex">例：認養○○班輔導，期限 6 個月</dd></div>
+        <div><dt>每週固定進修時段（建議做法）</dt><dd>寫進「實際做法」；想每月檢核，可設一項週期達成型關鍵成果</dd><dd class="ex">例：每週二晚 9:00–10:00 讀經</dd></div>
+      </dl>
+    </section>
+
+    <section id="faq" aria-labelledby="h-faq">
+      <h2 id="h-faq">常見問題</h2>
+      <details>
+        <summary>登入後看不到我剛建立的愿力表？</summary>
+        <p>如果是在還沒登入（顯示「本機儲存」）時建立的，資料只存在手機裡，登入後不會出現。請登入後重新建立一次，或請單位負責人協助。</p>
+      </details>
+      <details>
+        <summary>輸入綁定碼後一直在等待？</summary>
+        <p>綁定碼要由單位負責人在後台確認是本人，通常一兩天。確認後重新打開 APP 就會進入您的愿力表。</p>
+      </details>
+      <details>
+        <summary>跳出「網路不穩，還沒存到雲端」怎麼辦？</summary>
+        <p>先不要關閉畫面。換到訊號較好的地方，或改用手機的行動網路，網路恢復後會自動補存，名字下方會變回「雲端已同步」。</p>
+      </details>
+      <details>
+        <summary>跳出「這次沒有存到雲端」？</summary>
+        <p>請檢查網路後，再按一次剛剛的操作。如果寫的是「沒有權限」，請洽單位負責人。</p>
+      </details>
+      <details>
+        <summary>換手機了，資料還在嗎？</summary>
+        <p>用 LINE 登入的話，在新手機用同一個 LINE 帳號登入，資料就會出現。</p>
+      </details>
+    </section>
+
+    <div class="foot"><a class="btn deep" href="./pwa.html">回到我的愿力表</a></div>
+  </main>
+  <a class="btn back-top" href="#day" aria-label="回到最上面">↑ 頂端</a>
+
+  <script>
+    (function () {
+      var KEY = 'vow_elder_mode_v2';
+      var btn = document.getElementById('bigBtn');
+      function apply(on) {
+        document.body.classList.toggle('big', on);
+        btn.textContent = on ? '標準字' : '大字版';
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      }
+      var on = false;
+      try { on = localStorage.getItem(KEY) === '1'; } catch (e) { /* ignore */ }
+      apply(on);
+      btn.addEventListener('click', function () {
+        on = !on;
+        try { localStorage.setItem(KEY, on ? '1' : '0'); } catch (e) { /* ignore */ }
+        apply(on);
+      });
+    })();
+  </script>
+</body>
+</html>
