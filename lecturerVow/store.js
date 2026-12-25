@@ -23,6 +23,8 @@
   const NODE_NAMES = ['settings', 'admins', 'invites', 'bindRequests', 'reviews', 'audit', 'printLogs', 'reminderRules', 'reminderLogs'];
 
   let lecturers = [];
+  let lecturersLoaded = false;
+  let flushLecturers = null; // 有尚未套用的雲端名單時，立即套用
   let nodes = {};
   let fbApp = null;
   let fbDb = null;
@@ -213,15 +215,43 @@
     return lec;
   }
 
+  /* 多人同時存檔時，每筆都整份解析＋寫 localStorage 會讓手機卡住，
+   * 所以合併成最多每 LECTURERS_THROTTLE_MS 處理一次，且只處理最新一份。
+   * 自己存檔時 Firebase 會同步送來含自己修改的快照，不會被舊資料蓋回去。 */
+  const LECTURERS_THROTTLE_MS = 1000;
   function subscribeCloudLecturers() {
     if (!fbDb) return;
-    fbDb.ref(`${rootPath}/lecturers`).on('value', (snap) => {
-      const val = snap.val();
+    let latest = null;
+    let timer = null;
+    let lastAt = 0;
+    const apply = () => {
+      clearTimeout(timer);
+      timer = null;
+      flushLecturers = null;
+      const val = latest.val();
+      lecturersLoaded = true;
       lecturers = val && typeof val === 'object' ? Object.values(val).map(normalizeLecturer) : [];
       saveLocal();
       notify();
+      lastAt = Date.now();
+    };
+    fbDb.ref(`${rootPath}/lecturers`).on('value', (snap) => {
+      latest = snap;
+      if (timer) return;
+      const wait = Math.min(LECTURERS_THROTTLE_MS, Math.max(0, lastAt + LECTURERS_THROTTLE_MS - Date.now()));
+      if (!lecturersLoaded || wait === 0) apply();
+      else {
+        timer = setTimeout(apply, wait);
+        flushLecturers = apply;
+      }
     }, () => {});
   }
+
+  // 使用者一操作就先套用最新名單（capture 階段，早於畫面的事件處理），
+  // 避免用最多 1 秒前的舊資料，蓋掉同帳號另一支手機剛存的修改
+  ['click', 'change', 'submit'].forEach((type) => {
+    document.addEventListener(type, () => { if (flushLecturers) flushLecturers(); }, true);
+  });
 
   function subscribeNode(name) {
     if (!fbDb) return;
@@ -238,6 +268,11 @@
 
   function getLecturers() {
     return lecturers;
+  }
+
+  /** 雲端講師名單是否已下載完成 */
+  function isLecturersLoaded() {
+    return lecturersLoaded;
   }
 
   function setLecturers(next) {
@@ -412,6 +447,7 @@
     NODE_NAMES,
     initCloudIfConfigured,
     getLecturers,
+    isLecturersLoaded,
     setLecturers,
     saveLecturer,
     get,

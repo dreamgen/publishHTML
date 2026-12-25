@@ -30,6 +30,7 @@
     cloudUid: null
   };
 
+  const SAVE_SLOW_MS = 8000;
   let toastTimer = null;
 
   /* ---------------- helpers ---------------- */
@@ -92,7 +93,10 @@
 
   /** 存講師資料；雲端沒存到時提示使用者（多人同時使用時，失敗不能靜默） */
   function saveMine(lec) {
-    return Promise.resolve(saveMine(lec)).then((r) => {
+    // 斷線時 Firebase 不會回報失敗，只會一直等到恢復連線，所以逾時也要提示
+    const slow = setTimeout(() => showToast('網路不穩，還沒存到雲端，請先不要關閉這個畫面'), SAVE_SLOW_MS);
+    return Promise.resolve(global.VowStore.saveLecturer(lec)).then((r) => {
+      clearTimeout(slow);
       if (r && r.ok === false) {
         const code = (r.error && r.error.code) || '';
         showToast(code === 'PERMISSION_DENIED' ? '這次沒有存到：沒有權限，請洽單位負責人' : '這次沒有存到雲端，請檢查網路後再按一次');
@@ -141,6 +145,11 @@
     const req = global.VowStore.get(`bindRequests/${lecId}/${state.cloudUid}`);
     if (!lec || lec.lineUid || !req) return null;
     return { lec, req };
+  }
+
+  /** 真的登入雲端才算同步；沒登入時資料只在這支手機 */
+  function isSynced() {
+    return state.cloudMode === 'firebase' && Boolean(state.cloudUid);
   }
 
   function hasVal(kr, m) {
@@ -275,7 +284,7 @@
             <div class="v2-logo">愿</div>
             <div style="min-width:0;">
               <div class="v2-id-name">${esc(lec.name)} 講師</div>
-              <div class="v2-id-sub">${state.cloudMode === 'firebase' ? icon('check') : ''}<span>${esc(lec.unit)} · ${state.cloudMode === 'firebase' ? '雲端已同步' : '本機儲存'}</span></div>
+              <div class="v2-id-sub">${isSynced() ? icon('check') : ''}<span>${esc(lec.unit)} · ${isSynced() ? '雲端已同步' : '本機儲存'}</span></div>
             </div>
           </div>
           <nav class="v2-deskNav" aria-label="功能導覽">
@@ -603,7 +612,7 @@
     const head = `
       <div class="v2-eld-top">
         <button type="button" aria-label="上個月" data-action="elder-month" data-delta="-1" ${m <= 1 ? 'disabled' : ''}>${icon('left', '')}</button>
-        <div class="v2-eld-month"><b>${m} 月回報</b><span>${state.cloudMode === 'firebase' ? '已自動儲存' : '已存在這支手機'}</span></div>
+        <div class="v2-eld-month"><b>${m} 月回報</b><span>${isSynced() ? '已自動儲存' : '已存在這支手機'}</span></div>
         <button type="button" aria-label="下個月" data-action="elder-month" data-delta="1" ${m >= 12 ? 'disabled' : ''}>${icon('right', '')}</button>
       </div>`;
     if (state.elderStep === list.length) {
@@ -736,6 +745,8 @@
 
   /* ---------------- render ---------------- */
   function render() {
+    renderPending = false;
+    lastSig = mySig();
     const root = document.getElementById('pwaApp');
     document.body.classList.toggle('v2-elder', state.elderMode);
     document.body.classList.remove('elder-mode');
@@ -772,7 +783,9 @@
     if (onM) strip.scrollLeft = Math.max(0, onM.offsetLeft - strip.clientWidth / 2 + onM.clientWidth / 2);
   }
 
-  function mutateKr(goalId, krId, updater, toastMsg) {
+  function mutateKr(goalId, krId, updater, toastMsg, keepText) {
+    // keepText：沒存成時不重畫，讓打好的心得留在畫面上
+    const refuse = (msg) => { if (!keepText) render(); showToast(msg); };
     const lec = getMyLecturer();
     if (!lec) return;
     const goal = (lec.goals || []).find((g) => g.id === goalId);
@@ -787,8 +800,7 @@
       const policy = (E.getSettings().lateEditPolicy) || 'reason';
       const dl = E.deadlineOf(YEAR, m);
       if (policy === 'lock') {
-        render();
-        showToast(`${m} 月已於 ${dl.getMonth() + 1}/${dl.getDate()} 截止，需要修改請洽單位負責人`);
+        refuse(`${m} 月已於 ${dl.getMonth() + 1}/${dl.getDate()} 截止，需要修改請洽單位負責人`);
         return;
       }
       if (policy === 'reason') {
@@ -796,7 +808,7 @@
         let reason = state.lateReason[m];
         if (!reason) {
           reason = (global.prompt(`${m} 月的回報已於 ${dl.getMonth() + 1}/${dl.getDate()} 截止。\n請簡單寫下補登或修改的原因（單位負責人會看到）：`) || '').trim();
-          if (!reason) { render(); showToast('沒有填原因，這次修改未儲存'); return; }
+          if (!reason) { refuse(keepText ? '沒有填原因，心得未儲存（文字先保留）' : '沒有填原因，這次修改未儲存'); return; }
           state.lateReason[m] = reason;
           if (!lec.lateEdits || typeof lec.lateEdits !== 'object') lec.lateEdits = {};
           lec.lateEdits[`e${Date.now().toString(36)}`] = { m, kr: kr.title, reason, at: Date.now() };
@@ -806,8 +818,15 @@
     Object.keys(kr).forEach((k) => { delete kr[k]; });
     Object.assign(kr, draft);
     saveMine(lec);
-    render();
+    if (keepText) {
+      // 心得是在「離開欄位」時存的，這時手指可能正按著別的按鈕；重畫會讓那一下沒反應
+      lastSig = mySig();
+      holdUntil = Date.now() + 400;
+    } else {
+      render();
+    }
     if (toastMsg) showToast(toastMsg);
+    return true;
   }
 
   function updateSetupFor(type) {
@@ -864,6 +883,11 @@
         const name = document.getElementById('selfName').value.trim();
         const vision = document.getElementById('selfVision').value.trim();
         if (!name || !vision) { showToast('請填寫姓名與年度愿景'); return; }
+        if (state.cloudUid) {
+          // 雲端名單還沒下載完就建立，會讓已有資料的人多出第二份
+          if (!global.VowStore.isLecturersLoaded()) { showToast('正在讀取雲端資料，請稍候幾秒再按一次'); return; }
+          if (getMyLecturer()) { render(); showToast('已找到您原本的愿力表，不需要重新建立'); return; }
+        }
         const newId = 'L_' + (global.VowStore.newId ? global.VowStore.newId() : Date.now().toString(36));
         const newLec = {
           id: newId,
@@ -950,11 +974,10 @@
           state.activeGoalIndex = lec.goals.length - 1;
         } else {
           const idx = lec.goals.findIndex((g) => g.id === choice);
-          if (idx >= 0) {
-            if (!Array.isArray(lec.goals[idx].krs)) lec.goals[idx].krs = [];
-            lec.goals[idx].krs.push(newKr);
-            state.activeGoalIndex = idx;
-          }
+          if (idx < 0) { showToast('這個目標已在別的裝置刪除，請改選其他目標'); return; }
+          if (!Array.isArray(lec.goals[idx].krs)) lec.goals[idx].krs = [];
+          lec.goals[idx].krs.push(newKr);
+          state.activeGoalIndex = idx;
         }
         state.tab = 'monthly';
         saveMine(lec);
@@ -991,10 +1014,17 @@
     root.querySelectorAll('[data-action="reflection-input"]').forEach((inp) => {
       inp.onchange = (e) => {
         const txt = e.target.value;
-        mutateKr(inp.dataset.goal, inp.dataset.kr, (kr) => {
+        const saved = mutateKr(inp.dataset.goal, inp.dataset.kr, (kr) => {
           if (!kr.reflections) kr.reflections = {};
           kr.reflections[state.activeMonth] = txt;
-        }, `已儲存 ${state.activeMonth} 月心得`);
+        }, `已儲存 ${state.activeMonth} 月心得`, true);
+        if (!saved) return;
+        inp.defaultValue = txt; // 已存檔，不再算草稿
+        const btn = inp.closest('.v2-kr') && inp.closest('.v2-kr').querySelector('[data-action="toggle-reflection"]');
+        if (btn) {
+          btn.classList.toggle('has', Boolean(txt));
+          btn.innerHTML = `${icon('chat')} ${txt ? '已寫心得' : '寫心得'}`;
+        }
       };
     });
 
@@ -1167,6 +1197,7 @@
    * 原本每次都整頁重畫，打到一半的字會消失；改成只看和自己有關的資料。 */
   let lastSig = '';
   let renderPending = false;
+  let holdUntil = 0; // 這個時間之前先不因雲端更新重畫
   function mySig() {
     const lec = getMyLecturer();
     const st = global.VowEngine.getSettings ? global.VowEngine.getSettings() : null;
@@ -1178,20 +1209,22 @@
     const a = document.activeElement;
     return Boolean(a && a.closest && a.closest('#pwaApp') && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
   }
+  /** 畫面上有還沒送出的內容（鍵盤收起、焦點已離開也算） */
+  function hasDraft() {
+    return Array.from(document.querySelectorAll('#pwaApp input, #pwaApp textarea')).some((el) => (
+      el.type === 'radio' || el.type === 'checkbox' ? el.checked !== el.defaultChecked : el.value !== el.defaultValue
+    ));
+  }
   function onCloudChange() {
-    const sig = mySig();
-    if (sig === lastSig) return;
-    if (isEditing()) { renderPending = true; return; }
-    lastSig = sig;
+    const hold = holdUntil - Date.now();
+    if (hold > 0) { setTimeout(onCloudChange, hold); return; }
+    if (mySig() === lastSig) return;
+    if (isEditing() || hasDraft()) { renderPending = true; return; }
     render();
   }
   document.addEventListener('focusout', () => {
     setTimeout(() => {
-      if (renderPending && !isEditing()) {
-        renderPending = false;
-        lastSig = mySig();
-        render();
-      }
+      if (renderPending && !isEditing() && !hasDraft()) render();
     }, 300);
   });
 
@@ -1202,7 +1235,6 @@
     const status = await global.VowStore.initCloudIfConfigured(onCloudChange);
     state.cloudMode = status.mode;
     state.cloudUid = status.uid;
-    lastSig = mySig();
     render();
   }
 
