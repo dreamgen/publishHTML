@@ -70,7 +70,10 @@
 .v2-bar { height: 6px; border-radius: 3px; background: var(--v-track); overflow: hidden; }
 .v2-bar > i { display: block; height: 100%; background: var(--v-moss-bar); border-radius: 3px; }
 .v2-btn { height: 48px; padding: 0 18px; border-radius: 14px; border: 1px solid transparent; font-size: 15px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer; text-decoration: none; }
-.v2-btn-primary { background: var(--v-moss); color: #fff; }
+.v2-btn-primary, .v2 a.v2-btn-primary, a.v2-btn-primary[data-action] { background: var(--v-moss); color: #fff; }
+.v2-login-help { padding: 16px; display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 1.7; text-align: left; }
+.v2-login-help b { font-size: 15px; }
+.v2-login-help p { margin: 0; }
 .v2-btn-deep { background: var(--v-deep); color: #fff; }
 .v2-btn-line { background: #fff; color: var(--v-ink); border-color: var(--v-line-2); }
 .v2-btn-text { background: transparent; color: var(--v-moss-ink); padding: 0 8px; }

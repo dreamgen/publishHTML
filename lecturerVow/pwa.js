@@ -195,6 +195,20 @@
   }
 
   /* ---------------- onboarding ---------------- */
+  /** 按過 LINE 登入卻沒成功時，提供不會再卡在同一頁的替代方式 */
+  function renderLoginHelp() {
+    const S0 = global.VowStore;
+    if (!S0.hasFailedLogin()) return '';
+    return `
+      <div class="v2-card v2-login-help" role="status">
+        <b>剛才 LINE 登入沒有成功嗎？</b>
+        ${S0.getLoginError() ? `<p>${esc(S0.getLoginError())}</p>` : ''}
+        <p>如果出現紅字「無法登入」，請在那一頁<strong>長按</strong>最下方的「使用LINE應用程式登入」，再選「在LINE中打開」。</p>
+        <p>還是不行，可改用 LINE 的電子郵件帳號與密碼登入：</p>
+        <a class="v2-btn v2-btn-line" data-action="line-login" href="${esc(S0.lineLoginUrl({ disableAuto: true }))}">改用帳號密碼登入</a>
+      </div>`;
+  }
+
   function renderOnboarding() {
     const cfg = global.VOW_CONFIG || {};
     const hasLineLogin = Boolean(cfg.lineChannelId && cfg.lineWorkerUrl);
@@ -211,10 +225,11 @@
         <div class="v2-onb-body">
           <div class="v2-onb-body-in">
             ${hasLineLogin && !state.cloudUid ? `
-              <button type="button" class="v2-btn v2-btn-primary" style="height:56px;font-size:17px;border-radius:16px;" data-action="line-login">
+              <a class="v2-btn v2-btn-primary" style="height:56px;font-size:17px;border-radius:16px;" data-action="line-login" href="${esc(global.VowStore.lineLoginUrl({ liff: true }))}">
                 ${icon('line')} 使用 LINE 帳號登入
-              </button>
+              </a>
               <div class="v2-mute" style="font-size:12px;text-align:center;margin-top:-8px;">登入後資料會自動同步，換手機也不會遺失</div>
+              ${renderLoginHelp()}
               <div class="v2-or">或</div>
             ` : ''}
 
@@ -1052,7 +1067,7 @@
       const action = btn.dataset.action;
 
       if (action === 'line-login') {
-        if (!global.VowStore.startLineLogin()) showToast('尚未設定 LINE Channel ID');
+        global.VowStore.markLoginTry(); // 由 <a href> 直接前往，不用 JS 轉址
       } else if (action === 'go-tab') {
         state.tab = btn.dataset.tab;
         if (state.tab === 'monthly') state.elderStep = 0;
@@ -1237,6 +1252,11 @@
     state.cloudUid = status.uid;
     render();
   }
+
+  // 從 LINE 登入頁按「返回」時，瀏覽器可能直接還原舊畫面，需重畫才會出現替代登入方式
+  global.addEventListener('pageshow', (e) => {
+    if (e.persisted && !state.cloudUid && !hasDraft()) render();
+  });
 
   global.addEventListener('DOMContentLoaded', boot);
 })(window);

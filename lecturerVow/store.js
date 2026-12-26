@@ -18,6 +18,8 @@
   const STORAGE_KEY = 'lecturer_vow_pwa_v1';
   const NODES_KEY = 'lecturer_vow_nodes_v1';
   const NAME_KEY = 'lecturer_vow_line_name';
+  const LOGIN_TRY_KEY = 'lecturer_vow_line_login_try';
+  const LOGIN_TRY_TTL = 30 * 60 * 1000;
   const cfg = global.VOW_CONFIG || {};
   const rootPath = cfg.root || 'vow2026';
   const NODE_NAMES = ['settings', 'admins', 'invites', 'bindRequests', 'reviews', 'audit', 'printLogs', 'reminderRules', 'reminderLogs'];
@@ -30,6 +32,7 @@
   let fbDb = null;
   let fbAuth = null;
   let currentUid = null;
+  let lineLoginError = '';
   let currentLineName = localStorage.getItem(NAME_KEY) || '';
   let mode = 'local';
   let onDataChangeCb = null;
@@ -141,6 +144,10 @@
       // 若網址帶有 LINE Login OAuth 回傳的 code，向 Worker 交換 Firebase Custom Token
       const params = new URLSearchParams(global.location.search);
       const code = params.get('code');
+      if (!code && params.get('error') && params.get('state')) {
+        lineLoginError = params.get('error') === 'access_denied' ? '您在 LINE 取消了授權，尚未登入。' : 'LINE 沒有完成登入，請再試一次。';
+        global.history.replaceState({}, '', global.location.origin + global.location.pathname);
+      }
       if (code && cfg.lineWorkerUrl) {
         const cleanRedirect = global.location.origin + global.location.pathname;
         global.history.replaceState({}, '', cleanRedirect);
@@ -157,14 +164,18 @@
               currentLineName = data.name;
               localStorage.setItem(NAME_KEY, data.name);
             }
+          } else {
+            lineLoginError = 'LINE 已授權，但系統登入沒有完成，請再試一次。';
           }
         } catch {
-          // 登入失敗時維持未登入
+          // 登入失敗時維持未登入，由登入畫面顯示原因
+          lineLoginError = '連線不穩，登入沒有完成，請再試一次。';
         }
       }
 
-      // 若有 LIFF ID，嘗試無縫登入
-      if (cfg.liffId && cfg.lineWorkerUrl && !fbAuth.currentUser) {
+      // 若有 LIFF ID，在 LINE 內開啟時無縫登入（liff.state：LIFF 網址轉入，須由 liff.init 還原 ?tab=）
+      const viaLiff = /\bLine\//i.test(global.navigator.userAgent) || params.has('liff.state');
+      if (cfg.liffId && viaLiff && cfg.lineWorkerUrl && !fbAuth.currentUser) {
         try {
           await loadScript('https://static.line-scdn.net/liff/edge/2/sdk.js');
           await global.liff.init({ liffId: cfg.liffId });
@@ -195,6 +206,8 @@
       subscribeNode('settings');
       if (user) {
         currentUid = user.uid;
+        lineLoginError = '';
+        clearLoginTry();
         subscribeCloudLecturers();
         wanted.filter((n) => n !== 'settings').forEach(subscribeNode);
       }
@@ -412,12 +425,42 @@
     currentUid = null;
   }
 
-  function startLineLogin() {
-    if (!cfg.lineChannelId) return false;
+  /**
+   * LINE 登入網址。請放在 <a href> 讓使用者直接點：iOS 的 Universal Link 用 JS 轉址時，
+   * 常常叫不出 LINE App，會停在「無法登入」的帳號密碼頁。
+   * opts.disableAuto：關閉自動登入（自動登入失敗後重試用，否則會一直失敗）
+   * opts.liff：手機的外部瀏覽器改以 LIFF 網址回到 LINE 內開啟（需設定 liffId）
+   */
+  function lineLoginUrl(opts) {
+    if (!cfg.lineChannelId) return '';
+    const o = opts || {};
+    const ua = global.navigator.userAgent;
+    const isIOS = /iPhone|iPad|iPod/i.test(ua);
+    const inLine = /\bLine\//i.test(ua);
+    if (o.liff && cfg.liffId && !o.disableAuto && !inLine && (isIOS || /Android/i.test(ua))) {
+      return `https://liff.line.me/${encodeURIComponent(cfg.liffId)}`;
+    }
     const redirectUri = encodeURIComponent(global.location.origin + global.location.pathname);
     const state = Math.random().toString(36).slice(2);
-    global.location.href = `https://access.line.me/oauth2/v2.1/authorize?response_type=code&client_id=${encodeURIComponent(cfg.lineChannelId)}&redirect_uri=${redirectUri}&state=${state}&scope=profile%20openid`;
-    return true;
+    // iPhone「加入主畫面」的 App 跳去 LINE 後只會回到 Safari，登不進來，所以一律關閉自動登入
+    const noAuto = o.disableAuto || (isIOS && global.navigator.standalone === true);
+    return `https://access.line.me/oauth2/v2.1/authorize?response_type=code&client_id=${encodeURIComponent(cfg.lineChannelId)}&redirect_uri=${redirectUri}&state=${state}&scope=profile%20openid${noAuto ? '&disable_auto_login=true' : ''}`;
+  }
+
+  /** 記下「按過登入」；回到登入畫面仍未登入時，據此顯示替代登入方式 */
+  function markLoginTry() {
+    try { localStorage.setItem(LOGIN_TRY_KEY, String(Date.now())); } catch { /* ignore */ }
+  }
+  function clearLoginTry() {
+    try { localStorage.removeItem(LOGIN_TRY_KEY); } catch { /* ignore */ }
+  }
+  function hasFailedLogin() {
+    if (currentUid) return false;
+    if (lineLoginError) return true;
+    try { return Date.now() - Number(localStorage.getItem(LOGIN_TRY_KEY) || 0) < LOGIN_TRY_TTL; } catch { return false; }
+  }
+  function getLoginError() {
+    return lineLoginError;
   }
 
   /**
@@ -462,7 +505,10 @@
     getMode,
     getRoot,
     signOut,
-    startLineLogin,
+    lineLoginUrl,
+    markLoginTry,
+    hasFailedLogin,
+    getLoginError,
     sendSinglePush
   };
 })(window);

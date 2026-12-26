@@ -239,6 +239,20 @@
   }
 
   /* ================= gate (登入與授權) ================= */
+  /** 按過 LINE 登入卻沒成功時，提供不會再卡在同一頁的替代方式 */
+  function renderLoginHelp() {
+    const S0 = global.VowStore;
+    if (!S0.hasFailedLogin()) return '';
+    return `
+      <div class="v2-card v2-login-help" role="status">
+        <b>剛才 LINE 登入沒有成功嗎？</b>
+        ${S0.getLoginError() ? `<p>${esc(S0.getLoginError())}</p>` : ''}
+        <p>如果出現紅字「無法登入」，請在那一頁<strong>長按</strong>最下方的「使用LINE應用程式登入」，再選「在LINE中打開」。</p>
+        <p>還是不行，可改用 LINE 的電子郵件帳號與密碼登入：</p>
+        <a class="v2-btn v2-btn-line" data-action="gate-login" href="${esc(S0.lineLoginUrl({ disableAuto: true }))}">改用帳號密碼登入</a>
+      </div>`;
+  }
+
   function renderGate() {
     const g = state.gate;
     const name = S.getLineName();
@@ -247,7 +261,8 @@
       body = `
         <h1>管理端登入</h1>
         <p>請用 LINE 登入。登入後依你的角色顯示可管理的單位與功能。</p>
-        <button type="button" class="v2-btn v2-btn-primary" style="height:52px;" data-action="gate-login">${ic('line')} 使用 LINE 登入</button>
+        <a class="v2-btn v2-btn-primary" style="height:52px;" data-action="gate-login" href="${esc(S.lineLoginUrl())}">${ic('line')} 使用 LINE 登入</a>
+        ${renderLoginHelp()}
         ${sessionStorage.getItem(INVITE_KEY) ? '<p class="v2-mute">你收到的邀請會在登入後自動套用。</p>' : ''}`;
     } else if (g.kind === 'bootstrap') {
       body = `
@@ -1302,7 +1317,7 @@
   /* ================= actions ================= */
   async function gateAction(action) {
     if (action === 'gate-login') {
-      if (!S.startLineLogin()) showToast('尚未設定 LINE Login（config.js 的 lineChannelId）');
+      S.markLoginTry(); // 由 <a href> 直接前往，不用 JS 轉址
       return;
     }
     if (action === 'gate-reload') { global.location.reload(); return; }
@@ -1821,7 +1836,7 @@
       if (e.target.closest('input[type="checkbox"], label input, select')) return;
       const el = e.target.closest('[data-action]');
       if (!el || el.disabled) return;
-      e.preventDefault();
+      if (el.dataset.action !== 'gate-login') e.preventDefault(); // LINE 登入要讓連結自己前往
       handleAction(el.dataset.action, el).catch((err) => { console.error(err); showToast('發生錯誤，請重試'); });
     });
     app.addEventListener('keydown', (e) => {
@@ -1916,6 +1931,11 @@
     await resolveGate();
     render();
   }
+
+  // 從 LINE 登入頁按「返回」還原舊畫面時，重畫以顯示替代登入方式
+  global.addEventListener('pageshow', (e) => {
+    if (e.persisted && state.gate && state.gate.kind === 'login') render();
+  });
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
