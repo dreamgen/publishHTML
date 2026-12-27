@@ -720,13 +720,14 @@
           <label class="v2-q" for="mKrReason" style="margin-top:6px;">5　原因與考量<small>選填</small></label>
           <textarea id="mKrReason" class="v2-input" rows="2" placeholder="例：從已有的文本開始練習"></textarea>
         </div>
-      </form>
-      <div class="v2-actionbar no-print">
-        <div class="v2-actionbar-in">
-          <button type="button" class="v2-btn v2-btn-line" data-action="go-tab" data-tab="overview">取消</button>
-          <button type="submit" form="mobileAddForm" class="v2-btn v2-btn-primary" style="flex:1;">確認新增</button>
+        <div id="mNewError" class="hidden" role="alert" style="padding:10px 12px;border-radius:12px;background:#F6ECEC;color:#8F3F22;font-size:14px;font-weight:600;line-height:1.5;"></div>
+        <div class="v2-actionbar no-print">
+          <div class="v2-actionbar-in">
+            <button type="button" class="v2-btn v2-btn-line" data-action="go-tab" data-tab="overview">取消</button>
+            <button type="button" class="v2-btn v2-btn-primary" style="flex:1;" data-action="submit-new-kr">確認新增</button>
+          </div>
         </div>
-      </div>`;
+      </form>`;
   }
 
   /* ---------------- print ---------------- */
@@ -858,6 +859,94 @@
     if (note) note.textContent = notes[type] || '';
   }
 
+  function submitNewKr() {
+    const addForm = document.getElementById('mobileAddForm');
+    if (!addForm) return;
+    const errBox = document.getElementById('mNewError');
+    const showFormError = (msg, targetEl) => {
+      if (errBox) {
+        errBox.textContent = msg;
+        errBox.classList.remove('hidden');
+      }
+      showToast(msg);
+      if (targetEl) {
+        try { targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+        try { targetEl.focus(); } catch (_) {}
+      }
+    };
+    if (errBox) errBox.classList.add('hidden');
+
+    const lec = getMyLecturer();
+    if (!lec) { showFormError('請先建立或認領講師身分'); return; }
+    if (!Array.isArray(lec.goals)) lec.goals = [];
+
+    const newGoalInp = document.getElementById('mNewGoalInput');
+    const choiceEl = addForm.querySelector('input[name="mGoal"]:checked');
+    const choice = choiceEl ? choiceEl.value : 'NEW';
+    if (choice === 'NEW' && newGoalInp && !newGoalInp.value.trim()) {
+      showFormError('請先輸入「新的愿力目標名稱」', newGoalInp);
+      return;
+    }
+
+    const krTitleInp = document.getElementById('mKrTitle');
+    const krTitle = krTitleInp ? krTitleInp.value.trim() : '';
+    if (!krTitle) {
+      showFormError('請先輸入「關鍵成果（小目標）名稱」', krTitleInp);
+      return;
+    }
+
+    const typeEl = addForm.querySelector('input[name="mKrType"]:checked') || addForm.querySelector('input[name="mKrType"]');
+    if (!typeEl) { showFormError('請先選擇衡量進度的方式'); return; }
+    const type = typeEl.value;
+
+    const newKr = {
+      id: 'KR_' + Date.now(),
+      title: krTitle,
+      action: (document.getElementById('mKrAction') || {}).value ? document.getElementById('mKrAction').value.trim() : '',
+      reason: (document.getElementById('mKrReason') || {}).value ? document.getElementById('mKrReason').value.trim() : '',
+      type,
+      targetValue: 100,
+      unitLabel: '%',
+      monthlyValues: {},
+      reflections: {}
+    };
+    if (type === 'COUNT') {
+      newKr.targetValue = Math.max(1, Number((document.getElementById('mKrTarget') || {}).value || 12));
+      newKr.unitLabel = ((document.getElementById('mKrUnit') || {}).value || '').trim() || '次';
+    } else if (type === 'PERIODIC') {
+      const dur = Number((addForm.querySelector('input[name="mDur"]:checked') || {}).value || 6);
+      newKr.targetValue = dur;
+      newKr.durationMonths = dur;
+      newKr.unitLabel = '月';
+    } else if (type === 'MILESTONE') {
+      newKr.milestones = [1, 2, 3, 4].map((i) => ((document.getElementById(`mMs${i}`) || {}).value || '').trim()).filter(Boolean);
+      if (!newKr.milestones.length) newKr.milestones = ['階段 1'];
+      newKr.targetValue = newKr.milestones.length;
+      newKr.unitLabel = '階段';
+    } else if (type === 'QUALITATIVE') {
+      newKr.targetValue = 5;
+      newKr.unitLabel = '分';
+    }
+
+    if (choice === 'NEW') {
+      const gTitle = newGoalInp ? newGoalInp.value.trim() : '';
+      if (!gTitle) { showFormError('請先輸入「新的愿力目標名稱」', newGoalInp); return; }
+      lec.goals.push({ id: 'G_' + Date.now(), title: gTitle, krs: [newKr] });
+      state.activeGoalIndex = lec.goals.length - 1;
+    } else {
+      const idx = lec.goals.findIndex((g) => g.id === choice);
+      if (idx < 0) { showFormError('這個目標已在別的裝置刪除，請改選其他目標'); return; }
+      if (!Array.isArray(lec.goals[idx].krs)) lec.goals[idx].krs = [];
+      lec.goals[idx].krs.push(newKr);
+      state.activeGoalIndex = idx;
+    }
+    state.tab = 'monthly';
+    saveMine(lec);
+    render();
+    global.scrollTo({ top: 0, behavior: 'smooth' });
+    showToast(`已新增「${newKr.title}」`);
+  }
+
   function bindEvents() {
     const root = document.getElementById('pwaApp');
 
@@ -946,59 +1035,7 @@
 
       addForm.onsubmit = (e) => {
         e.preventDefault();
-        const lec = getMyLecturer();
-        if (!lec) { showToast('請先建立或認領講師身分'); return; }
-        if (!Array.isArray(lec.goals)) lec.goals = [];
-        const choice = (addForm.querySelector('input[name="mGoal"]:checked') || {}).value || 'NEW';
-        const krTitle = document.getElementById('mKrTitle').value.trim();
-        if (!krTitle) { showToast('請輸入關鍵成果（小目標）名稱'); document.getElementById('mKrTitle').focus(); return; }
-        const type = addForm.querySelector('input[name="mKrType"]:checked').value;
-        const newKr = {
-          id: 'KR_' + Date.now(),
-          title: krTitle,
-          action: document.getElementById('mKrAction').value.trim(),
-          reason: document.getElementById('mKrReason').value.trim(),
-          type,
-          targetValue: 100,
-          unitLabel: '%',
-          monthlyValues: {},
-          reflections: {}
-        };
-        if (type === 'COUNT') {
-          newKr.targetValue = Math.max(1, Number(document.getElementById('mKrTarget').value || 12));
-          newKr.unitLabel = document.getElementById('mKrUnit').value.trim() || '次';
-        } else if (type === 'PERIODIC') {
-          const dur = Number((addForm.querySelector('input[name="mDur"]:checked') || {}).value || 6);
-          newKr.targetValue = dur;
-          newKr.durationMonths = dur;
-          newKr.unitLabel = '月';
-        } else if (type === 'MILESTONE') {
-          newKr.milestones = [1, 2, 3, 4].map((i) => document.getElementById(`mMs${i}`).value.trim()).filter(Boolean);
-          if (!newKr.milestones.length) newKr.milestones = ['階段 1'];
-          newKr.targetValue = newKr.milestones.length;
-          newKr.unitLabel = '階段';
-        } else if (type === 'QUALITATIVE') {
-          newKr.targetValue = 5;
-          newKr.unitLabel = '分';
-        }
-
-        if (choice === 'NEW') {
-          const gTitle = newGoalInp.value.trim();
-          if (!gTitle) { showToast('請輸入新的愿力目標名稱'); newGoalInp.focus(); return; }
-          lec.goals.push({ id: 'G_' + Date.now(), title: gTitle, krs: [newKr] });
-          state.activeGoalIndex = lec.goals.length - 1;
-        } else {
-          const idx = lec.goals.findIndex((g) => g.id === choice);
-          if (idx < 0) { showToast('這個目標已在別的裝置刪除，請改選其他目標'); return; }
-          if (!Array.isArray(lec.goals[idx].krs)) lec.goals[idx].krs = [];
-          lec.goals[idx].krs.push(newKr);
-          state.activeGoalIndex = idx;
-        }
-        state.tab = 'monthly';
-        saveMine(lec);
-        render();
-        global.scrollTo({ top: 0, behavior: 'smooth' });
-        showToast(`已新增「${newKr.title}」`);
+        submitNewKr();
       };
     }
 
@@ -1068,6 +1105,8 @@
 
       if (action === 'line-login') {
         global.VowStore.markLoginTry(); // 由 <a href> 直接前往，不用 JS 轉址
+      } else if (action === 'submit-new-kr') {
+        submitNewKr();
       } else if (action === 'go-tab') {
         state.tab = btn.dataset.tab;
         if (state.tab === 'monthly') state.elderStep = 0;
