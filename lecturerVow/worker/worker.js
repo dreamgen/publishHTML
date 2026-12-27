@@ -18,6 +18,8 @@
  * UI v2（2026-12）：Webhook 改回覆 Flex 卡片（星級卡／本月回報卡／歡迎卡／說明卡）＋ 快速回覆按鈕；
  * 管理端「提醒」改由 Worker 讀取講師資料後組成 Flex 提醒卡單人 Push。
  */
+import { handleChat, isStart, mergeGoals, TYPES } from './chat-flow.js';
+
 const DEFAULT_DB_URL = 'https://lecturervow-default-rtdb.asia-southeast1.firebasedatabase.app';
 const C = {
   deep: '#2F3A2B',
@@ -121,6 +123,20 @@ async function dbPut(env, path, value) {
   const token = await getGoogleAccessToken(env);
   const res = await fetch(`${dbBase(env)}/${path}.json?access_token=${encodeURIComponent(token)}`, { method: 'PUT', body: JSON.stringify(value) });
   return res.ok;
+}
+/** 讀出目前值 → 修改 → 只在期間沒人改過時寫回（ETag），避免蓋掉網頁端同時存的內容 */
+async function dbTransact(env, path, change) {
+  const token = await getGoogleAccessToken(env);
+  const url = `${dbBase(env)}/${path}.json?access_token=${encodeURIComponent(token)}`;
+  for (let i = 0; i < 4; i++) {
+    const cur = await fetch(url, { headers: { 'X-Firebase-ETag': 'true' } });
+    if (!cur.ok) return false;
+    const next = change(await cur.json());
+    const res = await fetch(url, { method: 'PUT', headers: { 'if-match': cur.headers.get('ETag') }, body: JSON.stringify(next) });
+    if (res.ok) return next;
+    if (res.status !== 412) return false;
+  }
+  return false;
 }
 async function loadSettings(env) {
   try {
@@ -369,6 +385,7 @@ function bar(rate) {
 
 const QUICK_REPLY = {
   items: [
+    ['新增目標', '新增目標'],
     ['本月回報', '回報'],
     ['我的星級', '星級'],
     ['呈表列印', '呈表'],
@@ -409,9 +426,9 @@ function starsCard(env, lec) {
             ],
           };
         })
-        : [T('還沒有愿力目標，打開愿力表新增第一個小目標吧。', { size: 'sm', color: C.ink2 })],
+        : [T('還沒有愿力目標。按「新增目標」，我會一題一題陪您填。', { size: 'sm', color: C.ink2 })],
     },
-    footer: { type: 'box', layout: 'vertical', contents: [uriBtn(`去回報 ${m} 月`, appUrl(env, 'monthly'), 'link')] },
+    footer: { type: 'box', layout: 'vertical', contents: [goals.length ? uriBtn(`去回報 ${m} 月`, appUrl(env, 'monthly'), 'link') : msgBtn('新增目標', '新增目標')] },
   });
 }
 
@@ -475,14 +492,14 @@ function unboundCard(env) {
 }
 
 function helpCard() {
-  return flex('需要什麼幫忙呢？可點選：本月回報、我的星級、呈表列印', {
+  return flex('需要什麼幫忙呢？可點選：新增目標、本月回報、我的星級、呈表列印', {
     type: 'bubble',
     body: {
       type: 'box', layout: 'vertical', paddingAll: '18px', spacing: 'sm',
       contents: [
         T('需要什麼幫忙呢？', { size: 'lg', weight: 'bold', color: C.ink }),
-        T('點選下面的按鈕，或傳關鍵字「回報」「星級」「呈表」給我。', { size: 'sm', color: C.ink2, margin: 'sm' }),
-        { type: 'box', layout: 'vertical', spacing: 'sm', margin: 'lg', contents: [msgBtn('本月回報', '回報'), msgBtn('我的星級', '星級'), msgBtn('呈表列印', '呈表')] },
+        T('點選下面的按鈕，或傳關鍵字「新增目標」「回報」「星級」「呈表」給我。', { size: 'sm', color: C.ink2, margin: 'sm' }),
+        { type: 'box', layout: 'vertical', spacing: 'sm', margin: 'lg', contents: [msgBtn('新增目標（一問一答）', '新增目標'), msgBtn('本月回報', '回報'), msgBtn('我的星級', '星級'), msgBtn('呈表列印', '呈表')] },
         T('有問題請洽所屬單位負責人', { size: 'xs', color: C.mute, margin: 'lg' }),
       ],
     },
@@ -526,9 +543,52 @@ async function buildReply(env, userId, rawText) {
   return [starsCard(env, lec)];
 }
 
+/** 1 對 1 問答填寫；與填寫無關時回傳 null，由關鍵字回覆接手 */
+async function chatReply(env, ev) {
+  const userId = ev.source && ev.source.userId;
+  if (!userId || !env.FIREBASE_CLIENT_EMAIL || !env.FIREBASE_PRIVATE_KEY) return null;
+  const text = ev.type === 'message' ? ev.message.text : '';
+  const data = ev.type === 'postback' ? (ev.postback && ev.postback.data) || '' : '';
+  if (ev.source.type !== 'user') {
+    return isStart(text) || data.startsWith('vow|') ? [{ type: 'text', text: '為了保護您的內容，請到和我的 1 對 1 聊天室傳「新增目標」。' }] : null;
+  }
+  // 問答會寫入資料，沒有簽章驗證就無法確認訊息真的來自本人
+  if (!env.LINE_MESSAGING_SECRET) {
+    return isStart(text) || data.startsWith('vow|') ? [{ type: 'text', text: '問答填寫尚未啟用，請先從愿力表網頁新增目標。' }] : null;
+  }
+  const draftPath = `chatDrafts/${userId}`;
+  const io = {
+    getDraft: () => dbGet(env, draftPath),
+    putDraft: async (d) => { if (!(await dbPut(env, draftPath, d))) throw new Error('draft write failed'); },
+    getLecturer: async () => {
+      const { lec, ok } = await findLecturerByLineUser(env, userId);
+      if (!ok) throw new Error('db read failed');
+      return lec;
+    },
+    getTypes: async () => {
+      const on = (await dbGet(env, 'settings/types')) || {};
+      return TYPES.map((t) => t[0]).filter((k) => on[k] !== false);
+    },
+    save: async (d) => {
+      const lec = await dbGet(env, `lecturers/${d.lecId}`);
+      if (!lec || lec.status === 'disabled' || stripLine(lec.lineUid) !== userId) return { ok: false, unbound: true };
+      const goals = await dbTransact(env, `lecturers/${d.lecId}/goals`, (cur) => mergeGoals(cur, d));
+      if (!goals) return { ok: false };
+      return { ok: true, goalId: goals.find((g) => g.krs.some((k) => k.id === `KR_${d.id}`)).id, url: appUrl(env, 'overview') };
+    },
+  };
+  try {
+    const out = await handleChat(io, { text, data, eventId: ev.webhookEventId });
+    return out && out.unbound ? [unboundCard(env)] : out;
+  } catch {
+    return [{ type: 'text', text: '連線不穩，剛才那一則沒有記到，請再傳一次。' }];
+  }
+}
+
 async function lineReply(env, replyToken, messages) {
   const msgs = messages.slice(0, 5);
-  msgs[msgs.length - 1] = { ...msgs[msgs.length - 1], quickReply: QUICK_REPLY };
+  // 問答填寫中的題目自帶「上一題／取消」，不要換成一般選單
+  msgs[msgs.length - 1] = { quickReply: QUICK_REPLY, ...msgs[msgs.length - 1] };
   return fetch('https://api.line.me/v2/bot/message/reply', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.LINE_MESSAGING_TOKEN}` },
@@ -573,10 +633,13 @@ export default {
           if (ev.type === 'follow') {
             const { lec } = await findLecturerByLineUser(env, userId);
             await lineReply(env, ev.replyToken, [lec ? welcomeCard(env, lec) : unboundCard(env)]);
-          } else if (ev.type === 'message' && ev.message?.type === 'text') {
-            await lineReply(env, ev.replyToken, await buildReply(env, userId, ev.message.text));
-          } else if (ev.type === 'postback') {
-            await lineReply(env, ev.replyToken, await buildReply(env, userId, ev.postback?.data || ''));
+          } else if ((ev.type === 'message' && ev.message?.type === 'text') || ev.type === 'postback') {
+            const chat = await chatReply(env, ev);
+            if (chat) {
+              if (chat.length) await lineReply(env, ev.replyToken, chat);
+              continue;
+            }
+            await lineReply(env, ev.replyToken, await buildReply(env, userId, ev.type === 'postback' ? ev.postback?.data || '' : ev.message.text));
           }
         }
         return json({ ok: true });

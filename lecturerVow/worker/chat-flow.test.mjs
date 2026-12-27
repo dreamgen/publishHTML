@@ -1,0 +1,177 @@
+// 執行：node --test worker/chat-flow.test.mjs（用假的 LINE 與 Firebase，不會連線）
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHmac, generateKeyPairSync } from 'node:crypto';
+import { hintsFor, isStart, parseCount, parseMonths, parseSteps, suggestType } from './chat-flow.js';
+
+const { default: worker } = await import('./worker.js');
+const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
+const env = { LINE_MESSAGING_TOKEN: 't', LINE_MESSAGING_SECRET: 'sec', FIREBASE_CLIENT_EMAIL: 'a@b', FIREBASE_PRIVATE_KEY: privateKey, ALLOWED_ORIGIN: 'https://x.test' };
+
+let db; let replies; let failGoalsPut = 0; let onGoalsGet = null; let evNo = 0;
+const parts = (u) => new URL(u).pathname.replace(/^\/vow2026\//, '').replace(/\.json$/, '').split('/');
+const getIn = (p) => p.reduce((o, k) => (o == null ? null : o[k] ?? null), db);
+// 模擬 Firebase：null、空物件、空陣列不會留下
+const prune = (v) => {
+  if (v === null || typeof v !== 'object') return v;
+  const e = Object.entries(v).map(([k, x]) => [k, prune(x)]).filter(([, x]) => x !== null && x !== undefined);
+  if (!e.length) return null;
+  return Array.isArray(v) ? e.map(([, x]) => x) : Object.fromEntries(e);
+};
+globalThis.fetch = async (url, o = {}) => {
+  if (url.includes('oauth2.googleapis')) return Response.json({ access_token: 'g', expires_in: 3600 });
+  if (url.includes('api.line.me')) { replies.push(JSON.parse(o.body)); return Response.json({}); }
+  const p = parts(url); const isGoals = p[2] === 'goals';
+  const tag = () => JSON.stringify(getIn(p));
+  if (o.method === 'PUT') {
+    if (isGoals && failGoalsPut > 0) { failGoalsPut -= 1; return new Response('{}', { status: 500 }); }
+    if (o.headers?.['if-match'] && o.headers['if-match'] !== encodeURIComponent(tag())) return new Response('{}', { status: 412 });
+    const v = prune(JSON.parse(o.body)); let c = db;
+    p.slice(0, -1).forEach((k) => { c = c[k] ??= {}; });
+    if (v === null) delete c[p.at(-1)]; else c[p.at(-1)] = v;
+    return Response.json(v);
+  }
+  const res = new Response(tag(), { headers: { ETag: encodeURIComponent(tag()) } });
+  if (isGoals && onGoalsGet) { const f = onGoalsGet; onGoalsGet = null; f(); }
+  return res;
+};
+const reset = (goals) => {
+  db = { settings: { types: {} }, lecturers: { L1: { id: 'L1', name: '王小明', unit: '先天', status: 'active', lineUid: 'line:U1', ...(goals ? { goals } : {}) } } };
+  replies = []; failGoalsPut = 0; onGoalsGet = null;
+};
+async function post(ev, e = env) {
+  const body = JSON.stringify({ events: [{ replyToken: 'r', source: { type: 'user', userId: 'U1' }, webhookEventId: `e${++evNo}`, ...ev }] });
+  const sig = createHmac('sha256', 'sec').update(body).digest('base64');
+  const n = replies.length;
+  const res = await worker.fetch(new Request('https://w.test/line/webhook', { method: 'POST', body, headers: { 'x-line-signature': sig } }), e);
+  assert.equal(res.status, 200);
+  const r = replies[n]; if (r) checkLimits(r.messages);
+  return r ? JSON.stringify(r.messages) : '';
+}
+const say = (t, x = {}) => post({ type: 'message', message: { type: 'text', text: t }, ...x });
+const tapData = (data) => post({ type: 'postback', postback: { data } });
+function actions(msgs, out = []) {
+  if (msgs && typeof msgs === 'object') { if (msgs.type && (msgs.data || msgs.uri || msgs.label)) out.push(msgs); Object.values(msgs).forEach((v) => actions(v, out)); }
+  return out;
+}
+const find = (label) => { const a = actions(replies.at(-1).messages).find((x) => x.label?.includes(label)); assert.ok(a, `找不到按鈕 ${label}：${JSON.stringify(replies.at(-1).messages)}`); return a; };
+const tap = (label) => tapData(find(label).data);
+/** LINE 的長度限制 */
+function checkLimits(msgs) {
+  assert.ok(msgs.length <= 5);
+  msgs.forEach((m) => { if (m.type === 'flex') assert.ok(m.altText && m.altText.length <= 400); assert.ok((m.quickReply?.items.length || 0) <= 13); });
+  actions(msgs).forEach((a) => { assert.ok(a.label.length <= 20, a.label); if (a.data) assert.ok(a.data.length <= 300); });
+  (function walk(v) { if (v && typeof v === 'object') { if (v.type === 'text') assert.ok(v.text, '空白文字'); Object.values(v).forEach(walk); } }(msgs));
+}
+const goals = () => db.lecturers.L1.goals;
+
+test('文字解析', () => {
+  assert.deepEqual(parseCount('讀一貫道疑問解答 40 篇'), { n: 40, unit: '篇' });
+  assert.deepEqual(parseCount('十二堂'), { n: 12, unit: '堂' });
+  assert.deepEqual(parseCount('兩百四十次'), { n: 240, unit: '次' });
+  assert.deepEqual(parseCount('２４篇'), { n: 24, unit: '篇' });
+  assert.deepEqual(parseCount('24'), { n: 24, unit: '次' });
+  for (const t of ['讀一貫道疑問解答', '第一堂課', '2026年', '0次', '很多']) assert.equal(parseCount(t), null, t);
+  assert.equal(parseMonths('半年'), 6); assert.equal(parseMonths('十二個月'), 12); assert.equal(parseMonths('2'), null);
+  assert.deepEqual(parseSteps('1. 蒐集資料\n2. 寫稿\n3. 上台'), ['蒐集資料', '寫稿', '上台']);
+  const all = ['COUNT', 'PERIODIC', 'MILESTONE', 'PERCENT', 'QUALITATIVE'];
+  assert.equal(suggestType('每月參與班會', all), 'PERIODIC'); assert.equal(suggestType('讀 24 篇', all), 'COUNT');
+  assert.equal(suggestType('每月參與班會', ['PERCENT']), 'PERCENT');
+  for (const t of ['新增目標', '新增', '我要設定目標', '新增關鍵成果', '填寫愿力']) assert.ok(isStart(t), t);
+  for (const t of ['填寫', '回報', '目標', '我的愿力']) assert.ok(!isStart(t), t);
+  assert.equal(hintsFor('action', '每週日晚上和同修一起讀，寫心得').length, 0);
+  assert.ok(hintsFor('goal', '讀經').length);
+});
+
+test('第一次填寫：補充提示、完整存檔', async () => {
+  reset();
+  assert.match(await say('新增目標'), /今年想在哪方面精進/);
+  assert.match(await say('讀經'), /可以再補充/);
+  assert.match(await say('能夠自己講解'), /要做到什麼/);
+  assert.match(await say('讀疑問解答24篇'), /累積次數（建議）/);
+  await tap('累積次數');
+  assert.match(await tap('24 篇'), /平常會怎麼做/);
+  assert.match(await say('讀一篇'), /多久做一次/);
+  assert.match(await tap('這樣就好'), /為什麼想做/);
+  assert.match(await tap('跳過'), /最後確認/);
+  assert.equal(goals(), undefined, '確認前不可寫入');
+  const old = find('確認儲存').data;
+  assert.match(await tap('確認儲存'), /已存進愿力表/);
+  const [g] = goals(); const [k] = g.krs;
+  assert.equal(g.title, '讀經，能夠自己講解');
+  assert.deepEqual([k.title, k.type, k.targetValue, k.unitLabel, k.action, k.reason], ['讀疑問解答24篇', 'COUNT', 24, '篇', '讀一篇', '']);
+  assert.equal(db.chatDrafts?.U1, undefined);
+  const again = find('同目標再加一項').data;
+  assert.match(await tapData(old), /已經存好或取消/);
+  assert.equal(goals()[0].krs.length, 1);
+  assert.match(await tapData(again), /要做到什麼/);
+  await say('每月參與研究班會後成全討論'); await say('1'); await say('半年'); await say('跳過'); await say('跳過'); await say('確認');
+  assert.equal(goals().length, 1); assert.equal(goals()[0].krs[1].durationMonths, 6);
+});
+
+test('已有目標：選數字、里程碑、修改、上一題', async () => {
+  reset([{ id: 'G1', title: '舊目標', krs: [{ id: 'K1', title: 'a', type: 'PERCENT', monthlyValues: { 1: 30 } }] }]);
+  assert.match(await say('新增目標'), /要放在哪個/);
+  assert.match(await say('9'), /請回覆 1～1/);
+  assert.match(await say('1'), /目標：舊目標/);
+  await say('準備一個新講題並正式上台');
+  assert.match(await say('隨便'), /請點選其中一種/);
+  await tap('階段里程碑');
+  assert.match(await say('只有一個'), /目前看到 1 個/);
+  await say('蒐集、寫稿、上台');
+  assert.match(await say('上一題'), /會分成哪幾個階段/);
+  await say('蒐集、寫稿、試講、上台');
+  await tap('跳過'); await tap('跳過');
+  await tap('我要修改'); await tap('目標');
+  await tap('建立新的目標');
+  assert.match(await say('能夠落實講台實務'), /最後確認/);
+  await tap('我要修改'); await tap('衡量方式'); await tap('心得自評');
+  assert.match(JSON.stringify(replies.at(-1)), /最後確認/);
+  await tap('我要修改'); await tap('衡量方式'); await tap('累積次數');
+  assert.match(await say('上一題'), /怎麼看進度/);
+  assert.match(await say('上一題'), /心得自評/); assert.match(JSON.stringify(replies.at(-1)), /最後確認/);
+  await tap('確認儲存');
+  assert.deepEqual(goals().map((g) => g.title), ['舊目標', '能夠落實講台實務']);
+  assert.equal(goals()[1].krs[0].targetValue, 5);
+  assert.deepEqual(goals()[0].krs[0].monthlyValues, { 1: 30 });
+});
+
+async function toConfirm() { await say('新增目標'); await say('能夠思考道義問題'); await say('讀完一本書並完成筆記'); await tap('百分比'); await tap('跳過'); await tap('跳過'); }
+
+test('存檔失敗保留草稿；同時有人改資料不會被蓋掉', async () => {
+  reset(); await toConfirm();
+  failGoalsPut = 1;
+  assert.match(await tap('確認儲存'), /沒有存成功/);
+  onGoalsGet = () => { db.lecturers.L1.goals = [{ id: 'GW', title: '網頁剛存的', krs: [{ id: 'KW', title: 'x' }] }]; };
+  assert.match(await tap('確認儲存'), /已存進/);
+  assert.deepEqual(goals().map((g) => g.title), ['網頁剛存的', '能夠思考道義問題']);
+});
+
+test('中途：重送、舊按鈕、選單、閒置、取消、過長', async () => {
+  reset(); await say('新增目標');
+  const ev = { type: 'message', message: { type: 'text', text: '能夠思考道義問題' }, webhookEventId: 'dup' };
+  await post(ev); assert.equal(await post(ev), ''); assert.equal(db.chatDrafts.U1.step, 'krTitle');
+  const stale = find('取消填寫').data;
+  assert.match(await say('字'.repeat(61)), /縮短到 60 字/);
+  await say('讀完一本書並完成筆記');
+  assert.match(await tapData(stale), /前面題目的按鈕/);
+  assert.match(await say('回報'), /本月回報/); assert.equal(db.chatDrafts.U1.step, 'type');
+  assert.match(await say('新增目標'), /要接著填嗎/);
+  assert.match(await tap('接著填'), /怎麼看進度/);
+  db.chatDrafts.U1.updatedAt -= 13 * 3600e3;
+  assert.match(await say('大家早安'), /要接著填嗎/);
+  assert.match(await say('繼續'), /怎麼看進度/);
+  assert.match(await say('取消'), /已取消/); assert.equal(goals(), undefined);
+  assert.match(await say('哈囉'), /需要什麼幫忙/);
+});
+
+test('安全：群組、未綁定、停用、無簽章密鑰、換綁', async () => {
+  reset();
+  assert.match(await say('新增目標', { source: { type: 'group', groupId: 'g', userId: 'U1' } }), /1 對 1/);
+  assert.match(await say('新增目標', { source: { type: 'user', userId: 'U2' } }), /請先綁定/);
+  const { LINE_MESSAGING_SECRET, ...noSec } = env;
+  assert.match(JSON.stringify((await post({ type: 'message', message: { type: 'text', text: '新增目標' } }, noSec))), /尚未啟用/);
+  await toConfirm(); db.lecturers.L1.lineUid = 'line:U9';
+  assert.match(await tap('確認儲存'), /請先綁定/); assert.equal(goals(), undefined);
+  reset(); db.lecturers.L1.status = 'disabled'; assert.match(await say('新增目標'), /停用/);
+});
