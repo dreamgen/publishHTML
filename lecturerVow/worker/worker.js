@@ -14,6 +14,7 @@
  *   APP_URL                    講師 PWA 網址，預設 `${ALLOWED_ORIGIN}/publishHTML/lecturerVow/pwa.html`
  *   FIREBASE_DATABASE_URL      Realtime Database 網址，預設 lecturervow 專案
  *   VOW_ROOT                   資料根節點，預設 vow2026
+ *   LIFF_ID                    LIFF ID；設定後卡片按鈕改用 LIFF 開啟（自動登入）
  *
  * UI v2（2026-12）：Webhook 改回覆 Flex 卡片（星級卡／本月回報卡／歡迎卡／說明卡）＋ 快速回覆按鈕；
  * 管理端「提醒」改由 Worker 讀取講師資料後組成 Flex 提醒卡單人 Push。
@@ -369,7 +370,12 @@ function taipeiMonth() {
 }
 
 /* ---------------- Flex 訊息 ---------------- */
-function appUrl(env, tab) {
+/** 設定 LIFF_ID 時一律給 LIFF 網址：在 LINE 裡點開就自動登入 */
+function appUrl(env, tab, bind) {
+  if (env.LIFF_ID) {
+    const q = new URLSearchParams({ ...(tab ? { tab } : {}), ...(bind ? { bind } : {}) }).toString();
+    return `https://liff.line.me/${env.LIFF_ID}${q ? `?${q}` : ''}`;
+  }
   const base = env.APP_URL || `${env.ALLOWED_ORIGIN}/publishHTML/lecturerVow/pwa.html`;
   return tab ? `${base}${base.includes('?') ? '&' : '?'}tab=${tab}` : base;
 }
@@ -484,7 +490,7 @@ function unboundCard(env) {
       type: 'box', layout: 'vertical', paddingAll: '18px', spacing: 'sm',
       contents: [
         T('歡迎使用講師愿力表', { size: 'lg', weight: 'bold', color: C.ink }),
-        T('還找不到您的愿力表。請用下面的按鈕以 LINE 登入；在法會填過紙本的講師，登入後輸入綁定碼即可接續使用。', { size: 'sm', color: C.ink2, margin: 'md' }),
+        T('還找不到您的愿力表。請用下面的按鈕以 LINE 登入；在法會填過紙本的講師，登入後輸入綁定碼即可接續使用，也可以直接把綁定碼傳給我。', { size: 'sm', color: C.ink2, margin: 'md' }),
       ],
     },
     footer: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [uriBtn('LINE 登入並綁定', appUrl(env)), msgBtn('怎麼使用？', '怎麼用', 'link')] },
@@ -518,6 +524,34 @@ function printCard(env, lec) {
     },
     footer: { type: 'box', layout: 'vertical', contents: [uriBtn('開啟呈表列印', appUrl(env, 'print'))] },
   });
+}
+
+/** 傳綁定碼（或「綁定」）給機器人 → 一鍵綁定按鈕；不是綁定碼就回傳 null */
+const normCode = (s) => String(s || '').normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^VOW(?=.)/, '');
+async function bindReply(env, userId, rawText) {
+  const s = String(rawText || '').normalize('NFKC').replace(/\s+/g, '').toUpperCase();
+  const hit = /^(綁定碼?[:：]?)?(VOW-?)?([A-Z0-9]{3,8})$/.exec(s);
+  const bare = /^(我要)?綁定碼?$/.test(s);
+  // 沒有「綁定」或 VOW 開頭時，只認 V 加 4 碼，一般英文字不處理
+  if (!bare && !(hit && (hit[1] || hit[2] || /^V[A-Z0-9]{4}$/.test(hit[3])))) return null;
+  let list;
+  try { list = await fetchLecturers(env); } catch { list = null; }
+  if (!list) return [{ type: 'text', text: '連線不穩，請稍後再傳一次綁定碼。' }];
+  const mine = list.find((l) => stripLine(l.lineUid) === userId);
+  if (mine) return [welcomeCard(env, mine)];
+  if (bare) return [unboundCard(env)];
+  const code = normCode(hit[3]);
+  const lec = list.find((l) => normCode(l.bindCode) === code);
+  if (!lec) return hit[1] || hit[2] || /\d/.test(code) ? [{ type: 'text', text: `找不到綁定碼「${code}」，請核對呈表上的綁定碼，或洽所屬單位負責人。` }] : null;
+  if (lec.lineUid) return [{ type: 'text', text: '這組綁定碼已被其他 LINE 帳號使用，請洽所屬單位負責人。' }];
+  return [flex(`收到綁定碼 ${code}，請按「一鍵綁定」`, {
+    type: 'bubble',
+    body: {
+      type: 'box', layout: 'vertical', paddingAll: '18px', spacing: 'sm',
+      contents: [T(`收到綁定碼 ${code}`, { size: 'lg', weight: 'bold', color: C.ink }), T('按下方按鈕，確認姓名和單位後送出。單位負責人確認後就完成綁定。', { size: 'sm', color: C.ink2, margin: 'md' })],
+    },
+    footer: { type: 'box', layout: 'vertical', contents: [uriBtn('一鍵綁定', appUrl(env, '', code))] },
+  })];
 }
 
 /** 關鍵字 → 回覆內容 */
@@ -637,6 +671,11 @@ export default {
             const chat = await chatReply(env, ev);
             if (chat) {
               if (chat.length) await lineReply(env, ev.replyToken, chat);
+              continue;
+            }
+            const bind = ev.type === 'message' && ev.source?.type === 'user' ? await bindReply(env, userId, ev.message.text) : null;
+            if (bind) {
+              await lineReply(env, ev.replyToken, bind);
               continue;
             }
             await lineReply(env, ev.replyToken, await buildReply(env, userId, ev.type === 'postback' ? ev.postback?.data || '' : ev.message.text));

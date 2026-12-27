@@ -9,7 +9,6 @@
   const ELDER_KEY = 'vow_elder_mode_v2';
   const YEAR = (global.VOW_CONFIG && global.VOW_CONFIG.year) || new Date().getFullYear();
   const NOW_M = new Date().getMonth() + 1;
-  const PENDING_BIND_KEY = 'lecturer_vow_pending_bind';
   // 沒登入時存的愿力表另外留一份 { 講師 id: 愿力表 }：登入後雲端名單會蓋掉本機名單，靠這份才能帶上雲端
   const LOCAL_KEY = 'lecturer_vow_local_only_v1';
   const HAS_CLOUD = Boolean(global.VOW_CONFIG && global.VOW_CONFIG.firebase && global.VOW_CONFIG.firebase.apiKey);
@@ -53,7 +52,27 @@
     return list.length ? list : ['瑞周全真', '瑞周天惠', '先天', '瑞周天曉', '益新', '啟化', '天仁', '瑞周天達', '瑞周天定', '瑞周金剛', '瑞周精德', '瑞周天罡', '天嘉', '天庭', '天任', '天新', '大光寺'];
   }
 
-  const urlTab = new URLSearchParams(global.location.search).get('tab');
+  // LIFF 第一次轉入時，原本的參數包在 liff.state 裡
+  const urlParam = (k) => {
+    const q = new URLSearchParams(global.location.search);
+    return q.get(k) || new URLSearchParams((q.get('liff.state') || '').replace(/^[^?]*\??/, '')).get(k) || '';
+  };
+  const urlTab = urlParam('tab');
+  /* 掃 QR Code 或點機器人按鈕帶來的綁定碼；登入會離開頁面，所以先記著，一小時內有效 */
+  const BIND_KEY = 'lecturer_vow_bind_code';
+  function savedBind() {
+    try {
+      const b = JSON.parse(localStorage.getItem(BIND_KEY));
+      return b && Date.now() - b.at < 3600000 ? String(b.code) : '';
+    } catch { return ''; }
+  }
+  function setBind(code) {
+    state.bindCode = code || '';
+    try {
+      if (code) localStorage.setItem(BIND_KEY, JSON.stringify({ code, at: Date.now() }));
+      else localStorage.removeItem(BIND_KEY);
+    } catch { /* 只影響登入後是否自動帶入 */ }
+  }
   const state = {
     myId: localStorage.getItem(MY_ID_KEY) || '',
     tab: ['overview', 'monthly', 'new', 'print'].includes(urlTab) ? urlTab : 'overview',
@@ -64,8 +83,10 @@
     elderStep: 0,
     printLayout: 'single',
     cloudMode: 'local',
-    cloudUid: null
+    cloudUid: null,
+    bindCode: ''
   };
+  setBind(global.VowEngine.normalizeBindCode(urlParam('bind')).slice(0, 12) || savedBind());
 
   const SAVE_SLOW_MS = 8000;
   let toastTimer = null;
@@ -178,12 +199,13 @@
   /** 這個 LINE 帳號送出、尚待審核的綁定申請 */
   function pendingBind() {
     if (!state.cloudUid) return null;
-    const lecId = localStorage.getItem(PENDING_BIND_KEY);
-    if (!lecId) return null;
-    const lec = global.VowStore.getLecturers().find((l) => l.id === lecId);
-    const req = global.VowStore.get(`bindRequests/${lecId}/${state.cloudUid}`);
-    if (!lec || lec.lineUid || !req) return null;
-    return { lec, req };
+    // 直接查雲端：在瀏覽器送出、改從 LINE 打開時也認得
+    const all = global.VowStore.get('bindRequests') || {};
+    for (const lec of global.VowStore.getLecturers()) {
+      const req = !lec.lineUid && all[lec.id] && all[lec.id][state.cloudUid];
+      if (req) return { lec, req };
+    }
+    return null;
   }
 
   /** 真的登入雲端才算同步；沒登入時資料只在這支手機 */
@@ -243,6 +265,8 @@
         <b>剛才 LINE 登入沒有成功嗎？</b>
         ${S0.getLoginError() ? `<p>${esc(S0.getLoginError())}</p>` : ''}
         <p>如果出現紅字「無法登入」，請在那一頁<strong>長按</strong>最下方的「使用LINE應用程式登入」，再選「在LINE中打開」。</p>
+        ${(global.VOW_CONFIG || {}).liffId ? `<p>如果愿力表已經在 LINE 裡打開，這一頁可以直接關掉。想在這個瀏覽器使用：</p>
+        <a class="v2-btn v2-btn-line" data-action="line-login" href="${esc(S0.lineLoginUrl())}">在這個瀏覽器登入</a>` : ''}
         <p>還是不行，可改用 LINE 的電子郵件帳號與密碼登入：</p>
         <a class="v2-btn v2-btn-line" data-action="line-login" href="${esc(S0.lineLoginUrl({ disableAuto: true }))}">改用帳號密碼登入</a>
       </div>`;
@@ -328,7 +352,7 @@
         <div class="v2-onb-body">
           <div class="v2-onb-body-in">
             ${hasLineLogin && !state.cloudUid ? `
-              <a class="v2-btn v2-btn-primary" style="height:56px;font-size:17px;border-radius:16px;" data-action="line-login" href="${esc(global.VowStore.lineLoginUrl({ liff: true }))}">
+              <a class="v2-btn v2-btn-primary" style="height:56px;font-size:17px;border-radius:16px;" data-action="line-login" href="${esc(global.VowStore.lineLoginUrl({ liff: !Object.keys(localOnly()).length, bind: state.bindCode }))}">
                 ${icon('line')} 使用 LINE 帳號登入
               </a>
               <div class="v2-mute" style="font-size:12px;text-align:center;margin-top:-8px;">登入後資料會自動同步，換手機也不會遺失</div>
@@ -340,7 +364,7 @@
             ${HAS_CLOUD && !state.cloudUid ? `
             <div class="v2-card" style="padding:16px;">
               <div style="font-size:15px;font-weight:700;">在法會填過紙本？</div>
-              <div class="v2-mute" style="font-size:13px;line-height:1.6;margin-top:4px;">請先按上面的「使用 LINE 帳號登入」，登入後這裡就可以輸入綁定碼。</div>
+              <div class="v2-mute" style="font-size:13px;line-height:1.6;margin-top:4px;">請先按上面的「使用 LINE 帳號登入」，${state.bindCode ? `登入後會自動帶入綁定碼 <b>${esc(state.bindCode)}</b>。` : '登入後這裡就可以輸入綁定碼。'}</div>
             </div>` : `
             <form id="claimCodeForm" class="v2-card" style="padding:16px;display:flex;flex-direction:column;gap:10px;">
               <label for="claimCodeInput" style="font-size:15px;font-weight:700;">在法會填過紙本？</label>
@@ -379,6 +403,28 @@
         </div>
       </div>
     `;
+  }
+
+  /** 送出前先確認是不是本人的資料 */
+  function renderBindConfirm() {
+    const found = global.VowEngine.findByBindCode(global.VowStore.getLecturers(), state.bindCode);
+    const problem = !found ? `找不到綁定碼「${esc(state.bindCode)}」，請核對後再輸入一次。`
+      : found.lineUid ? '這組綁定碼已被其他 LINE 帳號使用，請洽單位負責人。' : '';
+    return `
+      <div class="v2 v2-onb">
+        <section class="v2-onb-hero"><div class="v2-onb-hero-in">
+          <div class="v2-logo">愿</div>
+          <h1>${problem ? '無法綁定' : '這是您的愿力表嗎？'}</h1>
+          <p>綁定碼 ${esc(state.bindCode)}</p>
+        </div></section>
+        <div class="v2-onb-body"><div class="v2-onb-body-in">
+          <div class="v2-card" style="padding:18px;line-height:1.8;">
+            ${problem || `<div style="font-size:22px;font-weight:700;">${esc(found.name)} 講師</div><div class="v2-mute">${esc(found.unit)}</div>`}
+          </div>
+          ${problem ? '' : '<button type="button" class="v2-btn v2-btn-primary" style="height:56px;font-size:17px;" data-action="bind-yes">這是我，送出綁定</button>'}
+          <button type="button" class="v2-btn v2-btn-line" data-action="bind-no">${problem ? '重新輸入綁定碼' : '不是我，重新輸入'}</button>
+        </div></div>
+      </div>`;
   }
 
   function renderBindWaiting(pb) {
@@ -883,9 +929,14 @@
         bindEvents();
         return;
       }
-      root.innerHTML = renderOnboarding();
+      root.innerHTML = state.bindCode && state.cloudUid && global.VowStore.isLecturersLoaded() ? renderBindConfirm() : renderOnboarding();
       bindEvents();
       return;
+    }
+    if (state.bindCode && state.cloudUid && global.VowStore.isLecturersLoaded()) {
+      const mineToo = global.VowEngine.normalizeBindCode(lec.bindCode) === state.bindCode;
+      setBind('');
+      showToast(mineToo ? '您已完成綁定' : `這個 LINE 已綁定「${lec.name}」，要換人請洽單位負責人`);
     }
     if (state.elderMode && (state.tab === 'new' || state.tab === 'print')) state.tab = 'overview';
 
@@ -1064,24 +1115,15 @@
     if (claimForm) {
       claimForm.onsubmit = (e) => {
         e.preventDefault();
-        const code = document.getElementById('claimCodeInput').value;
-        if (!global.VowEngine.normalizeBindCode(code)) { showToast('請輸入綁定碼'); return; }
+        const code = global.VowEngine.normalizeBindCode(document.getElementById('claimCodeInput').value);
+        if (!code) { showToast('請輸入綁定碼'); return; }
         if (state.cloudUid && !global.VowStore.isLecturersLoaded()) { showToast('正在讀取雲端資料，請稍候幾秒再按一次'); return; }
         const found = global.VowEngine.findByBindCode(global.VowStore.getLecturers(), code);
         if (!found) {
           showToast('找不到此綁定碼，請確認後再試');
           return;
         }
-        if (state.cloudUid) {
-          // 雲端模式：送出綁定申請，由單位負責人在管理端確認後才生效
-          if (found.lineUid && found.lineUid !== state.cloudUid) { showToast('這組綁定碼已被其他 LINE 帳號使用，請洽單位負責人'); return; }
-          global.VowStore.set(`bindRequests/${found.id}/${state.cloudUid}`, { name: global.VowStore.getLineName() || '', at: Date.now() }).then((r) => {
-            if (r && r.ok === false) { showToast('送出失敗，請稍後再試'); return; }
-            localStorage.setItem(PENDING_BIND_KEY, found.id);
-            render();
-          });
-          return;
-        }
+        if (state.cloudUid) { setBind(code); render(); return; } // 先看姓名、單位再送出
         state.myId = found.id;
         localStorage.setItem(MY_ID_KEY, found.id);
         state.tab = 'overview';
@@ -1203,9 +1245,8 @@
       if (summary) return;
       const btn = e.target.closest('[data-action]');
       if (btn && btn.dataset.action === 'cancel-bind') {
-        const lecId = localStorage.getItem(PENDING_BIND_KEY);
-        if (lecId && state.cloudUid) global.VowStore.set(`bindRequests/${lecId}/${state.cloudUid}`, null);
-        localStorage.removeItem(PENDING_BIND_KEY);
+        const pb = pendingBind();
+        if (pb) global.VowStore.set(`bindRequests/${pb.lec.id}/${state.cloudUid}`, null);
         render();
         return;
       }
@@ -1215,6 +1256,19 @@
 
       if (action === 'line-login') {
         global.VowStore.markLoginTry(); // 由 <a href> 直接前往，不用 JS 轉址
+      } else if (action === 'bind-no') {
+        setBind('');
+        render();
+      } else if (action === 'bind-yes') {
+        const found = global.VowEngine.findByBindCode(global.VowStore.getLecturers(), state.bindCode);
+        if (!found || found.lineUid || btn.disabled) { render(); return; }
+        btn.disabled = true;
+        // 由單位負責人在管理端確認後才生效
+        global.VowStore.set(`bindRequests/${found.id}/${state.cloudUid}`, { name: global.VowStore.getLineName() || '', at: Date.now() }).then((r) => {
+          if (r && r.ok === false) { showToast('送出失敗，請稍後再試'); btn.disabled = false; return; }
+          setBind('');
+          render();
+        });
       } else if (action === 'open-local') {
         const lec = localOnly()[btn.dataset.id];
         if (!lec) return;

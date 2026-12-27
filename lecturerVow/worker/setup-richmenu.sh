@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 建立並套用講師愿力表 v2 圖文選單（LINE Messaging API）
 # 用法：LINE_MESSAGING_TOKEN=xxxx ./setup-richmenu.sh
-# 若網址不是 https://dreamgen.github.io/publishHTML/lecturerVow/，請先修改 richmenu.json 內的 uri。
+# 按鈕網址為 LIFF（https://liff.line.me/<LIFF ID>?tab=…）；LIFF ID 不同時請先修改 richmenu.json 內的 uri。
 set -euo pipefail
 cd "$(dirname "$0")"
 : "${LINE_MESSAGING_TOKEN:?請先設定 LINE_MESSAGING_TOKEN}"

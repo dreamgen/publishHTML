@@ -10,3 +10,5 @@ crons = ["0 * * * *"]
 [vars]
 # Firebase 網頁 API Key（公開值，與 config.js 相同），用來驗證管理端送來的登入憑證
 FIREBASE_API_KEY = "AIzaSyD7oC78mTUl81AF-62ByUxBzFYxNRAxgKM"
+# LIFF ID（公開值，與 config.js 相同）：卡片按鈕用 LIFF 開啟
+LIFF_ID = "2000819175-WzXlyG38"

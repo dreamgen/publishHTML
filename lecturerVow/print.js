@@ -172,6 +172,16 @@
       </section>`;
   }
 
+  /** 個人 QR Code：未綁定時帶綁定碼，已綁定時直接打開愿力表；沒有 LIFF 或空白表就不印 */
+  function qrHtml(lec, blank) {
+    const id = (global.VOW_CONFIG || {}).liffId;
+    if (blank || !id || !global.qrcode) return '';
+    const qr = global.qrcode(0, 'M');
+    qr.addData(`https://liff.line.me/${id}${!lec.lineUid && lec.bindCode ? `?bind=${encodeURIComponent(lec.bindCode)}` : ''}`);
+    qr.make();
+    return `<div class="vp-qr">${qr.createSvgTag({ cellSize: 2, margin: 4, scalable: true })}</div>`;
+  }
+
   function dualHalf(lec, blank, which) {
     const goals = blank ? blankGoals() : (lec.goals || []);
     let body = '';
@@ -191,17 +201,19 @@
       });
     });
     const code = blank ? 'VOW-＿＿＿' : esc(lec.bindCode || lec.id);
+    const qr = which === 1 ? '' : qrHtml(lec, blank);
     const foot = which === 1
       ? `<div class="vp-foot vp-foot-2">
            <div class="vp-box"><strong>點傳師／單位負責人勉勵</strong>${noteHtml(lec, blank)}</div>
            <div class="vp-box vp-sign"><strong>立愿講師親筆簽名</strong><div class="vp-sign-row"><span class="vp-sign-line"></span><span>${YEAR} 年 ＿ 月 ＿ 日</span></div></div>
          </div>`
       : `<div class="vp-foot vp-box vp-keep">
-           <div><strong>講師留存聯</strong>　貼在書桌或經書夾，隨時對照進度。<br>平時回報：加入 LINE 官方帳號「講師愿力表」，輸入綁定碼即可。</div>
+           <div><strong>講師留存聯</strong>　貼在書桌或經書夾，隨時對照進度。<br>平時回報：${qr ? `手機掃右上角 QR Code，${lec.lineUid ? '打開愿力表' : '確認姓名後送出綁定'}。` : '加入 LINE 官方帳號「講師愿力表」，輸入綁定碼即可。'}</div>
            <div class="vp-code"><small>綁定碼</small><b>${code}</b></div>
          </div>`;
     return `
-      <div class="vp-half">
+      <div class="vp-half ${qr ? 'vp-has-qr' : ''}">
+        ${qr}
         ${headerHtml(lec, blank, which === 1 ? '第一聯　呈母堂' : '第二聯　講師留存')}
         <table class="vp-table">
           <colgroup><col style="width:5mm"><col style="width:28mm"><col style="width:56mm"><col style="width:10mm">${'<col>'.repeat(12)}</colgroup>

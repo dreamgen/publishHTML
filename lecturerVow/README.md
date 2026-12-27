@@ -59,6 +59,8 @@
 ### Worker（LINE 機器人）
 
 - `wrangler.toml` 新增每小時 Cron，依 `reminderRules` 自動推播（台北時間；同一規則一天只跑一次，紀錄寫入 `reminderLogs/auto_*`）。
+- **LIFF 綁定**：`config.js` 的 `liffId` 與 `wrangler.toml` 的 `LIFF_ID` 要相同，Endpoint URL 為 `pwa.html`。網址加 `?bind=綁定碼` 會在登入後帶入並請講師確認姓名；雙聯留存聯印有個人 QR Code。講師把綁定碼傳給機器人會收到「一鍵綁定」。
+  - LINE Login 與 Messaging API 兩個 channel 必須在同一個 Provider，否則機器人認不出已綁定的講師。
 - **1 對 1 問答填寫**（`worker/chat-flow.js`）：講師傳「新增目標」，機器人一題一題問目標、關鍵成果、衡量方式、做法、原因，並提示可以再補充什麼，確認後才寫入 `lecturers/{id}/goals`。
   - 草稿存在 `chatDrafts/{LINE userId}`，只有 Worker 的服務帳戶能讀寫，`database.rules.json` 不用改；12 小時沒動會先問要不要接著填，7 天後失效。
   - 必須設定 `LINE_MESSAGING_SECRET`，否則不啟用（避免有人冒名寫入）。群組內只會請講師改到 1 對 1。

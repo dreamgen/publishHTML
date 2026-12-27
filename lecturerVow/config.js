@@ -23,8 +23,8 @@ window.VOW_CONFIG = {
   // LINE Login Channel ID（LINE Developers）
   lineChannelId: '2000819175',
 
-  // 選填：若從 LINE 官方帳號圖文選單以 LIFF 開啟，填入 LIFF ID
-  liffId: '',
+  // LIFF ID（公開值；Endpoint URL 為 pwa.html）。清空就退回一般網頁登入
+  liffId: '2000819175-WzXlyG38',
 
   // Cloudflare Worker 後端網址（負責 LINE Login Token 交換、Firebase Custom Token 簽發與單人 Push API）
   lineWorkerUrl: 'https://lecturer-vow-line-worker.dreamgen-dev.workers.dev',

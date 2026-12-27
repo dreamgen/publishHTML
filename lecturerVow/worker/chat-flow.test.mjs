@@ -175,3 +175,18 @@ test('安全：群組、未綁定、停用、無簽章密鑰、換綁', async ()
   assert.match(await tap('確認儲存'), /請先綁定/); assert.equal(goals(), undefined);
   reset(); db.lecturers.L1.status = 'disabled'; assert.match(await say('新增目標'), /停用/);
 });
+
+test('傳綁定碼：一鍵綁定、找不到、已被使用、一般文字不誤判', async () => {
+  reset(); const e2 = { ...env, LIFF_ID: '123-abc' };
+  const send = (x, u = 'U5') => post({ type: 'message', message: { type: 'text', text: x }, source: { type: 'user', userId: u } }, e2);
+  db.lecturers.L2 = { id: 'L2', name: '陳老師', unit: '天仁', bindCode: 'V7K2P' };
+  for (const x of ['V7K2P', 'vow-v7k2p', 'Ｖ７Ｋ２Ｐ', '綁定碼：V7K2P']) assert.match(await send(x), /liff\.line\.me\/123-abc\?bind=V7K2P/, x);
+  assert.doesNotMatch(await send('V7K2P'), /陳老師/);
+  assert.match(await send('V9999'), /找不到綁定碼/);
+  assert.match(await send('綁定'), /請先綁定/);
+  assert.match(await send('video'), /需要什麼幫忙/);
+  assert.match(await send('hello'), /需要什麼幫忙/);
+  assert.match(await send('V7K2P', 'U1'), /已完成綁定/);
+  db.lecturers.L2.lineUid = 'line:U8'; assert.match(await send('V7K2P'), /其他 LINE 帳號/);
+  assert.match(await send('回報', 'U1'), /liff\.line\.me\/123-abc\?tab=/);
+});

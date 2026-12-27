@@ -378,6 +378,11 @@ body.v2-elder .v2-shell { padding-bottom: calc(96px + env(safe-area-inset-bottom
 .vp-sign-line { flex: 1; border-bottom: 1px solid #1F1F1F; height: 5mm; }
 .vp-keep { flex-direction: row; align-items: center; justify-content: space-between; gap: 4mm; min-height: 12mm; }
 .vp-code { border: 0.4mm solid #1F1F1F; padding: 1mm 3mm; text-align: center; flex-shrink: 0; display: flex; flex-direction: column; }
+/* 固定在留存聯右上角、與表頭並排：目標再多也不會被頁底切掉 */
+.vp-has-qr { position: relative; }
+.vp-has-qr .vp-head, .vp-has-qr .vp-info { margin-right: 21mm; }
+.vp-qr { position: absolute; top: 6mm; right: 8mm; width: 20mm; height: 20mm; }
+.vp-qr svg { display: block; width: 100%; height: 100%; }
 .vp-code small { font-size: 8.5pt; }
 .vp-code b { font-size: 12pt; letter-spacing: .06em; }
 .vp-cut { position: absolute; left: 0; right: 0; top: calc(148.5mm - 2mm); height: 4mm; display: flex; align-items: center; gap: 2mm; padding: 0 4mm; color: #5A5751; font-size: 8.5pt; }

@@ -33,6 +33,7 @@
   let fbAuth = null;
   let currentUid = null;
   let lineLoginError = '';
+  let inLiff = false; // 已在 LIFF 裡：再開 LIFF 網址也沒用，登入失敗要改走網頁登入
   let currentLineName = localStorage.getItem(NAME_KEY) || '';
   let mode = 'local';
   let onDataChangeCb = null;
@@ -173,35 +174,41 @@
         }
       }
 
-      // 若有 LIFF ID，在 LINE 內開啟時無縫登入（liff.state：LIFF 網址轉入，須由 liff.init 還原 ?tab=）
+      // 重新整理後 Firebase 需要一點時間還原登入狀態
+      let user = fbAuth.currentUser || await waitForAuth();
+
+      // 從 LIFF 開啟時自動登入。帶 liff.state 時就算已登入也要 init，由 SDK 還原 ?tab=、?bind=
+      // 只用在講師端：LIFF 的 Endpoint 是 pwa.html
       const viaLiff = /\bLine\//i.test(global.navigator.userAgent) || params.has('liff.state');
-      if (cfg.liffId && viaLiff && cfg.lineWorkerUrl && !fbAuth.currentUser) {
+      if (cfg.liffId && cfg.lineWorkerUrl && /pwa\.html$/.test(global.location.pathname) && viaLiff && (!user || params.has('liff.state'))) {
         try {
           await loadScript('https://static.line-scdn.net/liff/edge/2/sdk.js');
           await global.liff.init({ liffId: cfg.liffId });
-          if (global.liff.isLoggedIn()) {
-            const idToken = global.liff.getIDToken();
-            if (idToken) {
-              const res = await fetch(`${cfg.lineWorkerUrl.replace(/\/$/, '')}/auth/line`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ idToken })
-              });
-              const data = await res.json();
-              if (data.token) await fbAuth.signInWithCustomToken(data.token);
+          inLiff = Boolean(global.liff.isInClient && global.liff.isInClient());
+          const idToken = !user && global.liff.isLoggedIn() ? global.liff.getIDToken() : '';
+          if (idToken) {
+            const res = await fetch(`${cfg.lineWorkerUrl.replace(/\/$/, '')}/auth/line`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ idToken })
+            });
+            const data = await res.json();
+            if (data.token) {
+              await fbAuth.signInWithCustomToken(data.token);
+              user = fbAuth.currentUser;
               if (data.name) {
                 currentLineName = data.name;
                 localStorage.setItem(NAME_KEY, data.name);
               }
             }
           }
+          if (!user && inLiff) lineLoginError = '自動登入沒有完成。請關閉這個頁面，再從官方帳號重新打開。';
         } catch {
-          // Non-LIFF browser fallback
+          // LIFF 打不開時，退回一般網頁登入
+          if (!user && inLiff) lineLoginError = '自動登入沒有完成。請關閉這個頁面，再從官方帳號重新打開。';
         }
       }
 
-      // 重新整理後 Firebase 需要一點時間還原登入狀態
-      const user = fbAuth.currentUser || await waitForAuth();
       // settings 對所有人公開，先同步
       subscribeNode('settings');
       if (user) {
@@ -425,20 +432,27 @@
     currentUid = null;
   }
 
+  function liffUrl(query) {
+    if (!cfg.liffId) return '';
+    const q = query ? new URLSearchParams(query).toString() : '';
+    return `https://liff.line.me/${encodeURIComponent(cfg.liffId)}${q ? `?${q}` : ''}`;
+  }
+
   /**
    * LINE 登入網址。請放在 <a href> 讓使用者直接點：iOS 的 Universal Link 用 JS 轉址時，
    * 常常叫不出 LINE App，會停在「無法登入」的帳號密碼頁。
    * opts.disableAuto：關閉自動登入（自動登入失敗後重試用，否則會一直失敗）
-   * opts.liff：手機的外部瀏覽器改以 LIFF 網址回到 LINE 內開啟（需設定 liffId）
+   * opts.liff：手機改以 LIFF 網址在 LINE 內開啟（需設定 liffId）；opts.bind：一併帶過去的綁定碼
    */
   function lineLoginUrl(opts) {
     if (!cfg.lineChannelId) return '';
     const o = opts || {};
     const ua = global.navigator.userAgent;
     const isIOS = /iPhone|iPad|iPod/i.test(ua);
-    const inLine = /\bLine\//i.test(ua);
-    if (o.liff && cfg.liffId && !o.disableAuto && !inLine && (isIOS || /Android/i.test(ua))) {
-      return `https://liff.line.me/${encodeURIComponent(cfg.liffId)}`;
+    // 「加入主畫面」的 App 跳去 LINE 就回不來，不能用 LIFF
+    const standalone = global.navigator.standalone === true || (global.matchMedia && global.matchMedia('(display-mode: standalone)').matches);
+    if (o.liff && cfg.liffId && !o.disableAuto && !inLiff && !standalone && (isIOS || /Android/i.test(ua))) {
+      return liffUrl(o.bind ? { bind: o.bind } : null);
     }
     const redirectUri = encodeURIComponent(global.location.origin + global.location.pathname);
     const state = Math.random().toString(36).slice(2);
