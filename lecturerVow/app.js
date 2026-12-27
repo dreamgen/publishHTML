@@ -26,9 +26,9 @@
   const DEMO_USERS = {
     sys: { uid: 'demo-sys', name: '黃秀琴', role: 'sys', units: {}, status: 'active' },
     super: { uid: 'demo-super', name: '李玉芬', role: 'super', units: {}, status: 'active' },
-    unit: { uid: 'demo-unit', name: '林志成', role: 'unit', units: { '台北一區': true }, status: 'active' },
-    paper: { uid: 'demo-paper', name: '陳美華', role: 'paper', units: { '成全組': true, '台北一區': true }, status: 'active' },
-    viewer: { uid: 'demo-viewer', name: '王明德', role: 'viewer', units: { '台北一區': true, '成全組': true }, status: 'active' }
+    unit: { uid: 'demo-unit', name: '林志成', role: 'unit', units: { '瑞周全真': true }, status: 'active' },
+    paper: { uid: 'demo-paper', name: '陳美華', role: 'paper', units: { '瑞周天曉': true, '瑞周全真': true }, status: 'active' },
+    viewer: { uid: 'demo-viewer', name: '王明德', role: 'viewer', units: { '瑞周全真': true, '瑞周天曉': true }, status: 'active' }
   };
   const TYPE_CODES = [['A', 'PERCENT', '百分比'], ['B', 'COUNT', '次數'], ['C', 'PERIODIC', '週期'], ['D', 'MILESTONE', '里程碑'], ['E', 'QUALITATIVE', '自評']];
   const TYPE_NAME = { PERCENT: '百分比進度', COUNT: '累積次數', PERIODIC: '週期達成', MILESTONE: '階段里程碑', QUALITATIVE: '心得自評' };

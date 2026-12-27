@@ -13,7 +13,7 @@
   function unitsList() {
     const E = global.VowEngine;
     const list = E && E.activeUnits ? E.activeUnits() : [];
-    return list.length ? list : ['台北一區', '台北二區', '教學組', '成全組'];
+    return list.length ? list : ['瑞周全真', '瑞周天惠', '先天', '瑞周天曉', '益新', '啟化', '天仁', '瑞周天達', '瑞周天定', '瑞周金剛', '瑞周精德', '瑞周天罡', '天嘉', '天庭', '天任', '天新', '大光寺'];
   }
 
   const urlTab = new URLSearchParams(global.location.search).get('tab');

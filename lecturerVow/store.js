@@ -331,7 +331,7 @@
     else o[last] = val;
   }
 
-  /** 讀取節點，例如 get('reviews/台北一區/11') */
+  /** 讀取節點，例如 get('reviews/瑞周全真/11') */
   function get(path) {
     const parts = splitPath(path);
     return clone(getIn(nodes, parts));

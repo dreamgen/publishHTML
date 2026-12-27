@@ -74,10 +74,23 @@
     deadlineDay: 5,
     lateEditPolicy: 'reason',  // reason = 可改但需填理由；lock = 不可修改
     units: [
-      { name: '台北一區', lead: '', active: true },
-      { name: '台北二區', lead: '', active: true },
-      { name: '教學組', lead: '', active: true },
-      { name: '成全組', lead: '', active: true }
+      { name: '瑞周全真', lead: '', active: true },
+      { name: '瑞周天惠', lead: '', active: true },
+      { name: '先天', lead: '', active: true },
+      { name: '瑞周天曉', lead: '', active: true },
+      { name: '益新', lead: '', active: true },
+      { name: '啟化', lead: '', active: true },
+      { name: '天仁', lead: '', active: true },
+      { name: '瑞周天達', lead: '', active: true },
+      { name: '瑞周天定', lead: '', active: true },
+      { name: '瑞周金剛', lead: '', active: true },
+      { name: '瑞周精德', lead: '', active: true },
+      { name: '瑞周天罡', lead: '', active: true },
+      { name: '天嘉', lead: '', active: true },
+      { name: '天庭', lead: '', active: true },
+      { name: '天任', lead: '', active: true },
+      { name: '天新', lead: '', active: true },
+      { name: '大光寺', lead: '', active: true }
     ],
     stars: [
       { from: 1, stars: 1.0, badge: '發心起步' },
@@ -187,7 +200,7 @@
     {
       id: 'L01',
       name: '陳明道',
-      unit: '台北一區',
+      unit: '瑞周全真',
       role: 'lecturer',
       inputMode: 'digital',
       lineBound: true,
@@ -264,7 +277,7 @@
     {
       id: 'L02',
       name: '林淑慧',
-      unit: '教學組',
+      unit: '先天',
       role: 'unit_leader',
       inputMode: 'digital',
       lineBound: true,
@@ -305,7 +318,7 @@
     {
       id: 'L03',
       name: '張文德 (年長紙本組)',
-      unit: '台北一區',
+      unit: '瑞周全真',
       role: 'lecturer',
       inputMode: 'paper',
       lineBound: true,
@@ -347,7 +360,7 @@
     {
       id: 'L04',
       name: '王雅筑 (年長紙本組)',
-      unit: '台北二區',
+      unit: '瑞周天惠',
       role: 'lecturer',
       inputMode: 'paper',
       lineBound: false,
