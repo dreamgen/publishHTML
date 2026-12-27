@@ -26,7 +26,7 @@
 8. 沒登入卻顯示「雲端已同步」→ 改顯示「本機儲存」。
 9. `pwa.html`、`index.html` 的 `?v=14` 沒跟著升版，手機可能拿到舊檔 → 改 `?v=15`。
 
-已知未處理：沒登入就建立的愿力表，之後登入 LINE 會被雲端名單取代而看不到。法會現場請先登入 LINE 再建立。
+沒登入就建立的愿力表：v19 起另存一份在手機，登入 LINE 後可選擇帶上雲端或併入。須用同一支手機、同一個瀏覽器登入。
 
 ## 不在這個分支，但要注意
 - **Firebase 方案**：Realtime Database 免費 Spark 方案同時連線上限 100，Blaze 為 200,000（https://firebase.google.com/docs/database/usage/limits）。要嘉伸在 Firebase 主控台確認 lecturervow 專案方案；升級要綁卡，由他決定。

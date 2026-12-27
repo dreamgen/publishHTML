@@ -196,6 +196,49 @@
     return { rate: avgRate, ...rateToStars(avgRate) };
   }
 
+  /** 綁定碼比對用：全形、大小寫、空白、連字號、有沒有「VOW-」開頭都視為相同 */
+  function normalizeBindCode(raw) {
+    return String(raw || '').normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^VOW(?=.)/, '');
+  }
+  function findByBindCode(list, raw) {
+    const code = normalizeBindCode(raw);
+    return code ? list.find((l) => normalizeBindCode(l.bindCode) === code) || null : null;
+  }
+
+  /**
+   * 把手機上未上傳的愿力表併進雲端那一份：只補雲端沒有的，已有的一律以雲端為準
+   * 回傳 { merged, goals, krs, months }，後三項為補進去的數量
+   */
+  function mergeLecturer(cloud, local) {
+    const arr = (v) => (Array.isArray(v) ? v : Object.values(v || {})).filter(Boolean);
+    const has = (v) => v !== undefined && v !== null && v !== '';
+    const merged = JSON.parse(JSON.stringify(cloud));
+    const n = { goals: 0, krs: 0, months: 0 };
+    merged.goals = arr(merged.goals);
+    arr(local.goals).forEach((lg) => {
+      const g = merged.goals.find((x) => x.id === lg.id);
+      if (!g) { merged.goals.push(JSON.parse(JSON.stringify(lg))); n.goals += 1; return; }
+      g.krs = arr(g.krs);
+      arr(lg.krs).forEach((lk) => {
+        const k = g.krs.find((x) => x.id === lk.id);
+        if (!k) { g.krs.push(JSON.parse(JSON.stringify(lk))); n.krs += 1; return; }
+        const months = new Set();
+        ['monthlyValues', 'reflections'].forEach((f) => {
+          Object.entries(lk[f] || {}).forEach(([m, v]) => {
+            if (!has(v) || has((k[f] || {})[m])) return;
+            if (!k[f]) k[f] = {};
+            k[f][m] = v;
+            months.add(m);
+          });
+        });
+        n.months += months.size;
+      });
+    });
+    if (local.lateEdits) merged.lateEdits = { ...local.lateEdits, ...(merged.lateEdits || {}) };
+    if (!merged.coreVision && local.coreVision) merged.coreVision = local.coreVision;
+    return { merged, ...n };
+  }
+
   const DEFAULT_LECTURERS = [
     {
       id: 'L01',
@@ -403,6 +446,9 @@
     rateToStars,
     computeGoalStats,
     computeLecturerStats,
+    normalizeBindCode,
+    findByBindCode,
+    mergeLecturer,
     DEFAULT_LECTURERS
   };
 })(window);

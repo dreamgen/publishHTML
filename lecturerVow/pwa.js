@@ -10,6 +10,43 @@
   const YEAR = (global.VOW_CONFIG && global.VOW_CONFIG.year) || new Date().getFullYear();
   const NOW_M = new Date().getMonth() + 1;
   const PENDING_BIND_KEY = 'lecturer_vow_pending_bind';
+  // 沒登入時存的愿力表另外留一份 { 講師 id: 愿力表 }：登入後雲端名單會蓋掉本機名單，靠這份才能帶上雲端
+  const LOCAL_KEY = 'lecturer_vow_local_only_v1';
+  const HAS_CLOUD = Boolean(global.VOW_CONFIG && global.VOW_CONFIG.firebase && global.VOW_CONFIG.firebase.apiKey);
+  const isDemo = (id) => global.VowEngine.DEFAULT_LECTURERS.some((l) => l.id === id);
+  let importing = false;
+  function localOnly() {
+    try { return JSON.parse(localStorage.getItem(LOCAL_KEY)) || {}; } catch { return {}; }
+  }
+  function setLocalOnly(id, lec) {
+    const all = localOnly();
+    if (lec) all[id] = lec;
+    else delete all[id];
+    try { localStorage.setItem(LOCAL_KEY, JSON.stringify(all)); } catch { /* 空間不足時維持原狀 */ }
+  }
+  /** 舊版沒登入就建立的資料只在本機名單裡，要在雲端名單蓋掉之前先留下來 */
+  function rescueLegacyLocal() {
+    if (!HAS_CLOUD || !state.myId || isDemo(state.myId) || localOnly()[state.myId]) return;
+    try {
+      const lec = (JSON.parse(localStorage.getItem('lecturer_vow_pwa_v1')) || []).find((l) => l && l.id === state.myId);
+      if (lec && !lec.lineUid) setLocalOnly(lec.id, lec);
+    } catch { /* 沒有舊資料 */ }
+  }
+  /** 登入後，下一份可以帶上雲端的本機愿力表 */
+  function nextImport(mine) {
+    if (!state.cloudUid || importing || !global.VowStore.isLecturersLoaded()) return null;
+    const list = global.VowStore.getLecturers();
+    for (const lec of Object.values(localOnly())) {
+      const same = list.find((l) => l.id === lec.id);
+      if (same && same.lineUid !== state.cloudUid) continue; // 雲端那份不是這個帳號的，不能動
+      if (!mine) return { lec };
+      const diff = global.VowEngine.mergeLecturer(mine, lec);
+      if (diff.goals + diff.krs + diff.months) return { lec, diff };
+      setLocalOnly(lec.id, null); // 雲端都有了
+    }
+    return null;
+  }
+
   function unitsList() {
     const E = global.VowEngine;
     const list = E && E.activeUnits ? E.activeUnits() : [];
@@ -93,6 +130,7 @@
 
   /** 存講師資料；雲端沒存到時提示使用者（多人同時使用時，失敗不能靜默） */
   function saveMine(lec) {
+    if (HAS_CLOUD && !state.cloudUid) setLocalOnly(lec.id, lec);
     // 斷線時 Firebase 不會回報失敗，只會一直等到恢復連線，所以逾時也要提示
     const slow = setTimeout(() => showToast('網路不穩，還沒存到雲端，請先不要關閉這個畫面'), SAVE_SLOW_MS);
     return Promise.resolve(global.VowStore.saveLecturer(lec)).then((r) => {
@@ -114,8 +152,9 @@
         localStorage.setItem(MY_ID_KEY, byUid.id);
         return byUid;
       }
+      return null; // 已登入就只認綁定的那一份，不沿用這支手機以前開過的
     }
-    if (state.myId) {
+    if (state.myId && !(HAS_CLOUD && isDemo(state.myId))) {
       const found = list.find((l) => l.id === state.myId);
       if (found) return found;
     }
@@ -209,6 +248,70 @@
       </div>`;
   }
 
+  /** 本機資料卡：未登入時可重新打開；登入後可帶上雲端或併入 */
+  function renderLocalCard(mine) {
+    if (HAS_CLOUD && !state.cloudUid) {
+      return Object.values(localOnly()).map((l) => `
+        <div class="v2-card v2-login-help">
+          <b>這支手機有「${esc(l.name)}」的愿力表</b>
+          <button type="button" class="v2-btn v2-btn-line" data-action="open-local" data-id="${esc(l.id)}">打開</button>
+        </div>`).join('');
+    }
+    const it = nextImport(mine);
+    if (!it) return '';
+    const { lec, diff } = it;
+    const krs = (lec.goals || []).reduce((n, g) => n + (g.krs || []).length, 0);
+    const what = diff
+      ? [diff.goals && `${diff.goals} 個目標`, diff.krs && `${diff.krs} 項關鍵成果`, diff.months && `${diff.months} 筆月度回報`].filter(Boolean).join('、')
+      : `${(lec.goals || []).length} 個目標、${krs} 項關鍵成果`;
+    const badUnit = !diff && !unitsList().includes(lec.unit);
+    return `
+      <div class="v2-card v2-login-help no-print">
+        <b>這支手機有還沒上傳的資料</b>
+        <p>「${esc(lec.name)}」：${what}。</p>
+        <p class="v2-mute">${diff ? '併入時只補雲端沒有的，已有的回報以雲端為準。' : '在法會填過紙本的講師，請先用下面的綁定碼；通過後還是可以把這些資料併進去。'}</p>
+        ${badUnit ? `<label>所屬單位<select id="importUnit" class="v2-input">${unitsList().map((u) => `<option value="${esc(u)}">${esc(u)}</option>`).join('')}</select></label>` : ''}
+        <button type="button" class="v2-btn v2-btn-primary" data-action="import-local" data-id="${esc(lec.id)}">${diff ? '併入我的愿力表' : '帶上雲端繼續使用'}</button>
+        <button type="button" class="v2-btn v2-btn-text" data-action="drop-local" data-id="${esc(lec.id)}">不需要，從這支手機刪除</button>
+      </div>`;
+  }
+  /** 沒登入就建立的人，提醒登入並提供入口 */
+  function renderLocalNotice() {
+    const cfg = global.VOW_CONFIG || {};
+    if (!HAS_CLOUD || state.cloudUid || !cfg.lineChannelId || !cfg.lineWorkerUrl) return '';
+    return `
+      <div class="v2-card v2-login-help no-print">
+        <b>資料目前只存在這支手機</b>
+        <p>登入 LINE 後可以帶上雲端，換手機也不會遺失。請直接在現在這個畫面登入，不要換瀏覽器。</p>
+        <a class="v2-btn v2-btn-primary" data-action="line-login" href="${esc(global.VowStore.lineLoginUrl())}">${icon('line')} 使用 LINE 帳號登入</a>
+      </div>
+      ${renderLoginHelp()}`;
+  }
+  function importLocal(id) {
+    const lec = localOnly()[id];
+    if (!lec || importing) return;
+    const mine = getMyLecturer();
+    const unitEl = document.getElementById('importUnit');
+    const rec = mine
+      ? global.VowEngine.mergeLecturer(mine, lec).merged
+      : { ...lec, unit: unitEl ? unitEl.value : lec.unit, lineUid: state.cloudUid, lineBound: true, status: 'active' };
+    const before = mine ? JSON.parse(JSON.stringify(mine)) : null;
+    importing = true;
+    saveMine(rec).then((r) => {
+      if (r && r.ok !== false) {
+        setLocalOnly(id, null); // 確定存進雲端才刪本機這份
+        showToast(mine ? '已併入您的愿力表' : '已帶上雲端');
+      } else {
+        // 沒存成：畫面名單退回原狀，否則會誤判成雲端已經有了而刪掉本機這份
+        const rest = global.VowStore.getLecturers().filter((l) => l.id !== rec.id);
+        global.VowStore.setLecturers(before ? [...rest, before] : rest);
+      }
+      importing = false;
+      render();
+    });
+    render();
+  }
+
   function renderOnboarding() {
     const cfg = global.VOW_CONFIG || {};
     const hasLineLogin = Boolean(cfg.lineChannelId && cfg.lineWorkerUrl);
@@ -233,14 +336,20 @@
               <div class="v2-or">或</div>
             ` : ''}
 
+            ${renderLocalCard(null)}
+            ${HAS_CLOUD && !state.cloudUid ? `
+            <div class="v2-card" style="padding:16px;">
+              <div style="font-size:15px;font-weight:700;">在法會填過紙本？</div>
+              <div class="v2-mute" style="font-size:13px;line-height:1.6;margin-top:4px;">請先按上面的「使用 LINE 帳號登入」，登入後這裡就可以輸入綁定碼。</div>
+            </div>` : `
             <form id="claimCodeForm" class="v2-card" style="padding:16px;display:flex;flex-direction:column;gap:10px;">
               <label for="claimCodeInput" style="font-size:15px;font-weight:700;">在法會填過紙本？</label>
-              <div class="v2-mute" style="font-size:13px;line-height:1.6;margin-top:-4px;">輸入服務人員給您的綁定碼，就能接續使用。</div>
+              <div class="v2-mute" style="font-size:13px;line-height:1.6;margin-top:-4px;" id="claimHint">輸入服務人員給您的綁定碼，就能接續使用。大小寫、有沒有「VOW-」都可以。</div>
               <div style="display:flex;gap:8px;">
-                <div class="v2-code"><span>VOW-</span><input id="claimCodeInput" type="text" autocomplete="off" placeholder="L03" /></div>
+                <div class="v2-code"><input id="claimCodeInput" type="text" autocomplete="off" autocapitalize="characters" aria-describedby="claimHint" placeholder="例：V7K2P" style="padding-left:14px;" /></div>
                 <button type="submit" class="v2-btn v2-btn-line" style="border-color:var(--v-moss);">認領</button>
               </div>
-            </form>
+            </form>`}
 
             <details class="v2-card v2-create" style="padding:16px;" ${hasLineLogin ? '' : 'open'}>
               <summary>
@@ -786,10 +895,11 @@
     else if (state.tab === 'new') body = renderNew(lec);
     else if (state.tab === 'print') body = renderPrint(lec);
 
+    const notice = ['overview', 'monthly'].includes(state.tab) ? (renderLocalNotice() + (state.cloudUid ? renderLocalCard(lec) : '')).trim() : '';
     root.innerHTML = `
       <div class="v2 v2-shell">
         ${renderTop(lec)}
-        <main class="v2-main">${body}</main>
+        <main class="v2-main">${notice && state.tab === 'monthly' ? `<div style="display:grid;gap:14px;padding-bottom:16px;">${notice}</div>` : notice}${body}</main>
         ${state.tab === 'new' ? '' : renderNav(lec)}
       </div>`;
     bindEvents();
@@ -954,10 +1064,10 @@
     if (claimForm) {
       claimForm.onsubmit = (e) => {
         e.preventDefault();
-        let code = document.getElementById('claimCodeInput').value.trim().toUpperCase().replace(/\s+/g, '');
-        if (!code) { showToast('請輸入綁定碼'); return; }
-        if (!code.startsWith('VOW-') && !code.startsWith('L_')) code = 'VOW-' + code.replace(/^VOW/, '');
-        const found = global.VowStore.getLecturers().find((l) => (l.bindCode || '').toUpperCase() === code || l.id.toUpperCase() === code);
+        const code = document.getElementById('claimCodeInput').value;
+        if (!global.VowEngine.normalizeBindCode(code)) { showToast('請輸入綁定碼'); return; }
+        if (state.cloudUid && !global.VowStore.isLecturersLoaded()) { showToast('正在讀取雲端資料，請稍候幾秒再按一次'); return; }
+        const found = global.VowEngine.findByBindCode(global.VowStore.getLecturers(), code);
         if (!found) {
           showToast('找不到此綁定碼，請確認後再試');
           return;
@@ -1105,6 +1215,19 @@
 
       if (action === 'line-login') {
         global.VowStore.markLoginTry(); // 由 <a href> 直接前往，不用 JS 轉址
+      } else if (action === 'open-local') {
+        const lec = localOnly()[btn.dataset.id];
+        if (!lec) return;
+        state.myId = lec.id;
+        localStorage.setItem(MY_ID_KEY, lec.id);
+        global.VowStore.saveLecturer(lec);
+        render();
+      } else if (action === 'import-local') {
+        importLocal(btn.dataset.id);
+      } else if (action === 'drop-local') {
+        if (!global.confirm('確定刪除這支手機上還沒上傳的資料？刪除後無法復原。')) return;
+        setLocalOnly(btn.dataset.id, null);
+        render();
       } else if (action === 'submit-new-kr') {
         submitNewKr();
       } else if (action === 'go-tab') {
@@ -1257,7 +1380,7 @@
     const st = global.VowEngine.getSettings ? global.VowEngine.getSettings() : null;
     const pb = pendingBind();
     const notes = lec ? Object.values(global.VowStore.get(`reviews/${lec.unit}`) || {}).map((r) => r && r.notes && r.notes[lec.id]) : null;
-    return JSON.stringify([lec, st, pb && pb.req, notes]);
+    return JSON.stringify([lec, st, pb && pb.req, notes, global.VowStore.isLecturersLoaded() && Object.keys(localOnly())]);
   }
   function isEditing() {
     const a = document.activeElement;
@@ -1286,6 +1409,7 @@
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
+    rescueLegacyLocal();
     const status = await global.VowStore.initCloudIfConfigured(onCloudChange);
     state.cloudMode = status.mode;
     state.cloudUid = status.uid;
