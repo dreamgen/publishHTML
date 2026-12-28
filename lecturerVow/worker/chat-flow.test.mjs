@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createHmac, generateKeyPairSync } from 'node:crypto';
 import { hintsFor, isStart, parseCount, parseMonths, parseSteps, suggestType } from './chat-flow.js';
 
-const { default: worker } = await import('./worker.js');
+const { default: worker, __test } = await import('./worker.js');
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
 const env = { LINE_MESSAGING_TOKEN: 't', LINE_MESSAGING_SECRET: 'sec', FIREBASE_CLIENT_EMAIL: 'a@b', FIREBASE_PRIVATE_KEY: privateKey, ALLOWED_ORIGIN: 'https://x.test' };
 
@@ -189,4 +189,37 @@ test('傳綁定碼：一鍵綁定、找不到、已被使用、一般文字不�
   assert.match(await send('V7K2P', 'U1'), /已完成綁定/);
   db.lecturers.L2.lineUid = 'line:U8'; assert.match(await send('V7K2P'), /其他 LINE 帳號/);
   assert.match(await send('回報', 'U1'), /liff\.line\.me\/123-abc\?tab=/);
+});
+
+test('跨年：回報停在 12 月，提醒不催新年度的月份', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2027, 0, 2, 4) });
+  reset([{ id: 'G1', title: 'g', krs: [{ id: 'K1', title: 'a', type: 'PERCENT' }] }]);
+  assert.match(await say('回報'), /本月回報 · 12 月/);
+  t.mock.timers.setTime(Date.UTC(2026, 11, 28)); assert.match(await say('回報'), /本月回報 · 12 月/);
+  t.mock.timers.setTime(Date.UTC(2026, 10, 30, 17)); assert.match(await say('回報'), /本月回報 · 12 月/); // 台北已是 12/1
+  const st = { deadlineMode: 'next', deadlineDay: 5 };
+  const at = (y, m, day, rule, year) => __test.ruleTargetMonth({ active: true, hour: 19, ...rule }, st, { y, m, day, hour: 19 }, year);
+  assert.equal(at(2026, 12, 25, { day: 25 }, 2026), 12);
+  assert.equal(at(2027, 1, 25, { day: 25 }, 2026), null);
+  assert.equal(at(2027, 1, 25, { day: 25 }, 2027), 1);
+  assert.equal(at(2027, 1, 4, { day: 'deadline-1' }, 2026), 12);
+  assert.equal(at(2027, 1, 4, { day: 'deadline-1' }, 2027), null);
+  assert.equal(at(2027, 2, 4, { day: 'deadline-1' }, 2027), 1);
+  assert.equal(at(2027, 1, 1, { day: 'quarter' }, 2026), 12);
+  assert.equal(at(2027, 4, 1, { day: 'quarter' }, 2026), null);
+  assert.equal(at(2026, 10, 1, { day: 'quarter' }, 2026), 10);
+});
+
+test('跨年：1/4 自動提醒推的是 12 月、截止日 1/5', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2027, 0, 4, 11) }); // 台北 19:00
+  reset([{ id: 'G1', title: 'g', krs: [{ id: 'K1', title: 'a', type: 'PERCENT' }] }]);
+  db.settings.deadlineDay = 5; db.settings.deadlineMode = 'next';
+  db.settings.line = { greeting: '{姓名}', body: '{月份} 截止 {截止日}' };
+  db.reminderRules = { r1: { name: 'a', day: 25, hour: 19, target: 'pending', kind: 'reminder', active: true }, r2: { name: 'b', day: 'deadline-1', hour: 19, target: 'pending', kind: 'reminder', active: true } };
+  const jobs = []; await worker.scheduled({}, env, { waitUntil: (p) => jobs.push(p) }); await Promise.all(jobs);
+  assert.equal(replies.length, 1);
+  assert.match(JSON.stringify(replies[0].messages), /12 月 截止 1\/5/);
+  t.mock.timers.setTime(Date.UTC(2027, 0, 25, 11));
+  await worker.scheduled({}, env, { waitUntil: (p) => jobs.push(p) }); await Promise.all(jobs);
+  assert.equal(replies.length, 1);
 });

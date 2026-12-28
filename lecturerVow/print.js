@@ -246,7 +246,7 @@
     const avg = rows.length ? Math.round(rows.reduce((a, r) => a + r.st.rate, 0) / rows.length) : 0;
     const dist = [5, 4, 3, 2, 1, 0].map((n) => ({ n, c: rows.filter((r) => Math.floor(r.st.stars) === n).length }));
     const now = new Date();
-    const lastM = Math.max(1, now.getMonth());
+    const lastM = global.VowEngine.previousMonth(YEAR, now);
     const reported = list.filter((l) => {
       const st = global.VowEngine.reportStatus ? global.VowEngine.reportStatus(l, lastM) : 'todo';
       return st === 'done' || st === 'part';

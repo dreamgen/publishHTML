@@ -159,6 +159,18 @@
     return new Date(year, month, Math.max(1, Number(settings.deadlineDay) || 5), 23, 59, 59);
   }
 
+  /** 愿力表年度目前的回報月份：跨年後停在 12 月，新年度提早啟用時停在 1 月 */
+  function currentMonth(year, now) {
+    const d = now || new Date();
+    if (d.getFullYear() !== Number(year)) return d.getFullYear() > Number(year) ? 12 : 1;
+    return d.getMonth() + 1;
+  }
+  /** 上一個回報月份；跨年後就是 12 月 */
+  function previousMonth(year, now) {
+    const d = now || new Date();
+    return d.getFullYear() > Number(year) ? 12 : Math.max(1, currentMonth(year, d) - 1);
+  }
+
   function isMonthLocked(year, month, now) {
     return (now || new Date()) > deadlineOf(year, month);
   }
@@ -446,6 +458,8 @@
     rateToStars,
     computeGoalStats,
     computeLecturerStats,
+    currentMonth,
+    previousMonth,
     normalizeBindCode,
     findByBindCode,
     mergeLecturer,

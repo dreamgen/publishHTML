@@ -8,7 +8,7 @@
   const MY_ID_KEY = 'vow_my_lecturer_id_v1';
   const YEAR = (global.VOW_CONFIG && global.VOW_CONFIG.year) || new Date().getFullYear();
   // 跨年後（下一年度還沒啟用前）停在 12 月，才能補填上一年度的最後一個月
-  const NOW_M = new Date().getFullYear() > YEAR ? 12 : new Date().getMonth() + 1;
+  const NOW_M = global.VowEngine.currentMonth(YEAR);
   // 沒登入時存的愿力表另外留一份 { 講師 id: 愿力表 }：登入後雲端名單會蓋掉本機名單，靠這份才能帶上雲端
   const LOCAL_KEY = 'lecturer_vow_local_only_v1';
   const HAS_CLOUD = Boolean(global.VOW_CONFIG && global.VOW_CONFIG.firebase && global.VOW_CONFIG.firebase.apiKey);

@@ -9,8 +9,9 @@
   const { computeKrProgress, computeGoalStats, computeLecturerStats } = E;
   const cfg = global.VOW_CONFIG || {};
   const YEAR = cfg.year || new Date().getFullYear();
-  const NOW_M = new Date().getMonth() + 1;
-  const LAST_M = Math.max(1, NOW_M - 1);
+  // 跨年後、新年度還沒啟用前停在 12 月，才能檢閱、簽核、代登最後一個月
+  const NOW_M = global.VowEngine.currentMonth(YEAR);
+  const LAST_M = global.VowEngine.previousMonth(YEAR);
   const DAY = 86400000;
   const DEMO_KEY = 'vow_admin_demo_role';
   const DRAFT_KEY = 'vow_paper_draft_v3';
@@ -432,7 +433,7 @@
     const weekday = '日一二三四五六'[today.getDay()];
     return `
       ${head(`${today.getFullYear()} 年 ${today.getMonth() + 1} 月 ${today.getDate()} 日（${weekday}）`, `${esc(me.name)}，平安`, `
-        <div class="a3-deadline"><span class="v2-mute" style="font-size:13px;">${NOW_M} 月回報</span><strong>截止 ${dl.getMonth() + 1} 月 ${dl.getDate()} 日 · 還有 ${daysLeft} 天</strong><span class="v2-bar" style="width:110px;"><i style="width:${rateNow}%"></i></span><span style="font-size:13px;">${rateNow}%</span></div>`)}
+        <div class="a3-deadline"><span class="v2-mute" style="font-size:13px;">${NOW_M} 月回報</span><strong>截止 ${dl.getMonth() + 1} 月 ${dl.getDate()} 日${E.isMonthLocked(YEAR, NOW_M) ? '（已截止）' : ` · 還有 ${daysLeft} 天`}</strong><span class="v2-bar" style="width:110px;"><i style="width:${rateNow}%"></i></span><span style="font-size:13px;">${rateNow}%</span></div>`)}
 
       <section class="a3-sec">
         <h2 class="a3-h2">今日待辦 <small>${todos.length ? `${todos.length} 類 · ${todos.reduce((a, t) => a + t.n, 0)} 件` : '目前沒有待辦'}</small></h2>
@@ -1826,7 +1827,7 @@
     if (res.local) { showToast('試用模式不會建立雲端年度；正式環境才會寫入'); return; }
     if (!res.ok) { showToast('建立失敗：請確認資料庫規則允許寫入新位置'); return; }
     await audit('年度', `建立新年度 ${target}（${Object.keys(lecturers).length} 位講師）`, S.getRoot(), target);
-    global.alert(`已建立「${target}」。\n\n下一步：把 config.js 的 root 改成 "${target}"、年度改成 ${YEAR + 1}，部署後全部使用者就會切到新年度。`);
+    global.alert(`已建立「${target}」。\n\n下一步：把 config.js 的 root 改成 "${target}"、年度改成 ${YEAR + 1}；再把 worker/wrangler.toml 的 [vars] 加上 VOW_ROOT = "${target}"。網頁和 LINE 機器人都要重新部署，才會一起切到新年度。`);
   }
 
   /* ================= events ================= */

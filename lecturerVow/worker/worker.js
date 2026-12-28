@@ -203,10 +203,10 @@ function reportStatus(lec, m) {
   return n === 0 ? 'todo' : (n === krs.length ? 'done' : 'part');
 }
 /** 這個排程今天這個小時要不要跑？回傳目標回報月份或 null */
-function ruleTargetMonth(rule, st, now) {
+function ruleTargetMonth(rule, st, now, year = now.y) {
   if (!rule || !rule.active) return null;
   if (Number(rule.hour || 19) !== now.hour) return null;
-  if (rule.day === 'quarter') return [1, 4, 7, 10].includes(now.m) && now.day === 1 ? now.m : null;
+  if (rule.day === 'quarter') return [1, 4, 7, 10].includes(now.m) && now.day === 1 ? (now.y === year ? now.m : (now.y === year + 1 && now.m === 1 ? 12 : null)) : null;
   if (rule.day === 'deadline-1') {
     // 找出截止日是「明天」的回報月份
     const tomorrow = new Date(Date.UTC(now.y, now.m - 1, now.day + 1));
@@ -214,15 +214,16 @@ function ruleTargetMonth(rule, st, now) {
       const yy = cand < 1 ? now.y - 1 : now.y;
       const mm = cand < 1 ? 12 : cand;
       const dl = deadlineOf(st, yy, mm);
-      if (dl.getUTCFullYear() === tomorrow.getUTCFullYear() && dl.getUTCMonth() === tomorrow.getUTCMonth() && dl.getUTCDate() === tomorrow.getUTCDate()) return mm;
+      if (dl.getUTCFullYear() === tomorrow.getUTCFullYear() && dl.getUTCMonth() === tomorrow.getUTCMonth() && dl.getUTCDate() === tomorrow.getUTCDate()) return yy === year ? mm : null;
     }
     return null;
   }
-  return Number(rule.day) === now.day ? now.m : null;
+  return Number(rule.day) === now.day && now.y === year ? now.m : null; // 不是這個年度的月份就不提醒
 }
 async function runSchedules(env, force) {
   if (!env.LINE_MESSAGING_TOKEN || !env.FIREBASE_CLIENT_EMAIL) return { skipped: true };
   const now = taipeiNow();
+  const year = vowYear(env);
   const st = await loadSettings(env);
   const rules = (await dbGet(env, 'reminderRules')) || {};
   const lecturers = (await fetchLecturers(env)) || [];
@@ -230,7 +231,7 @@ async function runSchedules(env, force) {
   const body = (st.line && st.line.body) || '這個月還有 {未回報數} 項尚未回報，花一分鐘記錄一下吧。';
   const results = [];
   for (const [id, rule] of Object.entries(rules)) {
-    const m = force && force.ruleId === id ? (force.month || now.m) : ruleTargetMonth(rule, st, now);
+    const m = force && force.ruleId === id ? (force.month || vowMonth(env)) : ruleTargetMonth(rule, st, now, year);
     if (!m) continue;
     const logKey = `auto_${id}_${now.ymd}`;
     if (!force && (await dbGet(env, `reminderLogs/${logKey}`))) continue; // 今天已跑過
@@ -240,7 +241,7 @@ async function runSchedules(env, force) {
       const s = reportStatus(l, m);
       return rule.target === 'todo' ? s === 'todo' : (s === 'todo' || s === 'part');
     });
-    const dl = deadlineOf(st, m > now.m ? now.y - 1 : now.y, m);
+    const dl = deadlineOf(st, year, m);
     let ok = 0;
     let fail = 0;
     for (const l of targets) {
@@ -365,8 +366,16 @@ function pendingKrs(lec, m) {
   (lec.goals || []).forEach((g) => (g.krs || []).forEach((k) => { if (!hasVal(k, m)) out.push(k); }));
   return out;
 }
-function taipeiMonth() {
-  return new Date(Date.now() + 8 * 3600 * 1000).getUTCMonth() + 1;
+/** 愿力表年度，取自資料根節點（vow2026 → 2026） */
+function vowYear(env) {
+  const hit = /20\d\d/.exec(env.VOW_ROOT || 'vow2026');
+  return hit ? Number(hit[0]) : taipeiNow().y;
+}
+/** 目前的回報月份，與網頁一致：跨年後停在 12 月，新年度提早啟用時停在 1 月 */
+function vowMonth(env) {
+  const now = taipeiNow();
+  const y = vowYear(env);
+  return now.y > y ? 12 : now.y < y ? 1 : now.m;
 }
 
 /* ---------------- Flex 訊息 ---------------- */
@@ -404,7 +413,7 @@ function flex(altText, contents) {
 
 function starsCard(env, lec) {
   const st = lecturerStats(lec);
-  const m = taipeiMonth();
+  const m = vowMonth(env);
   const goals = (lec.goals || []).slice(0, 6);
   return flex(`${lec.name} 講師：年度達成率 ${st.rate}%，★ ${st.stars.toFixed(1)} 星`, {
     type: 'bubble',
@@ -573,7 +582,7 @@ async function buildReply(env, userId, rawText) {
     }
     return [unboundCard(env)];
   }
-  if (want === 'report') return [reportCard(env, lec, taipeiMonth(), false)];
+  if (want === 'report') return [reportCard(env, lec, vowMonth(env), false)];
   return [starsCard(env, lec)];
 }
 
@@ -756,7 +765,7 @@ export default {
           // 只允許推給該講師本人綁定的 LINE 帳號，且單位負責人只能推自己單位
           if (stripLine(lec.lineUid) !== to) return json({ error: '收件者與講師綁定的 LINE 帳號不符' }, 403);
           if (!wide && !(admin && admin.units && admin.units[lec.unit])) return json({ error: '不是你負責的單位' }, 403);
-          const m = Math.min(12, Math.max(1, Number(month) || taipeiMonth()));
+          const m = Math.min(12, Math.max(1, Number(month) || vowMonth(env)));
           const card = kind === 'stars' ? starsCard(env, lec) : reportCard(env, lec, m, true);
           messages = messageText ? [{ type: 'text', text: String(messageText).slice(0, 1000) }, card] : [card];
         } else {
