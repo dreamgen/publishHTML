@@ -72,6 +72,7 @@
   - 草稿存在 `chatDrafts/{LINE userId}`，只有 Worker 的服務帳戶能讀寫，`database.rules.json` 不用改；12 小時沒動會先問要不要接著填，7 天後失效。
   - 必須設定 `LINE_MESSAGING_SECRET`，否則不啟用（避免有人冒名寫入）。群組內只會請講師改到 1 對 1。
   - 測試：`node --test worker/chat-flow.test.mjs`。
+- **資料修改申請**（`worker/profile-flow.js`）：講師傳「修改資料」「改名字」「單位改成天仁」等，一問一答後送出；申請存在 `lecturers/{id}/profileReq`，不會直接改名冊。管理端「講師名冊 → 待處理申請」照申請修改或退回，不主動推播；結果存在 `profileResult`，講師下次在 1 對 1 傳訊息時先回報，回覆成功後清除。
 - `/line/push` 需要管理端登入憑證（Firebase ID Token），單位負責人只能推自己單位的講師；純文字只能傳給自己測試。
 - 需要的 Secrets：`LINE_MESSAGING_TOKEN`、`LINE_MESSAGING_SECRET`、`FIREBASE_CLIENT_EMAIL`、`FIREBASE_PRIVATE_KEY`；`FIREBASE_API_KEY` 已寫在 `wrangler.toml` 的 `[vars]`。
 

@@ -632,7 +632,8 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
         ${row('print', '列印呈表', '印出來呈給母堂')}
         ${state.cloudUid ? '' : row('switch', '換人使用', '這支手機改給別位講師用')}
       </div>
-      <p class="vh-foot">${esc(lec.name)} 講師 · ${esc(lec.unit)}<br>${isSynced() ? '資料已存到雲端' : '資料只存在這支手機'}</p>`;
+      <p class="vh-foot">${esc(lec.name)} 講師 · ${esc(lec.unit)}<br>${isSynced() ? '資料已存到雲端' : '資料只存在這支手機'}</p>
+      ${isSynced() ? `<p class="vh-foot">${lec.profileReq ? '您申請的資料修改，管理員處理中。' : lec.profileResult ? (lec.profileResult.ok ? '您申請的資料修改已經處理好了。' : `您申請的資料修改沒有通過。${lec.profileResult.reason ? `原因：${esc(lec.profileResult.reason)}` : ''}`) : '姓名或單位要更正，請在 LINE 傳「修改資料」給我們。'}</p>` : ''}`;
   }
   function renderMonths(lec) {
     const word = { done: '填好了', part: '填了一部分', none: '還沒填' };

@@ -27,7 +27,7 @@ const TEXT_STEPS = ['goal', 'krTitle', 'action', 'reason'];
 const OPTIONAL = ['action', 'reason'];
 
 /* ---------------- 文字解析 ---------------- */
-const compact = (s) => String(s || '').normalize('NFKC').replace(/\s+/g, '');
+export const compact = (s) => String(s || '').normalize('NFKC').replace(/\s+/g, '');
 const UNITS = '小時|分鐘|次|篇|堂|本|位|場|章|則|集|部|課|回|遍|天|人|頁|卷|品|題|個|戶|首|班';
 const CN = '零一二兩三四五六七八九';
 function cnToNum(s) {
@@ -100,14 +100,14 @@ export function hintsFor(step, text) {
 }
 
 /* ---------------- 訊息 ---------------- */
-const C = { deep: '#2F3A2B', ink: '#2B2B2B', ink2: '#3D3B37', mute: '#6B6862', soft: '#F5F2EC' };
-const T = (text, o = {}) => ({ type: 'text', text: String(text), wrap: true, ...o });
-const cut = (s, n) => (Array.from(s).length > n ? `${Array.from(s).slice(0, n - 1).join('')}…` : s);
+export const C = { deep: '#2F3A2B', ink: '#2B2B2B', ink2: '#3D3B37', mute: '#6B6862', soft: '#F5F2EC' };
+export const T = (text, o = {}) => ({ type: 'text', text: String(text), wrap: true, ...o });
+export const cut = (s, n) => (Array.from(s).length > n ? `${Array.from(s).slice(0, n - 1).join('')}…` : s);
 const pb = (d, value, label) => ({ type: 'postback', label: cut(label, 20), data: `vow|${d.id}|${d.step}${d.sup ? '+' : ''}|${value}`, displayText: cut(label, 100) });
-const btn = (action, primary) => ({ type: 'button', height: 'sm', style: primary ? 'primary' : 'secondary', ...(primary ? { color: C.deep } : {}), action });
+export const btn = (action, primary) => ({ type: 'button', height: 'sm', style: primary ? 'primary' : 'secondary', ...(primary ? { color: C.deep } : {}), action });
 const START = { type: 'postback', label: '新增目標', data: 'vow|start', displayText: '新增目標' };
 
-function card({ tag, title, lines = [], buttons = [], quick = [], alt }) {
+export function card({ tag, title, lines = [], buttons = [], quick = [], alt }) {
   const msg = {
     type: 'flex',
     altText: cut(alt || title, 300),
@@ -123,9 +123,9 @@ function card({ tag, title, lines = [], buttons = [], quick = [], alt }) {
   if (quick.length) msg.quickReply = { items: quick.map((action) => ({ type: 'action', action })) };
   return msg;
 }
-const text = (t) => ({ type: 'text', text: t });
-const note = (t) => T(t, { size: 'sm', color: C.ink2, margin: 'md' });
-const eg = (t) => T(t, { size: 'sm', color: C.mute, margin: 'sm' });
+export const text = (t) => ({ type: 'text', text: t });
+export const note = (t) => T(t, { size: 'sm', color: C.ink2, margin: 'md' });
+export const eg = (t) => T(t, { size: 'sm', color: C.mute, margin: 'sm' });
 
 function nav(d) {
   const q = [];
@@ -261,7 +261,7 @@ const RE_BACK = /^(上一題|回上一題|返回)$/;
 const RE_OK = /^(這樣就好|這樣就好,下一題|就這樣|下一題|不用|不用了|沒有|沒有了|沒了|無|好|好的|可以|ok|跳過|跳過這題)$/i;
 const RE_SKIP = /^(跳過|跳過這題|略過|不用|不用填|沒有|無|下一題)$/;
 const RE_RESUME = /^(繼續|繼續填寫|接著填)$/;
-const RE_MENU = /^(回報|本月回報|星級|我的星級|呈表|呈表列印|怎麼用|怎麼使用\??)$/;
+export const RE_MENU = /^(回報|本月回報|星級|我的星級|呈表|呈表列印|怎麼用|怎麼使用\??)$/;
 const RE_START = /^(我要|我想|請幫我)?(新增|(新增|設定|建立|填寫|輸入|加|寫)(我的|一個|新的)*(愿力|願力)?(小?目標|關鍵成果|成果|愿力|願力))$/;
 export const isStart = (t) => RE_START.test(compact(t));
 

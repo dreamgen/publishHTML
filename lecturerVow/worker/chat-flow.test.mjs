@@ -8,7 +8,7 @@ const { default: worker, __test } = await import('./worker.js');
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
 const env = { LINE_MESSAGING_TOKEN: 't', LINE_MESSAGING_SECRET: 'sec', FIREBASE_CLIENT_EMAIL: 'a@b', FIREBASE_PRIVATE_KEY: privateKey, ALLOWED_ORIGIN: 'https://x.test' };
 
-let db; let replies; let failGoalsPut = 0; let onGoalsGet = null; let evNo = 0;
+let db; let replies; let failGoalsPut = 0; let onGoalsGet = null; let failReply = false; let evNo = 0;
 const parts = (u) => new URL(u).pathname.replace(/^\/vow2026\//, '').replace(/\.json$/, '').split('/');
 const getIn = (p) => p.reduce((o, k) => (o == null ? null : o[k] ?? null), db);
 // 模擬 Firebase：null、空物件、空陣列不會留下
@@ -20,7 +20,9 @@ const prune = (v) => {
 };
 globalThis.fetch = async (url, o = {}) => {
   if (url.includes('oauth2.googleapis')) return Response.json({ access_token: 'g', expires_in: 3600 });
-  if (url.includes('api.line.me')) { replies.push(JSON.parse(o.body)); return Response.json({}); }
+  if (url.includes('api.line.me')) { if (failReply) { failReply = false; return new Response('{}', { status: 500 }); } replies.push(JSON.parse(o.body)); return Response.json({}); }
+  const eq = new URL(url).searchParams.get('equalTo');
+  if (eq) return Response.json(Object.fromEntries(Object.entries(db.lecturers).filter(([, l]) => l.lineUid === JSON.parse(eq))));
   const p = parts(url); const isGoals = p[2] === 'goals';
   const tag = () => JSON.stringify(getIn(p));
   if (o.method === 'PUT') {
@@ -222,4 +224,48 @@ test('跨年：1/4 自動提醒推的是 12 月、截止日 1/5', async (t) => {
   t.mock.timers.setTime(Date.UTC(2027, 0, 25, 11));
   await worker.scheduled({}, env, { waitUntil: (p) => jobs.push(p) }); await Promise.all(jobs);
   assert.equal(replies.length, 1);
+});
+
+test('修改資料：逐題申請、一句話申請、合併、撤回、併發安全', async () => {
+  reset(); db.settings.units = [{ name: '先天', active: true }, { name: '天仁' }, { name: '瑞周天達' }, { name: '瑞周天定' }, { name: '舊單位', active: false }];
+  const req = () => db.lecturers.L1.profileReq;
+  let r = await say('修改資料'); assert.match(r, /要修改哪一項/);
+  r = await tap('單位'); assert.match(r, /現在是：先天/); assert.match(r, /1\. 天仁/); assert.doesNotMatch(r, /舊單位|\. 先天/);
+  assert.match(await say('瑞周'), /2 個相近的單位/); assert.match(await say('先天'), /找不到|已經是/);
+  assert.match(await say('天達'), /先天 → 瑞周天達/); assert.equal(req(), undefined);
+  await tap('還要改別的'); await tap('姓名'); assert.match(await say('王小明'), /已經是/); assert.match(await say('王大明講師'), /王小明 → 王大明/);
+  assert.match(await tap('送出申請'), /已送給管理員/);
+  assert.equal(req().name, '王大明'); assert.equal(req().unit, '瑞周天達'); assert.equal(db.lecturers.L1.name, '王小明', '不可直接改名冊'); assert.equal(db.profileDrafts?.U1, undefined);
+  assert.match(await say('修改資料'), /已經送出修改申請/);
+  assert.match(await say('我想把單位改成天仁，謝謝'), /先天 → 天仁/); await say('送出'); assert.equal(req().unit, '天仁'); assert.equal(req().name, '王大明');
+  await say('修改資料'); await tap('撤回申請'); assert.equal(req(), undefined);
+  assert.match(await say('我的名字打錯了，應該是王曉明'), /王小明 → 王曉明/); await say('取消'); assert.equal(req(), undefined);
+  assert.match(await say('換電話'), /新的電話/); assert.match(await say('123'), /完整的電話/); assert.match(await say('0912-345-678'), /0912345678/);
+  assert.match(await say('回報'), /本月回報/); assert.equal(db.profileDrafts?.U1, undefined);
+  assert.match(await say('你好'), /需要什麼幫忙/);
+});
+
+test('修改資料：不干擾填目標；群組、未綁定、無密鑰', async () => {
+  reset(); db.settings.units = [{ name: '先天' }, { name: '天仁' }];
+  await say('新增目標'); await say('能夠協助單位更換講師資料'); assert.equal(db.chatDrafts.U1.goal, '能夠協助單位更換講師資料');
+  assert.match(await say('修改單位'), /現在是：先天/); await say('1'); assert.match(await tap('送出申請'), /傳「繼續」/);
+  assert.match(await say('讀完一本書並完成筆記'), /怎麼看進度/); assert.equal(db.chatDrafts.U1.krTitle, '讀完一本書並完成筆記');
+  assert.match(await say('修改資料', { source: { type: 'group', groupId: 'g', userId: 'U1' } }), /1 對 1/);
+  assert.match(await say('修改資料', { source: { type: 'user', userId: 'U7' } }), /請先綁定/);
+  const { LINE_MESSAGING_SECRET, ...noSec } = env;
+  assert.match(await post({ type: 'message', message: { type: 'text', text: '修改資料' } }, noSec), /尚未啟用/);
+});
+
+test('處理結果：下次對話先回報一次，再照常回答；不推播', async () => {
+  reset(); const L = db.lecturers.L1; const first = () => replies.at(-1).messages[0].text || '';
+  L.profileResult = { ok: true, at: 1, changes: ['單位：先天 → 天仁'] };
+  assert.equal(replies.length, 0);
+  assert.doesNotMatch(await say('回報', { source: { type: 'group', groupId: 'g', userId: 'U1' } }), /處理好了/); assert.ok(L.profileResult);
+  await say('哈囉', { source: { type: 'user', userId: 'U2' } }); assert.ok(L.profileResult);
+  failReply = true; await say('回報'); assert.ok(L.profileResult, '沒送到要保留');
+  assert.match(await say('回報'), /本月回報/); assert.match(first(), /處理好了。\n單位：先天 → 天仁/); assert.ok(replies.at(-1).replyToken && !replies.at(-1).to);
+  assert.equal(L.profileResult, undefined); await say('回報'); assert.doesNotMatch(first(), /處理好了/);
+  L.profileResult = { ok: false, at: 2, reason: '名字與簽名不同', changes: ['姓名改為：王大明'] };
+  assert.match(await say('新增目標'), /哪方面精進/); assert.match(first(), /沒有通過.*\n姓名改為：王大明\n原因：名字與簽名不同/);
+  L.profileResult = { ok: true, at: 3 }; await tapData(find('取消填寫').data); assert.match(first(), /處理好了/); assert.match(JSON.stringify(replies.at(-1)), /已取消/);
 });

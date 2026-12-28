@@ -217,6 +217,11 @@
     });
     return out.sort((a, b) => a.at - b.at);
   }
+  /** 講師在 LINE 提出的資料修改申請（lecturers/{id}/profileReq） */
+  const REQ_FIELDS = [['name', '姓名'], ['unit', '單位'], ['phone', '電話']];
+  function profileRequestsInScope() {
+    return allLecturers().filter((l) => l.profileReq && inScope(l.unit) && can('lect:manage', l.unit)).sort((a, b) => (a.profileReq.at || 0) - (b.profileReq.at || 0));
+  }
   function review(unit, m) {
     return S.get(`reviews/${unit}/${m}`) || {};
   }
@@ -388,6 +393,10 @@
     if (can('lect:manage')) {
       const n = bindRequestsInScope().length;
       if (n) todos.push({ key: 'binds', n, title: '待審核綁定', d: '講師已用 LINE 輸入綁定碼，核對姓名後通過。', cta: '逐一確認', view: 'lecturers', tab: 'pending' });
+    }
+    if (can('lect:manage')) {
+      const n = profileRequestsInScope().length;
+      if (n) todos.push({ key: 'profile', n, title: '資料修改申請', d: '講師在 LINE 提出要更正姓名、單位等資料。', cta: '逐一處理', view: 'lecturers', tab: 'pending' });
     }
     if (NOW_M > 1 && can('view:review')) {
       const prev = LAST_M - 1;
@@ -578,9 +587,10 @@
   function renderLecturers() {
     const all = scopeLecturers(true);
     const reqs = bindRequestsInScope();
+    const preqs = profileRequestsInScope();
     const tabs = [
       ['all', '全部', all.filter((l) => l.status !== 'disabled').length],
-      ['pending', '待審核綁定', reqs.length],
+      ['pending', '待處理申請', reqs.length + preqs.length],
       ['paper', '紙本組', all.filter((l) => l.status !== 'disabled' && l.inputMode === 'paper').length],
       ['unbound', '未綁定 LINE', all.filter((l) => l.status !== 'disabled' && !l.lineUid).length],
       ['disabled', '已停用', all.filter((l) => l.status === 'disabled').length]
@@ -611,7 +621,8 @@
               <button type="button" class="v2-tbtn a3-primary" data-action="bind-approve" data-id="${esc(r.lec.id)}" data-uid="${esc(r.uid)}">確認綁定</button>
             </span>
           </div>`).join('')}
-      </div>` : (f.tab === 'pending' ? '<div class="v2-card v2-mute">目前沒有待審核的綁定。</div>' : '');
+      </div>` : (f.tab === 'pending' && !preqs.length ? '<div class="v2-card v2-mute">目前沒有待處理的申請。</div>' : '');
+    const profileBox = (f.tab === 'all' || f.tab === 'pending') && preqs.length ? renderProfileRequests(preqs) : '';
 
     const table = f.tab === 'pending' ? '' : `
       <div class="v2-card v2-tablecard">
@@ -653,8 +664,35 @@
         ${can('lect:edit') ? `<button type="button" class="v2-btn v2-btn-primary" data-action="new-lecturer">${ic('plus')} 新增講師</button>` : ''}`)}
       <div class="a3-tabs" role="tablist" aria-label="名冊分類">${tabs.map(([k, t, n]) => `<button type="button" role="tab" aria-selected="${f.tab === k}" class="${f.tab === k ? 'on' : ''}" data-action="lect-tab" data-tab="${k}">${t} <em class="${k === 'pending' && n ? 'hot' : ''}">${n}</em></button>`).join('')}</div>
       <div class="a3-cols">
-        <div style="flex:999 1 560px;min-width:0;display:flex;flex-direction:column;gap:12px;">${pendingBox}${table}</div>
+        <div style="flex:999 1 560px;min-width:0;display:flex;flex-direction:column;gap:12px;">${pendingBox}${profileBox}${table}</div>
         ${state.drawer ? renderDrawer() : ''}
+      </div>`;
+  }
+
+  function renderProfileRequests(list) {
+    return `
+      <div class="a3-pending">
+        <div style="font-size:14px;font-weight:700;">資料修改申請 ${list.length} 件 <span style="font-weight:400;font-size:13px;color:#5A5751;">講師在 LINE 提出；不會主動推播，講師下次在 LINE 傳訊息時會告訴他結果</span></div>
+        ${list.map((l) => {
+          const r = l.profileReq;
+          const diffs = REQ_FIELDS.filter(([k]) => r[k]);
+          const badUnit = r.unit && !unitsAll().includes(r.unit);
+          return `
+          <div class="a3-pendrow">
+            <span><strong>${esc(l.name)}</strong><br><small>${esc(l.bindCode || l.id)} · ${esc(l.unit)}</small></span>
+            <span style="font-size:14px;line-height:1.7;min-width:0;overflow-wrap:anywhere;">
+              ${diffs.map(([k, n]) => `${n}：${esc(l[k] || '未填')} → <strong>${esc(r[k])}</strong>`).join('<br>')}
+              ${r.note ? `${diffs.length ? '<br>' : ''}其他：<strong>${esc(r.note)}</strong>` : ''}
+              ${badUnit ? '<br><small style="color:#8F3F22;">這個單位已停用或改名，請開啟資料手動修改</small>' : ''}
+            </span>
+            <span style="font-size:12px;color:#6B6862;">${fmtTime(r.at)}</span>
+            <span style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="v2-tbtn" data-action="profile-reject" data-id="${esc(l.id)}">退回</button>
+              <button type="button" class="v2-tbtn" data-action="open-lecturer" data-id="${esc(l.id)}">開啟資料</button>
+              <button type="button" class="v2-tbtn a3-primary" data-action="profile-approve" data-id="${esc(l.id)}">${diffs.length && !badUnit ? '照申請修改' : '已處理完成'}</button>
+            </span>
+          </div>`;
+        }).join('')}
       </div>`;
   }
 
@@ -1483,6 +1521,46 @@
         break;
       }
 
+      case 'profile-approve': {
+        const lec = allLecturers().find((l) => l.id === ds.id);
+        if (!lec || !lec.profileReq) return;
+        const r = lec.profileReq;
+        const badUnit = r.unit && !unitsAll().includes(r.unit);
+        const apply = badUnit ? [] : REQ_FIELDS.filter(([k]) => r[k] && r[k] !== (lec[k] || ''));
+        const newName = apply.some(([k]) => k === 'name') ? r.name : lec.name;
+        const newUnit = apply.some(([k]) => k === 'unit') ? r.unit : lec.unit;
+        const dup = apply.length && allLecturers().some((l) => l.id !== lec.id && l.status !== 'disabled' && l.name === newName && l.unit === newUnit);
+        const ask = [
+          apply.length ? `修改 ${lec.name} 的資料？\n${apply.map(([k, n]) => `${n}：${lec[k] || '未填'} → ${r[k]}`).join('\n')}` : `把 ${lec.name} 的申請標示為已處理？${badUnit ? '\n（姓名、單位等欄位不會自動修改）' : ''}`,
+          r.note ? `\n另外提到：「${r.note}」，請確認已經處理。` : '',
+          dup ? `\n注意：${newUnit} 已經有另一位「${newName}」。` : '',
+          apply.some(([k]) => k === 'unit') && !inScope(newUnit) ? '\n轉單位後，你就看不到這位講師了。' : ''
+        ].join('');
+        if (!global.confirm(ask)) return;
+        const before = Object.fromEntries(REQ_FIELDS.map(([k]) => [k, lec[k] || '']));
+        apply.forEach(([k]) => { lec[k] = r[k]; });
+        delete lec.profileReq;
+        lec.profileResult = { ok: true, at: Date.now(), changes: apply.map(([k, n]) => `${n}：${before[k] || '未填'} → ${lec[k]}`) };
+        if (!(await saveLec(lec))) return;
+        for (const [k, n] of apply) await audit(k === 'unit' ? '轉單位' : '講師資料', `${lec.name} 的${n}（講師申請）`, before[k], lec[k]);
+        if (!apply.length || r.note) await audit('講師資料', `處理完成 ${lec.name} 的修改申請`, r.note || '', '已處理');
+        if (state.drawer && state.drawer.id === lec.id) state.drawer = null;
+        showToast('已處理，講師下次在 LINE 對話時會知道結果');
+        break;
+      }
+      case 'profile-reject': {
+        const lec = allLecturers().find((l) => l.id === ds.id);
+        if (!lec || !lec.profileReq) return;
+        const why = global.prompt(`退回 ${lec.name} 的修改申請。\n原因（講師下次在 LINE 對話時會看到，可以不填）：`, '');
+        if (why === null) return;
+        const r = lec.profileReq;
+        delete lec.profileReq;
+        lec.profileResult = { ok: false, at: Date.now(), reason: why.trim().slice(0, 200), changes: REQ_FIELDS.filter(([k]) => r[k]).map(([k, n]) => `${n}改為：${r[k]}`) };
+        if (!(await saveLec(lec, '講師資料', `退回 ${lec.name} 的修改申請`, [...REQ_FIELDS.filter(([k]) => r[k]).map(([k, n]) => `${n}：${r[k]}`), r.note || ''].filter(Boolean).join('；'), why.trim() || '退回'))) return;
+        showToast('已退回，講師下次在 LINE 對話時會知道結果');
+        break;
+      }
+
       /* ---- paper ---- */
       case 'paper-tab': state.paper.tab = ds.tab; state.paper.created = null; break;
       case 'paper-again': state.paper.created = null; state.paper.step = 1; state.paper.draft = emptyDraft(); saveDraft(); break;
@@ -1820,6 +1898,8 @@
       const c = { id: l.id, name: l.name, unit: l.unit, role: 'lecturer', inputMode: l.inputMode || 'digital', lineBound: Boolean(l.lineUid), bindCode: l.bindCode || genCode('V'), coreVision: '', status: 'active', goals: [] };
       if (l.lineUid) c.lineUid = l.lineUid;
       if (l.phone) c.phone = l.phone;
+      if (l.profileReq) c.profileReq = l.profileReq; // 還沒處理的申請、還沒告訴講師的結果一起帶過去
+      if (l.profileResult) c.profileResult = l.profileResult;
       lecturers[l.id] = c;
     });
     const data = { settings: { ...settings(), bootstrapped: true }, admins: S.get('admins') || {}, lecturers, reminderRules: S.get('reminderRules') || {} };
