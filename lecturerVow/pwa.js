@@ -879,6 +879,17 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
     const lec = getMyLecturer();
     if (!lec) {
       if (!['new', 'print'].includes(state.tab)) state.tab = 'overview';
+      if (state.cloudUid && !global.VowStore.isLecturersLoaded()) {
+        // 已登入但名單還沒到：先不顯示「建立愿力表」，免得已有資料的人又建一份
+        root.innerHTML = `
+          <div class="v2 vh"><main class="vh-main"><div class="vh-head" role="status">
+            <h1 class="sm">${state.slow ? '連線比平常久' : '正在打開您的愿力表…'}</h1>
+            ${state.slow ? '<p>請確認網路後重新整理。如果一直出現，請換一個網路或瀏覽器再試。</p>' : ''}</div>
+            ${state.slow ? '<button type="button" class="vh-primary" data-action="reload">重新整理</button>' : ''}
+          </main></div>`;
+        bindEvents();
+        return;
+      }
       const pb = pendingBind();
       if (pb) {
         root.innerHTML = renderBindWaiting(pb);
@@ -1236,6 +1247,8 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
       } else if (action === 'go-tab') {
         if (btn.dataset.tab === 'new') state.newStep = 1;
         go(btn.dataset.tab);
+      } else if (action === 'reload') {
+        global.location.reload();
       } else if (action === 'go-home') {
         goHome();
       } else if (action === 'home-month') {
@@ -1364,6 +1377,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
     state.cloudMode = status.mode;
     state.cloudUid = status.uid;
     render();
+    setTimeout(() => { if (state.cloudUid && !global.VowStore.isLecturersLoaded() && !getMyLecturer()) { state.slow = true; render(); } }, 10000);
   }
 
   // 從 LINE 登入頁按「返回」時，瀏覽器可能直接還原舊畫面，需重畫才會出現替代登入方式

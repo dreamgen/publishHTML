@@ -1293,7 +1293,7 @@
     const scrollY = global.scrollY;
 
     if (!state.me) {
-      app.innerHTML = state.gate ? renderGate() : '<div class="v2 a3-gate"><div class="a3-gate-card"><div class="v2-logo">愿</div><p>載入中…</p></div></div>';
+      app.innerHTML = state.gate ? renderGate() : `<div class="v2 a3-gate"><div class="a3-gate-card"><div class="v2-logo">愿</div><p>${state.slow ? '連線比平常久，請確認網路後重新整理。如果一直出現，請換一個網路或瀏覽器再試。' : '載入中…'}</p>${state.slow ? '<button type="button" class="v2-btn v2-btn-primary" data-action="gate-reload">重新整理</button>' : ''}</div></div>`;
       return;
     }
     if (!canView(state.view)) state.view = 'home';
@@ -1997,6 +1997,7 @@
   async function init() {
     render();
     bindEvents();
+    setTimeout(() => { if (!state.me && !state.gate) { state.slow = true; render(); } }, 10000);
     const res = await S.initCloudIfConfigured(onDataChange, { nodes: ['admins', 'invites', 'bindRequests', 'reviews', 'audit', 'printLogs', 'reminderRules', 'reminderLogs'] });
     state.mode = res.mode === 'firebase' ? 'firebase' : 'local';
     state.uid = res.uid;
