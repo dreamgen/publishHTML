@@ -81,6 +81,12 @@
         "$id": {
           ".write": "(auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && !data.exists()"
         }
+      },
+      "unitMeta": {
+        ".read": "(auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active')",
+        "$unit": {
+          ".write": "((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && (root.child($root).child('admins').child(auth.uid).child('role').val() === 'sys' || root.child($root).child('admins').child(auth.uid).child('role').val() === 'super')) || ((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && root.child($root).child('admins').child(auth.uid).child('role').val() === 'unit' && root.child($root).child('admins').child(auth.uid).child('units').child($unit).val() === true)"
+        }
       }
     }
   }

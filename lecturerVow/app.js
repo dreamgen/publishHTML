@@ -27,7 +27,7 @@
   const DEMO_USERS = {
     sys: { uid: 'demo-sys', name: '黃秀琴', role: 'sys', units: {}, status: 'active' },
     super: { uid: 'demo-super', name: '李玉芬', role: 'super', units: {}, status: 'active' },
-    unit: { uid: 'demo-unit', name: '林志成', role: 'unit', units: { '瑞周全真': true }, status: 'active' },
+    unit: { uid: 'demo-unit', name: '林志成', role: 'unit', units: { '瑞周全真': true }, status: 'active', remind: true },
     paper: { uid: 'demo-paper', name: '陳美華', role: 'paper', units: { '瑞周天曉': true, '瑞周全真': true }, status: 'active' },
     viewer: { uid: 'demo-viewer', name: '王明德', role: 'viewer', units: { '瑞周全真': true, '瑞周天曉': true }, status: 'active' }
   };
@@ -62,7 +62,8 @@
     remind: { unit: 'ALL', status: 'pending', excl7: true, kind: 'reminder', text: '' },
     users: { edit: null, invite: { name: '', role: 'unit', units: {} }, inviteResult: null },
     settingsDraft: null,
-    audit: { who: 'ALL', type: 'ALL', days: 30 }
+    audit: { who: 'ALL', type: 'ALL', days: 30 },
+    simple: { tab: 'vows', unit: '', area: 'ALL', tags: {}, recent: {}, q: '', sel: '', editTags: '', filterOpen: false, showDone: false, phone: {}, noteDraft: {} }
   };
 
   let toastTimer = null;
@@ -110,6 +111,8 @@
     clock: 'M12 21a9 9 0 100-18 9 9 0 000 18zM12 7v5l3 2',
     down: 'M12 4v11m0 0l-4-4m4 4l4-4M5 19h14',
     plus: 'M12 5v14M5 12h14',
+    chev: 'M15 18l-6-6 6-6',
+    mic: 'M12 3a3 3 0 013 3v6a3 3 0 01-6 0V6a3 3 0 013-3zM5 11a7 7 0 0014 0M12 18v3',
     x: 'M6 6l12 12M18 6L6 18',
     line: 'M12 4C7 4 3 7.2 3 11.2c0 3.6 3.2 6.6 7.5 7.1l.4 2.2c.1.5.6.6 1 .3 2.3-1.6 6.8-4.7 8.3-7.2.5-.8.8-1.6.8-2.4C21 7.2 17 4 12 4z'
   };
@@ -439,6 +442,7 @@
             <div class="a3-avatar">${esc((me.name || '?').slice(0, 1))}</div>
             <div style="min-width:0;"><div style="font-size:13px;font-weight:700;">${esc(me.name)}</div><div style="font-size:11px;color:#D8D3C6;">${esc(ROLES[me.role].label)} · ${esc(unitText || '未指派單位')}</div></div>
           </div>
+          ${simpleAvailable() ? '<button type="button" class="v2-btn a3-simplebtn" data-action="simple-on">切換到簡易模式</button>' : ''}
           ${state.mode === 'firebase' && S.hasGoogleLogin() ? (S.googleEmail()
             ? `<div class="a3-google">Google：${esc(S.googleEmail())}${S.isGoogleOnly() ? '' : ' <button type="button" class="a3-linkbtn" data-action="google-unlink">解除</button>'}</div>`
             : '<button type="button" class="a3-linkbtn" data-action="google-link" title="綁定後，在沒有 LINE 的電腦也能用 Google 登入">綁定 Google 帳號</button>') : ''}
@@ -1215,6 +1219,7 @@
         <label class="v2-field">姓名<input id="ueName" class="v2-input" value="${esc(e.name)}"></label>
         <label class="v2-field">角色<select id="ueRole" class="v2-input">${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${e.role === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
         ${['unit', 'paper', 'viewer'].includes(e.role) ? `<div class="v2-field" style="grid-column:1/-1;">管轄單位<div class="a3-checks">${unitsAll().map((n) => `<label><input type="checkbox" class="v2-check" data-ue-unit="${esc(n)}" ${e.units[n] ? 'checked' : ''}> ${esc(n)}</label>`).join('')}</div></div>` : ''}
+        ${e.role === 'unit' ? `<label class="a3-checks" style="grid-column:1/-1;"><span><input type="checkbox" class="v2-check" id="ueRemind" ${e.remind ? 'checked' : ''}> 提醒負責人：簡易模式多一頁「記錄與提醒」，可以看誰還沒記、用 LINE 提醒（單位沒有提醒負責人時，由總管理員提醒）</span></label>` : ''}
         <label class="v2-field">狀態<select id="ueStatus" class="v2-input">${[['active', '啟用'], ['pending', '待啟用'], ['disabled', '停用']].map(([k, t]) => `<option value="${k}" ${e.status === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         <div style="display:flex;gap:6px;align-items:flex-end;justify-content:flex-end;">
           <button type="button" class="v2-tbtn" data-action="ue-cancel">取消</button>
@@ -1398,6 +1403,18 @@
       app.innerHTML = state.gate ? renderGate() : `<div class="v2 a3-gate"><div class="a3-gate-card"><div class="v2-logo">愿</div><p>${state.slow ? '連線比平常久，請確認網路後重新整理。如果一直出現，請換一個網路或瀏覽器再試。' : '載入中…'}</p>${state.slow ? '<button type="button" class="v2-btn v2-btn-primary" data-action="gate-reload">重新整理</button>' : ''}</div></div>`;
       return;
     }
+    if (simpleOn()) {
+      app.innerHTML = renderSimple();
+      if (focusId) {
+        const el = document.getElementById(focusId);
+        if (el) {
+          el.focus({ preventScroll: true });
+          if (caret && typeof el.setSelectionRange === 'function') { try { el.setSelectionRange(caret[0], caret[1]); } catch { /* ignore */ } }
+        }
+      }
+      global.scrollTo(0, scrollY);
+      return;
+    }
     if (!canView(state.view)) state.view = 'home';
     const views = { home: renderHome, review: renderReview, lecturers: renderLecturers, paper: renderPaper, print: renderPrint, remind: renderRemind, users: renderUsers, settings: renderSettings, audit: renderAudit };
     app.innerHTML = `
@@ -1503,6 +1520,8 @@
   async function handleAction(action, el) {
     const ds = el.dataset;
     if (action.startsWith('gate-')) { await gateAction(action); return; }
+    if (action.startsWith('sm-')) { await simpleAction(action, ds); return; }
+    if (action === 'simple-on') { setSimple(true); render(); return; }
 
     switch (action) {
       /* ---- nav ---- */
@@ -1777,7 +1796,7 @@
       case 'ue-edit': {
         const a = S.get(`admins/${ds.uid}`);
         state.users.edit = ds.uid;
-        state.users.editDraft = { name: a.name || '', role: a.role, units: { ...(a.units || {}) }, status: a.status };
+        state.users.editDraft = { name: a.name || '', role: a.role, units: { ...(a.units || {}) }, status: a.status, remind: Boolean(a.remind) };
         break;
       }
       case 'ue-cancel': state.users.edit = null; break;
@@ -1987,11 +2006,13 @@
     if (uid === state.me.uid && (e.role !== 'sys' || e.status !== 'active') && !global.confirm('你正在移除自己的系統管理員權限，確定？')) return;
     const units = ['unit', 'paper', 'viewer'].includes(e.role) ? Object.fromEntries(Object.entries(e.units).filter(([, v]) => v)) : {};
     if (['unit', 'paper', 'viewer'].includes(e.role) && !Object.keys(units).length) { showToast('請勾選管轄單位'); return; }
-    await S.update({ [`admins/${uid}/name`]: e.name, [`admins/${uid}/role`]: e.role, [`admins/${uid}/units`]: units, [`admins/${uid}/status`]: e.status });
-    const fmt = (a) => `${ROLES[a.role] ? ROLES[a.role].label : a.role}／${Object.keys(a.units || {}).join('、') || '全部'}／${{ active: '啟用', pending: '待啟用', disabled: '停用' }[a.status]}`;
-    await audit('權限', `變更 ${e.name} 的權限`, fmt(before), fmt({ ...e, units }));
+    const remindBox = document.getElementById('ueRemind');
+    const remind = e.role === 'unit' && Boolean(remindBox ? remindBox.checked : e.remind);
+    await S.update({ [`admins/${uid}/name`]: e.name, [`admins/${uid}/role`]: e.role, [`admins/${uid}/units`]: units, [`admins/${uid}/status`]: e.status, [`admins/${uid}/remind`]: remind || null });
+    const fmt = (a) => `${ROLES[a.role] ? ROLES[a.role].label : a.role}${a.remind ? '（提醒負責人）' : ''}／${Object.keys(a.units || {}).join('、') || '全部'}／${{ active: '啟用', pending: '待啟用', disabled: '停用' }[a.status]}`;
+    await audit('權限', `變更 ${e.name} 的權限`, fmt(before), fmt({ ...e, units, remind }));
     state.users.edit = null;
-    if (uid === state.me.uid) Object.assign(state.me, { name: e.name, role: e.role, units, status: e.status });
+    if (uid === state.me.uid) Object.assign(state.me, { name: e.name, role: e.role, units, status: e.status, remind });
     showToast('已儲存');
   }
 
@@ -2048,6 +2069,525 @@
     global.alert(`已建立「${target}」。\n\n下一步：把 config.js 的 root 改成 "${target}"、年度改成 ${YEAR + 1}；再把 worker/wrangler.toml 的 [vars] 加上 VOW_ROOT = "${target}"。網頁和 LINE 機器人都要重新部署，才會一起切到新年度。`);
   }
 
+
+  /* ================= 單位負責人簡易模式 =================
+   * 給單位負責人：看大家的愿心、找積極的講師、分區關心；提醒負責人另有「記錄與提醒」。
+   * 區域（每位講師一個）與標籤（可多個）由各單位負責人自己設定：
+   *   unitMeta/{單位}/areas/{id} = 名稱、unitMeta/{單位}/tags/{id} = 名稱
+   *   lecturers/{id}/area = 區域 id、lecturers/{id}/tags/{標籤 id} = true
+   * 「很積極」：最近 3 個月都有記錄，或年度達成率在單位前 25%。
+   * 「記錄與提醒」：系統管理員、總管理員，或在「使用者與權限」勾了「提醒負責人」的單位負責人。 */
+  const SIMPLE_KEY = 'vow_admin_simple_v1';
+  const SIMPLE_ZOOM_KEY = 'vow_admin_simple_zoom_v1';
+  function simpleAvailable() {
+    return Boolean(state.me) && role() === 'unit' && scopeUnits().length > 0;
+  }
+  function simpleOn() {
+    if (!simpleAvailable()) return false;
+    let v = null;
+    try { v = localStorage.getItem(SIMPLE_KEY); } catch { v = null; }
+    return v !== '0';
+  }
+  function setSimple(on) {
+    try { localStorage.setItem(SIMPLE_KEY, on ? '1' : '0'); } catch { /* 只影響這次 */ }
+    state.drawer = null;
+    global.scrollTo(0, 0);
+  }
+  function canRecord() {
+    const real = state.realMe || state.me;
+    return Boolean(real && (real.role === 'sys' || real.role === 'super' || real.remind));
+  }
+  function simpleUnit() {
+    const units = scopeUnits();
+    if (!units.includes(state.simple.unit)) state.simple.unit = units[0] || '';
+    return state.simple.unit;
+  }
+  function unitMeta(unit) {
+    const m = S.get(`unitMeta/${unit}`) || {};
+    const list = (o) => Object.entries(o || {}).map(([id, v]) => ({ id, name: typeof v === 'string' ? v : (v && v.name) || '' })).filter((x) => x.name).sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
+    return { areas: list(m.areas), tags: list(m.tags) };
+  }
+  function lecTags(l) {
+    return Object.keys(l.tags || {}).filter((k) => l.tags[k]);
+  }
+  function recentMonths() {
+    return [LAST_M, LAST_M - 1, LAST_M - 2].filter((m) => m >= 1);
+  }
+  /** 很積極的原因；不是就回傳空字串 */
+  function activeReason(l, topCut) {
+    const ms = recentMonths();
+    if (ms.length === 3 && ms.every((m) => ['done', 'part'].includes(E.reportStatus(l, m)))) return '連續 3 個月都有記錄';
+    const rate = computeLecturerStats(l).rate;
+    if (rate > 0 && rate >= topCut) return `達成率 ${rate}%，單位前 25%`;
+    return '';
+  }
+  function topCutOf(lecs) {
+    const rates = lecs.map((l) => computeLecturerStats(l).rate).filter((r) => r > 0).sort((a, b) => b - a);
+    if (!rates.length) return 101;
+    return rates[Math.max(0, Math.ceil(rates.length * 0.25) - 1)];
+  }
+  function monthWord(l) {
+    const s = E.reportStatus(l, NOW_M);
+    if (s === 'none') return ['還沒立愿', 'sm-st-none'];
+    if (s === 'done') return [`${NOW_M} 月記好了`, 'sm-st-done'];
+    if (s === 'part') return [`${NOW_M} 月記了一部分`, 'sm-st-part'];
+    return [`${NOW_M} 月還沒記`, 'sm-st-todo'];
+  }
+  function krWords(kr, m) {
+    const v = (kr.monthlyValues || {})[m];
+    if (v === undefined || v === null || v === '') return '還沒記';
+    const n = Number(v);
+    const unitL = kr.unitLabel || '次';
+    if (kr.type === 'COUNT') {
+      const sum = Object.values(kr.monthlyValues || {}).reduce((a, b) => a + (Number(b) || 0), 0);
+      return `${n} ${unitL}（今年 ${sum} ${unitL}）`;
+    }
+    if (kr.type === 'PERIODIC') return n >= 100 ? '有做到' : n >= 50 ? '做了一部分' : '這個月沒有做';
+    if (kr.type === 'MILESTONE') return n ? `做到第 ${n} 個階段` : '還沒開始';
+    if (kr.type === 'QUALITATIVE') return `給自己 ${n} 分`;
+    return `完成 ${n}%`;
+  }
+  function lastRecordedMonth(l) {
+    for (let m = NOW_M; m >= 1; m -= 1) if (['done', 'part'].includes(E.reportStatus(l, m))) return m;
+    return 0;
+  }
+  function simpleStars(stars) {
+    const s = Math.round((Number(stars) || 0) * 2) / 2;
+    return Array.from({ length: 5 }, (_, i) => `<i class="${s >= i + 1 ? 'on' : s >= i + 0.5 ? 'half' : ''}">★</i>`).join('');
+  }
+
+  /** 篩選後的講師；回傳 { all, list, cut, active } */
+  function simpleList(unit) {
+    const f = state.simple;
+    const all = scopeLecturers().filter((l) => l.unit === unit).sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
+    const cut = topCutOf(all);
+    const active = all.filter((l) => activeReason(l, cut));
+    let list = all;
+    if (f.area === '__none') list = list.filter((l) => !l.area);
+    else if (f.area !== 'ALL') list = list.filter((l) => l.area === f.area);
+    const tagSel = Object.keys(f.tags).filter((k) => f.tags[k]);
+    if (tagSel.length) list = list.filter((l) => tagSel.every((t) => (l.tags || {})[t]));
+    if (f.recent.active) list = list.filter((l) => activeReason(l, cut));
+    if (f.recent.todo) list = list.filter((l) => ['todo', 'part'].includes(E.reportStatus(l, NOW_M)));
+    if (f.recent.nogoal) list = list.filter((l) => !(l.goals || []).length);
+    if (f.recent.refl) list = list.filter((l) => (l.goals || []).some((g) => (g.krs || []).some((k) => k.reflections && (k.reflections[NOW_M] || k.reflections[LAST_M]))));
+    const q = f.q.trim().toLowerCase();
+    if (q) list = list.filter((l) => l.name.toLowerCase().includes(q));
+    return { all, list, cut, active };
+  }
+
+  function renderSimple() {
+    const unit = simpleUnit();
+    const f = state.simple;
+    if (f.tab === 'record' && !canRecord()) f.tab = 'vows';
+    const units = scopeUnits();
+    const z = Number(localStorage.getItem(SIMPLE_ZOOM_KEY)) || 1;
+    const tabs = [['vows', '大家的愿心'], ...(canRecord() ? [['record', '記錄與提醒']] : []), ['tags', '區域與標籤']];
+    const body = f.tab === 'record' ? renderSimpleRecord(unit) : f.tab === 'tags' ? renderSimpleTags(unit) : renderSimpleVows(unit);
+    return `
+      <div class="v2 sm ${f.sel && f.tab === 'vows' ? 'sm-has-sel' : ''}" style="${z !== 1 ? `zoom:${z}` : ''}">
+        <header class="sm-head no-print">
+          <div class="sm-brand"><div class="v2-logo" aria-hidden="true">愿</div><div><b>講師愿力表</b><span>${units.length > 1 ? `<select id="smUnit" aria-label="單位">${units.map((u) => `<option ${u === unit ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>` : esc(unit)} · 單位負責人</span></div></div>
+          <nav class="sm-tabs" aria-label="簡易模式">${tabs.map(([k, t]) => `<button type="button" class="${f.tab === k ? 'on' : ''}" ${f.tab === k ? 'aria-current="page"' : ''} data-action="sm-tab" data-tab="${k}">${t}</button>`).join('')}</nav>
+          <div class="sm-tools">
+            <div class="sm-zoom" role="group" aria-label="字的大小">${[[1, '字'], [1.12, '字'], [1.25, '字']].map(([v, t], i) => `<button type="button" class="${z === v ? 'on' : ''}" aria-pressed="${z === v}" data-action="sm-zoom" data-z="${v}" style="font-size:${15 + i * 3}px" aria-label="${['標準', '大', '特大'][i]}">${t}</button>`).join('')}</div>
+            <button type="button" class="sm-full" data-action="sm-full">完整管理端</button>
+          </div>
+        </header>
+        ${state.me.viewAs ? `<div class="a3-viewas sm-viewas no-print" role="status"><span>目前是<strong>單位負責人版面</strong>（${esc(state.me.viewAs)}）</span><button type="button" class="v2-tbtn" data-action="view-reset">切回${esc(ROLES[state.realMe.role].label)}版面</button></div>` : ''}
+        <main class="sm-main" id="main">${body}</main>
+      </div>`;
+  }
+
+  function simpleFilters(unit, all, withRecent) {
+    const f = state.simple;
+    const meta = unitMeta(unit);
+    const cnt = (fn) => all.filter(fn).length;
+    const noArea = cnt((l) => !l.area);
+    const recent = [
+      ['active', '這陣子很積極'], ['todo', `${NOW_M} 月還沒記`], ['nogoal', '還沒立愿'], ['refl', '最近有寫心得']
+    ];
+    return `
+      <div class="sm-fgroup"><div class="sm-flabel">區域</div>
+        <div class="sm-arealist">
+          <button type="button" class="${f.area === 'ALL' ? 'on' : ''}" data-action="sm-area" data-area="ALL"><span>全部</span><em>${all.length}</em></button>
+          ${meta.areas.map((a) => `<button type="button" class="${f.area === a.id ? 'on' : ''}" data-action="sm-area" data-area="${esc(a.id)}"><span>${esc(a.name)}</span><em>${cnt((l) => l.area === a.id)}</em></button>`).join('')}
+          ${noArea && meta.areas.length ? `<button type="button" class="${f.area === '__none' ? 'on' : ''}" data-action="sm-area" data-area="__none"><span>還沒分區域</span><em>${noArea}</em></button>` : ''}
+        </div>
+        ${meta.areas.length ? '' : '<p class="sm-hint">還沒有區域。人多的話，可以到「區域與標籤」分區。</p>'}
+      </div>
+      ${meta.tags.length ? `<div class="sm-fgroup"><div class="sm-flabel">標籤</div>
+        <div class="sm-tagpills">${meta.tags.map((t) => `<button type="button" class="${f.tags[t.id] ? 'on' : ''}" aria-pressed="${Boolean(f.tags[t.id])}" data-action="sm-tagf" data-tag="${esc(t.id)}">#${esc(t.name)} <em>${cnt((l) => (l.tags || {})[t.id])}</em></button>`).join('')}</div></div>` : ''}
+      ${withRecent ? `<div class="sm-fgroup"><div class="sm-flabel">最近的樣子</div>
+        <div class="sm-checks">${recent.map(([k, t]) => `<label><input type="checkbox" class="v2-check" data-sm-recent="${k}" ${f.recent[k] ? 'checked' : ''}> ${t}</label>`).join('')}</div></div>` : ''}
+      <button type="button" class="sm-link" data-action="sm-tab" data-tab="tags">設定區域與標籤 ›</button>`;
+  }
+
+  function renderSimpleVows(unit) {
+    const f = state.simple;
+    const { all, list, cut, active } = simpleList(unit);
+    const meta = unitMeta(unit);
+    const areaName = (id) => (meta.areas.find((a) => a.id === id) || {}).name || '';
+    const tagName = (id) => (meta.tags.find((t) => t.id === id) || {}).name || '';
+    if (f.sel && !all.find((l) => l.id === f.sel)) f.sel = '';
+    const sel = all.find((l) => l.id === f.sel) || null;
+    const filtered = f.area !== 'ALL' || Object.values(f.tags).some(Boolean) || Object.values(f.recent).some(Boolean) || f.q;
+    const filterCount = (f.area !== 'ALL' ? 1 : 0) + Object.values(f.tags).filter(Boolean).length + Object.values(f.recent).filter(Boolean).length;
+    const card = (l) => {
+      const st = computeLecturerStats(l);
+      const [mw, mc] = monthWord(l);
+      const goals = l.goals || [];
+      return `<button type="button" class="sm-card ${f.sel === l.id ? 'sel' : ''}" data-action="sm-sel" data-id="${esc(l.id)}">
+        <span class="sm-card-top"><b>${esc(l.name)}</b>${l.area ? `<span class="sm-area">${esc(areaName(l.area))}</span>` : ''}<span class="sm-st ${mc}">${mw}</span></span>
+        ${lecTags(l).length ? `<span class="sm-tags">${lecTags(l).map((t) => tagName(t) ? `<i>#${esc(tagName(t))}</i>` : '').join('')}</span>` : ''}
+        ${l.coreVision ? `<span class="sm-vision">${esc(l.coreVision)}</span>` : (goals.length ? '' : '<span class="sm-vision muted">還沒寫下今年的愿景</span>')}
+        ${goals.length ? `<span class="sm-goals">${goals.length} 個目標：${esc(goals.map((g) => g.title).join('、'))}</span>
+        <span class="sm-rate"><span class="sm-stars" aria-label="${st.stars} 星">${simpleStars(st.stars)}</span><span class="v2-bar"><i style="width:${st.rate}%"></i></span><b>${st.rate}%</b></span>` : ''}
+      </button>`;
+    };
+    const activeRow = active.length && !filtered ? `
+      <section class="sm-active">
+        <h2>這陣子很積極 <small>${active.length} 位</small></h2>
+        <div class="sm-active-row">${active.slice(0, 8).map((l) => `<button type="button" class="sm-act" data-action="sm-sel" data-id="${esc(l.id)}"><b>${esc(l.name)}</b><span>${esc(activeReason(l, cut))}</span></button>`).join('')}</div>
+      </section>` : '';
+    return `
+      <div class="sm-cols">
+        <aside class="sm-side">
+          <details class="sm-fdetails" ${state.simple.filterOpen ? 'open' : ''}>
+            <summary data-action="sm-filter-toggle">更多篩選：區域、標籤、最近的樣子${filterCount ? `<em>${filterCount}</em>` : ''}</summary>
+            ${simpleFilters(unit, all, true)}
+          </details>
+          <div class="sm-fdesk">${simpleFilters(unit, all, true)}</div>
+        </aside>
+        <section class="sm-center">
+          <div class="sm-searchrow">
+            <div class="v2-search">${ic('search')}<input id="smSearch" type="search" placeholder="找講師的名字" aria-label="找講師" value="${esc(f.q)}"></div>
+            ${filtered ? '<button type="button" class="sm-link" data-action="sm-clear">清除篩選</button>' : ''}
+          </div>
+          ${activeRow}
+          <h2 class="sm-h2">大家立的愿 <small>${filtered ? `符合 ${list.length} 位 / 共 ${all.length} 位` : `${all.length} 位`}</small></h2>
+          <div class="sm-grid">${list.map(card).join('') || '<div class="v2-card v2-mute">沒有符合的講師。</div>'}</div>
+        </section>
+        <aside class="sm-detail">${sel ? renderSimpleDetail(sel, meta) : '<div class="sm-empty">點左邊一位講師，就能看他的愿心、目標和心得。</div>'}</aside>
+      </div>`;
+  }
+
+  function renderSimpleDetail(l, meta) {
+    const f = state.simple;
+    const st = computeLecturerStats(l);
+    const areaName = (meta.areas.find((a) => a.id === l.area) || {}).name || '';
+    const tags = lecTags(l).map((t) => (meta.tags.find((x) => x.id === t) || {}).name).filter(Boolean);
+    const m = lastRecordedMonth(l) || NOW_M;
+    const refl = [];
+    (l.goals || []).forEach((g) => (g.krs || []).forEach((k) => { const t = k.reflections && k.reflections[m]; if (t) refl.push(t); }));
+    const note = (review(l.unit, NOW_M).notes || {})[l.id];
+    const canTalk = Boolean(global.SpeechRecognition || global.webkitSpeechRecognition);
+    const canSpeak = 'speechSynthesis' in global;
+    const editing = f.editTags === l.id;
+    const manage = can('lect:manage', l.unit);
+    return `
+      <div class="sm-dhead">
+        <button type="button" class="sm-back" data-action="sm-sel" data-id="">${ic('chev')}回到大家的愿心</button>
+        <h2>${esc(l.name)}</h2>
+        <div class="sm-dsub">${esc(l.unit)}${areaName ? ` · ${esc(areaName)}` : ''} · ${l.lineUid ? 'LINE 已綁定' : 'LINE 未綁定'}</div>
+        <div class="sm-tags">${tags.map((t) => `<i>#${esc(t)}</i>`).join('')}${manage ? `<button type="button" class="sm-addtag" data-action="sm-edit-tags" data-id="${esc(l.id)}">${editing ? '收起' : '＋ 標籤與區域'}</button>` : ''}</div>
+      </div>
+      ${editing ? `
+      <div class="sm-tagedit">
+        <label class="v2-field">區域<select id="smArea" class="v2-input"><option value="">還沒分區域</option>${meta.areas.map((a) => `<option value="${esc(a.id)}" ${l.area === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
+        <div class="sm-flabel">標籤（可以選好幾個）</div>
+        <div class="sm-tagpills">${meta.tags.map((t) => `<button type="button" class="${(l.tags || {})[t.id] ? 'on' : ''}" aria-pressed="${Boolean((l.tags || {})[t.id])}" data-action="sm-toggle-tag" data-id="${esc(l.id)}" data-tag="${esc(t.id)}">#${esc(t.name)}</button>`).join('') || '<span class="sm-hint">還沒有標籤，先到「區域與標籤」新增。</span>'}</div>
+      </div>` : ''}
+      <div class="sm-dblock">
+        <div class="sm-flabel">今年的愿景</div>
+        <p class="sm-dvision">${l.coreVision ? esc(l.coreVision) : '還沒寫'}</p>
+        <div class="sm-rate big"><span class="sm-stars">${simpleStars(st.stars)}</span><b>${st.rate}%</b><span>${esc(st.badge)}</span></div>
+      </div>
+      <div class="sm-dblock">
+        <div class="sm-flabel">目標 · ${m} 月記了什麼</div>
+        ${(l.goals || []).map((g) => `
+          <div class="sm-goal"><b>${esc(g.title)}</b>
+            ${(g.krs || []).map((k) => `<div class="sm-kr"><span>${esc(k.title)}</span><em>${esc(krWords(k, m))}</em></div>`).join('')}
+          </div>`).join('') || '<p class="sm-hint">還沒立愿。可以問問他今年想精進什麼。</p>'}
+      </div>
+      ${can('view:reflections') ? `
+      <div class="sm-dblock">
+        <div class="sm-flabel">${m} 月的心得</div>
+        ${refl.length ? `<p class="sm-refl">${refl.map(esc).join('<br>')}</p>${canSpeak ? `<button type="button" class="v2-btn v2-btn-line sm-speak" data-action="sm-speak" data-text="${esc(refl.join('。'))}">唸給我聽</button>` : ''}` : '<p class="sm-hint">這個月沒有寫心得。</p>'}
+      </div>` : ''}
+      ${can('review:note', l.unit) ? `
+      <div class="sm-dblock">
+        <div class="sm-flabel">給他勉勵（講師打開愿力表就會看到）</div>
+        <div class="sm-noterow">
+          <textarea id="smNote" class="v2-input" rows="3" placeholder="例：感恩您這個月的用心，道親都有感受到。">${esc(f.noteDraft[l.id] !== undefined ? f.noteDraft[l.id] : (note ? note.text : ''))}</textarea>
+          ${canTalk ? `<button type="button" class="sm-mic" data-action="sm-voice" aria-label="用說的">${ic('mic')}<span>用說的</span></button>` : ''}
+        </div>
+        ${note ? `<div class="sm-hint">上次由 ${esc(note.by)} 在 ${fmtTime(note.at)} 留的</div>` : ''}
+        <button type="button" class="v2-btn v2-btn-primary sm-send" data-action="sm-note" data-id="${esc(l.id)}">送出勉勵</button>
+      </div>` : ''}
+      ${manage ? `
+      <div class="sm-dblock">
+        <label class="v2-field">講師手機畫面
+          <select id="smUiMode" class="v2-input" data-id="${esc(l.id)}">
+            <option value="" ${!l.uiMode ? 'selected' : ''}>讓講師自己選</option>
+            <option value="home" ${l.uiMode === 'home' ? 'selected' : ''}>家常版：字大、一次只問一題</option>
+            <option value="general" ${l.uiMode === 'general' ? 'selected' : ''}>一般版：一頁看到全部</option>
+          </select>
+        </label>
+      </div>` : ''}`;
+  }
+
+  function renderSimpleRecord(unit) {
+    const f = state.simple;
+    const meta = unitMeta(unit);
+    const all = scopeLecturers().filter((l) => l.unit === unit).sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
+    const notYet = (l) => E.reportStatus(l, NOW_M) !== 'done';
+    let list = all;
+    if (f.area === '__none') list = list.filter((l) => !l.area);
+    else if (f.area !== 'ALL') list = list.filter((l) => l.area === f.area);
+    const tagSel = Object.keys(f.tags).filter((k) => f.tags[k]);
+    if (tagSel.length) list = list.filter((l) => tagSel.every((t) => (l.tags || {})[t]));
+    const done = list.filter((l) => !notYet(l));
+    const shown = f.showDone ? list : list.filter(notYet);
+    const bound = list.filter((l) => notYet(l) && l.lineUid);
+    const dl = E.deadlineOf(YEAR, NOW_M);
+    const tagName = (id) => (meta.tags.find((t) => t.id === id) || {}).name || '';
+    const areaCount = (fn) => all.filter((l) => fn(l) && notYet(l)).length;
+    return `
+      <div class="sm-cols two">
+        <aside class="sm-side">
+          <div class="sm-fgroup"><div class="sm-flabel">區域 · 還沒記好的人數</div>
+            <div class="sm-arealist">
+              <button type="button" class="${f.area === 'ALL' ? 'on' : ''}" data-action="sm-area" data-area="ALL"><span>全部</span><em>還沒 ${areaCount(() => true)}</em></button>
+              ${meta.areas.map((a) => `<button type="button" class="${f.area === a.id ? 'on' : ''}" data-action="sm-area" data-area="${esc(a.id)}"><span>${esc(a.name)}</span><em>還沒 ${areaCount((l) => l.area === a.id)}</em></button>`).join('')}
+              ${meta.areas.length && all.some((l) => !l.area) ? `<button type="button" class="${f.area === '__none' ? 'on' : ''}" data-action="sm-area" data-area="__none"><span>還沒分區域</span><em>還沒 ${areaCount((l) => !l.area)}</em></button>` : ''}
+            </div>
+          </div>
+        </aside>
+        <section class="sm-center">
+          <h2 class="sm-h2">${NOW_M} 月還沒記好的講師 <small>${list.filter(notYet).length} 位 · ${dl.getMonth() + 1} 月 ${dl.getDate()} 日截止</small></h2>
+          <div class="v2-card sm-table">
+            <div class="sm-tr sm-th"><span>講師</span><span>標籤</span><span>${NOW_M} 月</span><span>上次提醒</span><span></span></div>
+            ${shown.map((l) => {
+              const [mw, mc] = monthWord(l);
+              const last = lastReminded(l.id);
+              return `<div class="sm-tr">
+                <span><b>${esc(l.name)}</b></span>
+                <span class="sm-tags">${lecTags(l).map((t) => tagName(t) ? `<i>#${esc(tagName(t))}</i>` : '').join('')}</span>
+                <span><span class="sm-st ${mc}">${mw}</span></span>
+                <span class="sm-muted">${last ? fmtTime(last) : '還沒提醒過'}</span>
+                <span class="sm-acts">
+                  ${l.phone ? (f.phone[l.id] ? `<a class="v2-tbtn" href="tel:${esc(l.phone.replace(/[^\d+]/g, ''))}">${esc(l.phone)}</a>` : `<button type="button" class="v2-tbtn" data-action="sm-phone" data-id="${esc(l.id)}">看電話</button>`) : ''}
+                  ${notYet(l) ? (l.lineUid ? `<button type="button" class="v2-tbtn a3-primary" data-action="sm-remind" data-id="${esc(l.id)}">LINE 提醒</button>` : '<span class="sm-muted">沒綁 LINE</span>') : ''}
+                </span>
+              </div>`;
+            }).join('') || '<div class="v2-mute" style="padding:20px;">大家都記好了，感恩！</div>'}
+          </div>
+          <div class="sm-recfoot">
+            <label class="sm-checks"><span><input type="checkbox" class="v2-check" id="smShowDone" ${f.showDone ? 'checked' : ''}> 也顯示已經記好的 ${done.length} 位</span></label>
+            ${bound.length > 1 ? `<button type="button" class="v2-btn v2-btn-primary" data-action="sm-remind-all">用 LINE 一起提醒有綁定的 ${bound.length} 位</button>` : ''}
+          </div>
+          <p class="sm-hint">每位講師個別收到自己的提醒卡；每次傳送都會記在操作紀錄。</p>
+        </section>
+      </div>`;
+  }
+
+  function renderSimpleTags(unit) {
+    const meta = unitMeta(unit);
+    const all = scopeLecturers().filter((l) => l.unit === unit).sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
+    const manage = can('lect:manage', unit);
+    const row = (kind, x, n) => `
+      <div class="sm-metarow"><span><b>${kind === 'tags' ? '#' : ''}${esc(x.name)}</b><em>${n} 位</em></span>
+        ${manage ? `<span class="sm-acts"><button type="button" class="v2-tbtn" data-action="sm-meta-rename" data-kind="${kind}" data-id="${esc(x.id)}">改名</button><button type="button" class="v2-tbtn" data-action="sm-meta-del" data-kind="${kind}" data-id="${esc(x.id)}">刪除</button></span>` : ''}
+      </div>`;
+    return `
+      <div class="sm-tagpage">
+        <section class="v2-card sm-meta">
+          <h2 class="sm-h2">區域 <small>每位講師一個，例如住的地方或負責的佛堂</small></h2>
+          ${meta.areas.map((a) => row('areas', a, all.filter((l) => l.area === a.id).length)).join('') || '<p class="sm-hint">還沒有區域。</p>'}
+          ${all.some((l) => !l.area) ? `<div class="sm-metarow muted"><span><b>還沒分區域</b><em>${all.filter((l) => !l.area).length} 位</em></span></div>` : ''}
+          ${manage ? '<button type="button" class="v2-btn v2-btn-line" data-action="sm-meta-add" data-kind="areas">＋ 新增區域</button>' : ''}
+        </section>
+        <section class="v2-card sm-meta">
+          <h2 class="sm-h2">標籤 <small>可以有好幾個，例如 #資深 #經典</small></h2>
+          ${meta.tags.map((t) => row('tags', t, all.filter((l) => (l.tags || {})[t.id]).length)).join('') || '<p class="sm-hint">還沒有標籤。</p>'}
+          ${manage ? '<button type="button" class="v2-btn v2-btn-line" data-action="sm-meta-add" data-kind="tags">＋ 新增標籤</button>' : ''}
+        </section>
+        ${manage && (meta.areas.length || meta.tags.length) ? `
+        <section class="v2-card sm-meta wide">
+          <h2 class="sm-h2">幫講師分區域、貼標籤 <small>改了就存好</small></h2>
+          <div class="sm-assign">
+            ${all.map((l) => `
+              <div class="sm-arow">
+                <b>${esc(l.name)}</b>
+                ${meta.areas.length ? `<select class="v2-input" data-sm-assign-area="${esc(l.id)}" aria-label="${esc(l.name)} 的區域"><option value="">還沒分區域</option>${meta.areas.map((a) => `<option value="${esc(a.id)}" ${l.area === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>` : '<span></span>'}
+                <span class="sm-tagpills">${meta.tags.map((t) => `<button type="button" class="${(l.tags || {})[t.id] ? 'on' : ''}" aria-pressed="${Boolean((l.tags || {})[t.id])}" data-action="sm-toggle-tag" data-id="${esc(l.id)}" data-tag="${esc(t.id)}">#${esc(t.name)}</button>`).join('')}</span>
+              </div>`).join('')}
+          </div>
+        </section>` : ''}
+      </div>`;
+  }
+
+  async function simpleRemind(list) {
+    const targets = list.filter((l) => l.lineUid);
+    if (!targets.length) return;
+    const text = `${settings().line.greeting}\n${settings().line.body}`;
+    if (!global.confirm(targets.length === 1 ? `用 LINE 提醒 ${targets[0].name}？` : `用 LINE 提醒 ${targets.length} 位講師？`)) return;
+    let ok = 0;
+    let fail = 0;
+    let simulated = false;
+    for (const l of targets) {
+      const res = await S.sendSinglePush(l.lineUid, fillTpl(text, l, NOW_M), { kind: 'reminder', lecturerId: l.id, month: NOW_M });
+      if (res.simulated) simulated = true;
+      if (res.ok || res.simulated) ok += 1; else fail += 1;
+    }
+    const unit = simpleUnit();
+    await S.push('reminderLogs', { t: Date.now(), uid: state.me.uid, who: state.me.name, what: `回報提醒 · ${unit}（簡易模式）`, unit, ok, fail, ids: targets.map((l) => l.id).join(','), kind: 'reminder', manual: true });
+    await audit('提醒', `簡易模式提醒 ${targets.length} 位`, '', `成功 ${ok}${fail ? `，失敗 ${fail}` : ''}`);
+    showToast(simulated ? `試用模式：模擬傳送 ${ok} 位` : `已提醒 ${ok} 位${fail ? `，${fail} 位沒有送到` : ''}`);
+  }
+
+  async function simpleAction(action, ds) {
+    const f = state.simple;
+    const unit = simpleUnit();
+    const findLec = (id) => allLecturers().find((l) => l.id === id);
+    switch (action) {
+      case 'sm-tab': f.tab = ds.tab; f.sel = ''; f.area = 'ALL'; f.tags = {}; global.scrollTo(0, 0); break;
+      case 'sm-full': setSimple(false); break;
+      case 'sm-zoom': try { localStorage.setItem(SIMPLE_ZOOM_KEY, ds.z); } catch { /* 只影響這次 */ } break;
+      case 'sm-area': f.area = ds.area; break;
+      case 'sm-tagf': f.tags[ds.tag] = !f.tags[ds.tag]; break;
+      case 'sm-clear': f.area = 'ALL'; f.tags = {}; f.recent = {}; f.q = ''; break;
+      case 'sm-filter-toggle': f.filterOpen = !f.filterOpen; break;
+      case 'sm-sel': f.sel = ds.id || ''; f.editTags = ''; if (global.innerWidth < 1100) global.scrollTo(0, 0); break;
+      case 'sm-edit-tags': f.editTags = f.editTags === ds.id ? '' : ds.id; break;
+      case 'sm-phone': f.phone[ds.id] = true; break;
+      case 'sm-speak': speakText(ds.text); return;
+      case 'sm-voice': {
+        const Rec = global.SpeechRecognition || global.webkitSpeechRecognition;
+        if (!Rec) return;
+        const rec = new Rec();
+        rec.lang = 'zh-TW';
+        rec.onresult = (ev) => {
+          const box = document.getElementById('smNote');
+          if (!box) return;
+          box.value = `${box.value}${box.value ? '，' : ''}${ev.results[0][0].transcript}`;
+          f.noteDraft[f.sel] = box.value;
+        };
+        rec.onerror = () => showToast('沒有聽清楚，請再按一次，或用打的');
+        rec.start();
+        showToast('請開始說話…');
+        return;
+      }
+      case 'sm-note': {
+        const l = findLec(ds.id);
+        const box = document.getElementById('smNote');
+        const text = (box ? box.value : '').trim();
+        if (!l) return;
+        if (!text) { showToast('請先寫幾句話'); return; }
+        const prev = (review(l.unit, NOW_M).notes || {})[l.id];
+        const r = await S.update({ [`reviews/${l.unit}/${NOW_M}/notes/${l.id}`]: { text, by: state.me.name, uid: state.me.uid, at: Date.now() } });
+        if (r.ok === false) { showToast('沒有存到，請再試一次'); return; }
+        delete f.noteDraft[l.id];
+        await audit('檢閱', `留勉勵給 ${l.name}（${NOW_M} 月）`, prev ? prev.text : '', text);
+        showToast(`已送出，${l.name}打開愿力表就會看到`);
+        break;
+      }
+      case 'sm-toggle-tag': {
+        const l = findLec(ds.id);
+        if (!l) return;
+        l.tags = { ...(l.tags || {}) };
+        if (l.tags[ds.tag]) delete l.tags[ds.tag]; else l.tags[ds.tag] = true;
+        if (!Object.keys(l.tags).length) delete l.tags;
+        await saveLec(l);
+        break;
+      }
+      case 'sm-remind': { const l = findLec(ds.id); if (l) await simpleRemind([l]); break; }
+      case 'sm-remind-all': {
+        const list = scopeLecturers().filter((l) => l.unit === unit && E.reportStatus(l, NOW_M) !== 'done' && (f.area === 'ALL' || (f.area === '__none' ? !l.area : l.area === f.area)));
+        await simpleRemind(list);
+        break;
+      }
+      case 'sm-meta-add': {
+        const word = ds.kind === 'areas' ? '區域' : '標籤';
+        const name = (global.prompt(`新的${word}名稱`) || '').trim().replace(/^#/, '');
+        if (!name) return;
+        if (unitMeta(unit)[ds.kind].some((x) => x.name === name)) { showToast(`已經有「${name}」了`); return; }
+        const id = `${ds.kind === 'areas' ? 'a' : 't'}${Date.now().toString(36)}`;
+        const r = await S.set(`unitMeta/${unit}/${ds.kind}/${id}`, name);
+        if (r && r.ok === false) { showToast('沒有存到：資料庫規則可能還沒更新'); return; }
+        await audit('區域標籤', `${unit} 新增${word}「${name}」`);
+        break;
+      }
+      case 'sm-meta-rename': {
+        const word = ds.kind === 'areas' ? '區域' : '標籤';
+        const cur = unitMeta(unit)[ds.kind].find((x) => x.id === ds.id);
+        if (!cur) return;
+        const name = (global.prompt(`把「${cur.name}」改成`, cur.name) || '').trim().replace(/^#/, '');
+        if (!name || name === cur.name) return;
+        await S.set(`unitMeta/${unit}/${ds.kind}/${ds.id}`, name);
+        await audit('區域標籤', `${unit} ${word}改名`, cur.name, name);
+        break;
+      }
+      case 'sm-meta-del': {
+        const word = ds.kind === 'areas' ? '區域' : '標籤';
+        const cur = unitMeta(unit)[ds.kind].find((x) => x.id === ds.id);
+        if (!cur) return;
+        const used = scopeLecturers(true).filter((l) => l.unit === unit && (ds.kind === 'areas' ? l.area === ds.id : (l.tags || {})[ds.id]));
+        if (!global.confirm(`刪除${word}「${cur.name}」？${used.length ? `\n${used.length} 位講師會拿掉這個${word}。` : ''}`)) return;
+        for (const l of used) {
+          if (ds.kind === 'areas') delete l.area;
+          else { l.tags = { ...l.tags }; delete l.tags[ds.id]; if (!Object.keys(l.tags).length) delete l.tags; }
+          await saveLec(l);
+        }
+        await S.set(`unitMeta/${unit}/${ds.kind}/${ds.id}`, null);
+        await audit('區域標籤', `${unit} 刪除${word}「${cur.name}」`);
+        if (f.area === ds.id) f.area = 'ALL';
+        delete f.tags[ds.id];
+        break;
+      }
+      default: return;
+    }
+    render();
+  }
+  function speakText(text) {
+    if (!('speechSynthesis' in global) || !text) return;
+    try {
+      global.speechSynthesis.cancel();
+      const u = new global.SpeechSynthesisUtterance(String(text));
+      u.lang = 'zh-TW';
+      u.rate = 0.9;
+      global.speechSynthesis.speak(u);
+    } catch { /* 這個瀏覽器不能唸 */ }
+  }
+  /** 簡易模式的下拉選單與勾選 */
+  async function simpleChange(t) {
+    const f = state.simple;
+    if (t.id === 'smUnit') { f.unit = t.value; f.sel = ''; f.area = 'ALL'; f.tags = {}; render(); return true; }
+    if (t.dataset.smRecent) { f.recent[t.dataset.smRecent] = t.checked; render(); return true; }
+    if (t.id === 'smShowDone') { f.showDone = t.checked; render(); return true; }
+    if (t.id === 'smArea' || t.dataset.smAssignArea) {
+      const l = allLecturers().find((x) => x.id === (t.dataset.smAssignArea || f.sel));
+      if (!l) return true;
+      if (t.value) l.area = t.value; else delete l.area;
+      await saveLec(l);
+      showToast('已存好');
+      render();
+      return true;
+    }
+    if (t.id === 'smUiMode') {
+      const l = allLecturers().find((x) => x.id === t.dataset.id);
+      if (!l) return true;
+      const old = l.uiMode || '';
+      if (t.value) l.uiMode = t.value; else delete l.uiMode;
+      const NAME = { '': '講師自己選', home: '家常版', general: '一般版' };
+      await saveLec(l, '講師資料', `${l.name} 的手機畫面`, NAME[old], NAME[t.value]);
+      showToast('已存好，講師下次打開就會換');
+      return true;
+    }
+    return false;
+  }
+
   /* ================= events ================= */
   function bindEvents() {
     const app = document.getElementById('app');
@@ -2068,10 +2608,13 @@
       composing = false;
       const t = e.target;
       if (t.id === 'lectSearch' && state.lect.q !== t.value) { state.lect.q = t.value; render(); }
+      if (t.id === 'smSearch' && state.simple.q !== t.value) { state.simple.q = t.value; render(); }
     });
     app.addEventListener('input', (e) => {
       const t = e.target;
-      if (t.id === 'lectSearch' && (composing || e.isComposing)) return;
+      if ((t.id === 'lectSearch' || t.id === 'smSearch') && (composing || e.isComposing)) return;
+      if (t.id === 'smSearch') { state.simple.q = t.value; render(); return; }
+      if (t.id === 'smNote') { state.simple.noteDraft[state.simple.sel] = t.value; return; }
       if (t.dataset.pf !== undefined) { setByPath(loadDraft(), t.dataset.pf, t.value); saveDraft(); return; }
       if (t.dataset.sf !== undefined && state.settingsDraft) { setByPath(state.settingsDraft, t.dataset.sf, t.value); return; }
       if (t.dataset.mv !== undefined) {
@@ -2088,6 +2631,7 @@
     });
     app.addEventListener('change', (e) => {
       const t = e.target;
+      if (['smUnit', 'smShowDone', 'smArea', 'smUiMode'].includes(t.id) || t.dataset.smRecent || t.dataset.smAssignArea) { simpleChange(t); return; }
       const id = t.id;
       const v = t.value;
       if (id === 'viewAs') { switchView(v); return; }
@@ -2150,7 +2694,7 @@
     bindEvents();
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
     setTimeout(() => { if (!state.me && !state.gate) { state.slow = true; render(); } }, 10000);
-    const res = await S.initCloudIfConfigured(onDataChange, { nodes: ['admins', 'invites', 'bindRequests', 'reviews', 'audit', 'printLogs', 'reminderRules', 'reminderLogs'] });
+    const res = await S.initCloudIfConfigured(onDataChange, { nodes: ['admins', 'invites', 'bindRequests', 'reviews', 'audit', 'printLogs', 'reminderRules', 'reminderLogs', 'unitMeta'] });
     state.mode = res.mode === 'firebase' ? 'firebase' : 'local';
     state.uid = res.uid;
     if (state.mode !== 'firebase') {

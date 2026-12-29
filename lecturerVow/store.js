@@ -61,7 +61,8 @@
         r2: { name: '截止前一天提醒', day: 'deadline-1', hour: 19, target: 'pending', kind: 'reminder', active: true },
         r3: { name: '每季星級卡', day: 'quarter', hour: 9, target: 'all', kind: 'stars', active: false }
       },
-      reminderLogs: {}
+      reminderLogs: {},
+      unitMeta: {}
     };
   }
 
