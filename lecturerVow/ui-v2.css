@@ -786,6 +786,9 @@ body:has(.vh) .toast { left: 50% !important; right: auto !important; transform: 
 .vk-card { background: #fff; border: 2px solid var(--v-line-2); border-radius: 20px; padding: 18px; display: flex; flex-direction: column; gap: 8px; }
 .vk-card .v2-stars svg { width: 30px; height: 30px; }
 .vk-label { font-size: 17px; color: #5A5751; }
+.vk-vision { background: #fff; border: 2px solid var(--v-line-2); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; }
+.vk-vision small { font-size: 16px; color: #5A5751; }
+.vk-vision b { font-size: 20px; line-height: 1.5; overflow-wrap: anywhere; }
 .vk-big { font-size: 24px; }
 .vk-mid { font-size: 20px; line-height: 1.5; }
 .vk-note p { font-size: 20px; line-height: 1.6; color: var(--v-ink); }
