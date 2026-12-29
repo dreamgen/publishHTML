@@ -1,0 +1,21 @@
+/** 意圖判斷的測試語句：[情境, 正確意圖, 語句]；情境 idle 或題目代號（後面加 + 表示正在問要不要補充） */
+export default [
+  ['idle', 'add_goal', '我想多加一項目標'], ['idle', 'add_goal', '我想要再立一個愿'], ['idle', 'add_goal', '今年的愿力表要怎麼開始寫'], ['idle', 'add_goal', '還可以再加嗎，我想多讀一本書'],
+  ['idle', 'edit_goal', '我要改我的目標'], ['idle', 'edit_goal', '目標打錯字想改'], ['idle', 'edit_goal', '幫我把篇數改成30篇'], ['idle', 'edit_goal', '之前寫的那一項想刪掉'],
+  ['idle', 'report', '我這個月讀了三篇'], ['idle', 'report', '上個月忘記寫了怎麼辦'], ['idle', 'report', '今天去講了一堂課要記在哪裡'], ['idle', 'report', '我要寫這個月的心得'],
+  ['idle', 'stars', '我想看我做得怎麼樣'], ['idle', 'stars', '我目前有幾顆星'], ['idle', 'stars', '我之前立了哪些目標'], ['idle', 'stars', '現在達成多少了'],
+  ['idle', 'print', '要交給母堂的那張紙在哪'], ['idle', 'print', '可以印出來嗎'], ['idle', 'print', '我要一張紙本的'],
+  ['idle', 'profile', '我搬到天仁了'], ['idle', 'profile', '名字有一個字不對'], ['idle', 'profile', '我換手機號碼了'],
+  ['idle', 'bind', '要怎麼綁定'], ['idle', 'bind', '綁定碼在哪裡看'],
+  ['idle', 'help', '不知道要按哪裡'], ['idle', 'help', '這個可以做什麼'], ['idle', 'help', '我不會用'],
+  ['idle', 'thanks', '感恩慈悲'], ['idle', 'thanks', '謝謝你'], ['idle', 'thanks', '早安吉祥'], ['idle', 'other', '明天幾點開班'],
+  ['goal', 'answer', '對道義問題能夠思考'], ['goal', 'answer', '改掉急躁的脾氣'], ['goal', 'answer', '想要更懂得幫助別人'], ['goal', 'answer', '學會講課不緊張'], ['goal', 'answer', '每天要記得感恩'],
+  ['goal', 'help', '這是要寫什麼'], ['goal', 'help', '我不知道要立什麼目標'], ['goal', 'chat', '你好'], ['goal', 'later', '我想一想再跟你說'],
+  ['krTitle', 'answer', '讀一貫道疑問解答 24 篇'], ['krTitle', 'answer', '每月回來幫忙辦事'], ['krTitle', 'answer', '請教前賢怎麼準備講題'], ['krTitle', 'answer', '不要再遲到'], ['krTitle', 'answer', '修改自己的講稿三次'], ['krTitle', 'answer', '學會用電腦打字'],
+  ['krTitle', 'help', '我不太懂這題要寫什麼'], ['krTitle', 'help', '可以幫我舉例嗎'], ['krTitle', 'help', '什麼叫關鍵成果'],
+  ['krTitle', 'later', '等一下再填'], ['krTitle', 'later', '我先去忙'], ['krTitle', 'back', '剛剛那題寫錯了'], ['krTitle', 'edit', '我想改前面的目標'],
+  ['krTitle', 'cancel', '算了我不想寫了'], ['krTitle', 'menu', '我想先看我的星級'],
+  ['krTitle+', 'done', '差不多這樣了'], ['krTitle+', 'done', '想不到要補什麼'], ['krTitle+', 'answer', '每週讀一篇，年底前讀完'],
+  ['action', 'answer', '晚上有空的時候讀一點'], ['action', 'answer', '看不懂的地方就請教點傳師'], ['action', 'answer', '先看書再寫下來'], ['action', 'done', '這題我不寫'], ['action', 'help', '要寫多詳細'],
+  ['reason', 'answer', '因為以前都不會回答班員的問題'], ['reason', 'answer', '不想再浪費時間'], ['reason', 'done', '沒有特別原因'], ['reason', 'later', '晚上再寫'],
+];

@@ -83,6 +83,11 @@
   - 草稿存在 `chatDrafts/{LINE userId}`，只有 Worker 的服務帳戶能讀寫，`database.rules.json` 不用改；12 小時沒動會先問要不要接著填，7 天後失效。
   - 必須設定 `LINE_MESSAGING_SECRET`，否則不啟用（避免有人冒名寫入）。群組內只會請講師改到 1 對 1。
   - 測試：`node --test worker/chat-flow.test.mjs`。
+- **對話意圖判斷**（`worker/intent.js`，Gemini Decision 2）：關鍵字對不上，或填寫途中說了「看不懂」「等一下再填」「想改前面的」時，判斷講師想做什麼。只做分類，回覆仍是固定卡片；儲存、放棄、送出一律由本人按鈕確認。
+  - 開關在 `wrangler.toml` 的 `INTENT_MODE`：`off`（預設）→ `shadow`（只記錄判斷結果，回覆不變）→ `on`。金鑰用 `npx wrangler secret put GEMINI_API_KEY` 設定。
+  - 把握 0.8 以上直接照辦、0.5～0.8 先問一句、更低給選單。逾時（1.5 秒）、連不上時自動照原本的關鍵字規則。
+  - 會送給 Google 的只有該句文字與目前題目；電話號碼、信箱會先遮掉，修改資料途中的回答不送。講師若自己在一般訊息裡寫到姓名，仍會一起送出。
+  - 準確度：`node worker/intent-eval.mjs`（用真的模型跑 `intent-samples.mjs`，可自行加講師常說的話）。記錄：`npx wrangler tail`，看 `"tag":"intent"`。
 - **資料修改申請**（`worker/profile-flow.js`）：講師傳「修改資料」「改名字」「單位改成天仁」等，一問一答後送出；申請存在 `lecturers/{id}/profileReq`，不會直接改名冊。管理端「講師名冊 → 待處理申請」照申請修改或退回，不主動推播；結果存在 `profileResult`，講師下次在 1 對 1 傳訊息時先回報，回覆成功後清除。
 - `/line/push` 需要管理端登入憑證（Firebase ID Token），單位負責人只能推自己單位的講師；純文字只能傳給自己測試。
 - 需要的 Secrets：`LINE_MESSAGING_TOKEN`、`LINE_MESSAGING_SECRET`、`FIREBASE_CLIENT_EMAIL`、`FIREBASE_PRIVATE_KEY`；`FIREBASE_API_KEY` 已寫在 `wrangler.toml` 的 `[vars]`。

@@ -7,6 +7,7 @@
  *
  * 本檔只有流程與判斷，不碰網路；草稿存取與寫入由 worker.js 傳入的 io 處理：
  *   io.getDraft() / io.putDraft(d|null) / io.getLecturer() / io.getTypes() / io.save(d)
+ *   io.judge(ctx, text)（選填）：意圖判斷，回傳 { intent, level } 或 null；沒有或失敗時照原本規則
  */
 const IDLE_MS = 12 * 3600 * 1000; // 超過就先問要不要接著填，避免把閒聊當成答案
 const EXPIRE_MS = 7 * 24 * 3600 * 1000;
@@ -235,6 +236,7 @@ export function mergeGoals(rawGoals, d) {
 /* ---------------- 流程 ---------------- */
 function prevStep(d) {
   if (d.sup) return d.step;
+  if (d.ret) return d.step === 'detail' ? 'type' : d.ret;
   if (d.edit) return d.step === 'detail' ? 'type' : 'confirm';
   switch (d.step) {
     case 'goal': return d.goals.length ? 'pick' : null;
@@ -253,9 +255,116 @@ function advance(d) {
   d.sup = false;
   if (from === 'type' && HAS_DETAIL.includes(d.type)) { d.step = 'detail'; return; }
   if (d.edit) { d.edit = false; d.step = 'confirm'; return; }
+  if (d.ret) { leaveRet(d); return; }
   d.step = { pick: 'krTitle', goal: 'krTitle', krTitle: 'type', type: 'action', detail: 'action', action: 'reason', reason: 'confirm' }[from];
 }
 
+/** 從「改前面的」回到原本那一題 */
+function leaveRet(d) {
+  d.step = d.ret;
+  d.sup = Boolean(d.retSup);
+  d.ret = '';
+  d.retSup = false;
+}
+function goBack(d) {
+  const to = prevStep(d);
+  if (!to) return '這是第一題了。';
+  if ((d.edit && to === 'confirm') || (d.ret && to === d.ret && !d.sup)) d.type = d.oldType || d.type; // 改到一半放棄：退回原本填好的衡量方式
+  if (d.ret && to === d.ret && !d.sup) { leaveRet(d); return ''; }
+  if (d.edit && to === 'confirm') d.edit = false;
+  d.step = to;
+  d.sup = false;
+  return '';
+}
+
+/* ---------------- 聽懂「不是在回答題目」的話 ---------------- */
+const ORDER = ['goal', 'krTitle', 'type', 'action'];
+const ITEM = { goal: '目標', krTitle: '關鍵成果', type: '衡量方式', action: '實際做法' };
+const ASK = { goal: '今年想在哪方面精進？（愿力目標）', pick: '要放在哪個愿力目標底下？可選現有目標或輸入新的目標名稱', krTitle: '要做到什麼，才算往目標前進？（關鍵成果）', type: '每個月要怎麼看進度？（選一種衡量方式）', detail: '全年數量、持續幾個月，或分成哪幾個階段', action: '平常會怎麼做？（選填）', reason: '為什麼想做這件事？（選填）', edit: '要改哪一題？', confirm: '最後確認：這樣存進愿力表可以嗎？' };
+const HELP = {
+  goal: '這題是問：今年想在哪方面更進步？\n用平常說話的方式寫一句就好，例如：\n・對道義問題能夠思考\n・落實講台實務與班務成全\n・改善自己的脾氣，更有耐心',
+  pick: '這題是問：這次要做的事，屬於哪一個目標？\n點上面已經有的目標，或按「建立新的目標」。',
+  krTitle: '這題是問：要做到哪一件事，才算有往目標前進？\n先寫一件就好，最好說得出數量或怎樣算完成，例如：\n・讀一貫道疑問解答 24 篇\n・每月陪伴一位班員\n・準備一個新講題並上台',
+  type: '這題是問：以後每個月要怎麼記錄？\n會算次數的選「累積次數」；每月固定做的選「週期達成」。不確定的話，選標示「建議」的就可以。',
+  detail: '這題只要一個簡單的答案，照卡片上的例子回覆，或直接點按鈕就可以。',
+  action: '這題是問：平常什麼時候做、怎麼做？例如「每週日晚上讀一篇，寫下心得」。\n不想填可以按「跳過這題」。',
+  reason: '這題是問：為什麼想做這件事？例如「希望能幫班員回答問題」。\n不想填可以按「跳過這題」。',
+  edit: '點一下想改的那一題就可以，其他題目不會動。',
+  confirm: '看一下內容對不對。對的話按「確認儲存」，才會存進愿力表；要改就按「我要修改」。',
+};
+const DO_LABEL = { help: '我想看說明', later: '我要晚點再填', back: '回上一題', edit: '改前面填的', cancel: '不想填了', done: '這樣就好，下一題', menu: '先做別的事', chat: '繼續填這題' };
+
+/** 前面已經填好、可以回去改的題目 */
+function earlier(d) {
+  if (d.edit || d.ret || ['edit', 'confirm'].includes(d.step)) return [];
+  const at = { pick: 0, goal: 0, krTitle: 1, type: 2, detail: 3, action: 3, reason: 4 }[d.step];
+  return ORDER.slice(0, at).filter((k) => d[k]);
+}
+function intentOptions(d) {
+  return ['answer', 'help', 'later', ...(prevStep(d) ? ['back'] : []), ...(earlier(d).length || d.step === 'confirm' ? ['edit'] : []), 'cancel',
+    ...(d.sup || OPTIONAL.includes(d.step) ? ['done'] : []), 'menu', 'chat'];
+}
+export const fillContext = (d) => ({ kind: 'fill', step: d.step, title: ASK[d.step], filled: Boolean(d.sup), options: intentOptions(d) });
+/** 原本的規則就能處理的不送判斷；文字題以外，只有看不懂時才送 */
+function needJudge(d, raw) {
+  const s = compact(raw);
+  if (!s || Array.from(s).length > 120 || RE_BACK.test(s)) return false;
+  if (d.step === 'pick') return !/^\d+$/.test(s) && !d.goals.some((x) => compact(x.title) === s) && !/^(建立)?新的?目標$/.test(s);
+  if (TEXT_STEPS.includes(d.step)) {
+    if (d.sup) return !RE_OK.test(s) && !/^重寫(這題)?$/.test(s);
+    return !(OPTIONAL.includes(d.step) && RE_SKIP.test(s));
+  }
+  if (d.step === 'confirm' && RE_SAVE.test(s)) return false;
+  return Boolean(answer(structuredClone(d), raw, false));
+}
+const msgAction = (label, t) => ({ type: 'message', label, text: t });
+const RESUME = { type: 'postback', label: '接著填', data: 'vow|resume', displayText: '接著填' };
+
+/** 照意圖處理，回傳 messages；不會直接儲存或取消 */
+function act(d, intent) {
+  switch (intent) {
+    case 'help': return [text(HELP[d.step]), question(d)];
+    case 'later':
+      d.paused = true;
+      return [{ ...text('好的，填好的部分已經幫您留著（保留 7 天）。\n想接著填時，傳「繼續」就可以。'), quickReply: { items: [{ type: 'action', action: { ...RESUME, label: '繼續填' } }] } }];
+    case 'back': { const say = goBack(d); return say ? [text(say), question(d)] : [question(d)]; }
+    case 'edit': {
+      if (d.step === 'confirm') { d.step = 'edit'; return [question(d)]; }
+      const list = earlier(d);
+      if (!list.length) return [question(d)];
+      return [card({
+        tag: '改前面填的', title: '要改哪一項？', lines: [eg('改好後會回到現在這一題。')],
+        buttons: [...list.map((k) => btn(pb(d, `go:${k}`, ITEM[k]))), btn(RESUME, true)],
+        quick: nav(d),
+      })];
+    }
+    case 'cancel': return [card({
+      tag: '還沒取消', title: '要放棄這次填寫嗎？', lines: [note('放棄後，這次填的內容不會留下。')],
+      buttons: [btn(RESUME, true), btn(pb(d, 'do:later', '先留著，晚點再填')), btn(pb(d, 'cancel', '放棄，不填了'))],
+      quick: [RESUME],
+    })];
+    case 'done':
+      if (!d.sup && OPTIONAL.includes(d.step)) d[d.step] = '';
+      if (d.sup || OPTIONAL.includes(d.step)) advance(d);
+      return [question(d)];
+    case 'menu': return [card({
+      tag: '填到一半的內容會留著', title: '想先做哪一件事？',
+      buttons: [btn(msgAction('本月回報', '回報')), btn(msgAction('我的星級', '星級')), btn(msgAction('呈表列印', '呈表')), btn(msgAction('修改姓名或單位', '修改資料')), btn(RESUME, true)],
+    })];
+    default: return [text('收到，我們接著填這一題。'), question(d)];
+  }
+}
+/** 沒把握時先問：這句是答案，還是想做別的事？ */
+function askWhich(d, raw, intent) {
+  d.pending = String(raw).trim();
+  return [card({
+    tag: '跟您確認一下', title: `「${cut(d.pending, 60)}」`, lines: [note('這句是這一題的答案嗎？')],
+    buttons: [btn(pb(d, 'use', '是，這是答案'), true), btn(pb(d, `do:${intent}`, `不是，${DO_LABEL[intent]}`)), ...(intent === 'help' ? [] : [btn(pb(d, 'do:help', '不是，我想看說明'))])],
+    quick: nav(d),
+  })];
+}
+
+const RE_SAVE = /^(確認|確認儲存|儲存|存|好|好的|可以|ok|是)$/i;
 const RE_CANCEL = /^(取消|取消填寫|不填了|結束)$/;
 const RE_BACK = /^(上一題|回上一題|返回)$/;
 const RE_OK = /^(這樣就好|這樣就好,下一題|就這樣|下一題|不用|不用了|沒有|沒有了|沒了|無|好|好的|可以|ok|跳過|跳過這題)$/i;
@@ -380,21 +489,56 @@ export async function handleChat(io, { text: raw, data, eventId }, now = Date.no
     if (btnHit) return [{ ...text('這份填寫已經存好或取消了。要再新增一項，請按「新增目標」。'), quickReply: { items: [{ type: 'action', action: START }] } }];
     return isStart(raw) || RE_RESUME.test(s) ? start() : null;
   }
-  if (btnHit && btnHit[1] === 'resume') { d.updatedAt = now; await io.putDraft(d); return [question(d)]; }
+  if (btnHit && btnHit[1] === 'resume') { d.updatedAt = now; d.paused = false; await io.putDraft(d); return [question(d)]; }
 
   if (!btnHit) {
-    if (RE_RESUME.test(s)) { d.updatedAt = now; await io.putDraft(d); return [question(d)]; }
+    if (RE_RESUME.test(s)) { d.updatedAt = now; d.paused = false; await io.putDraft(d); return [question(d)]; }
     if (RE_MENU.test(s)) return null;
     if (RE_CANCEL.test(s)) { await io.putDraft(null); return [text('已取消，這次填的內容沒有存進愿力表。想再填時，傳「新增目標」就可以。')]; }
+    if (d.paused && !isStart(raw)) return null; // 講師說晚點再填：一般訊息不當成答案
     if (isStart(raw) || now - d.updatedAt > IDLE_MS) return [askResume(d)];
   } else if (btnHit[1] !== d.id || btnHit[2] !== `${d.step}${d.sup ? '+' : ''}`) {
     return [text('這是前面題目的按鈕，請接著回答這一題：'), question(d)];
   }
 
-  const value = btnHit ? btnHit.slice(3).join('|') : raw;
+  let value = btnHit ? btnHit.slice(3).join('|') : raw;
+  let viaButton = Boolean(btnHit);
+  const pending = d.pending || '';
+  d.pending = '';
+  d.paused = false;
+  const done = async (msgs) => {
+    d.updatedAt = now;
+    if (eventId) d.lastEvent = eventId;
+    await io.putDraft(d);
+    return msgs;
+  };
+  if (viaButton && value === 'use') {
+    if (!pending) return [question(d)];
+    value = pending;
+    viaButton = false;
+  } else if (viaButton && value.startsWith('do:')) {
+    const k = value.slice(3);
+    return done(act(d, intentOptions(d).includes(k) ? k : 'chat'));
+  } else if (viaButton && value.startsWith('go:')) {
+    const k = value.slice(3);
+    if (!earlier(d).includes(k)) return [question(d)];
+    d.oldType = d.type || '';
+    if (!(k === 'type' && d.step === 'detail')) { d.ret = d.step; d.retSup = Boolean(d.sup); }
+    d.sup = false;
+    d.step = k === 'goal' && d.goals.length ? 'pick' : k;
+    return done([question(d)]);
+  } else if (!viaButton && io.judge && needJudge(d, raw)) {
+    const r = await io.judge(fillContext(d), raw);
+    if (r && r.intent !== 'answer' && r.level !== 'unsure') {
+      // 不是文字題時，這句本來就不能當答案，直接照意圖處理
+      const isText = d.step === 'pick' || TEXT_STEPS.includes(d.step);
+      return done(r.level === 'do' || !isText ? act(d, r.intent) : askWhich(d, raw, r.intent));
+    }
+    if (r && r.intent !== 'answer' && (d.step === 'pick' || TEXT_STEPS.includes(d.step))) return done(askWhich(d, raw, 'help'));
+  }
   if (btnHit && value === 'cancel') { await io.putDraft(null); return [text('已取消，這次填的內容沒有存進愿力表。想再填時，傳「新增目標」就可以。')]; }
 
-  if (d.step === 'confirm' && ((btnHit && value === 'save') || (!btnHit && /^(確認|確認儲存|儲存|存|好|好的|可以|ok|是)$/i.test(s)))) {
+  if (d.step === 'confirm' && ((btnHit && value === 'save') || (!btnHit && RE_SAVE.test(s)))) {
     const r = await io.save(d);
     if (r.unbound) return { unbound: true };
     if (!r.ok) return [text('剛才沒有存成功，您填的內容還在。請稍後再按一次「確認儲存」。'), question(d)];
@@ -408,17 +552,9 @@ export async function handleChat(io, { text: raw, data, eventId }, now = Date.no
   }
 
   let say = '';
-  if ((btnHit && value === 'back') || (!btnHit && RE_BACK.test(s))) {
-    const to = prevStep(d);
-    if (to) {
-      if (d.edit && to === 'confirm') {
-        d.edit = false;
-        d.type = d.oldType; // 改到一半放棄：退回原本填好的衡量方式
-      }
-      d.step = to;
-      d.sup = false;
-    } else say = '這是第一題了。';
-  } else say = answer(d, value, Boolean(btnHit));
+  if ((viaButton && value === 'back') || (!viaButton && !btnHit && RE_BACK.test(s))) {
+    say = goBack(d);
+  } else say = answer(d, value, viaButton);
   d.updatedAt = now;
   if (eventId) d.lastEvent = eventId;
   await io.putDraft(d);

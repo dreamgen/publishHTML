@@ -14,13 +14,15 @@
  *   APP_URL                    講師 PWA 網址，預設 `${ALLOWED_ORIGIN}/publishHTML/lecturerVow/pwa.html`
  *   FIREBASE_DATABASE_URL      Realtime Database 網址，預設 lecturervow 專案
  *   VOW_ROOT                   資料根節點，預設 vow2026
+ *   GEMINI_API_KEY、INTENT_MODE  對話意圖判斷，見 intent.js；沒設定就照原本的關鍵字規則
  *   LIFF_ID                    LIFF ID；設定後卡片按鈕改用 LIFF 開啟（自動登入）
  *
  * UI v2（2026-12）：Webhook 改回覆 Flex 卡片（星級卡／本月回報卡／歡迎卡／說明卡）＋ 快速回覆按鈕；
  * 管理端「提醒」改由 Worker 讀取講師資料後組成 Flex 提醒卡單人 Push。
  */
 import { handleProfile, parseIntent } from './profile-flow.js';
-import { handleChat, isStart, mergeGoals, TYPES } from './chat-flow.js';
+import { handleChat, isStart, mergeGoals, RE_MENU, TYPES } from './chat-flow.js';
+import { judge, levelOf, MAX_LEN, modeOf } from './intent.js';
 
 const DEFAULT_DB_URL = 'https://lecturervow-default-rtdb.asia-southeast1.firebasedatabase.app';
 const C = {
@@ -630,6 +632,7 @@ async function chatReply(env, ev) {
   }
   const draftPath = `chatDrafts/${userId}`;
   const io = {
+    ...(modeOf(env) === 'off' ? {} : { judge: async (ctx, t) => { const r = await judge(env, ctx, t); return r && { intent: r.intent, level: levelOf(env, r) }; } }),
     getDraft: () => dbGet(env, draftPath),
     putDraft: async (d) => { if (!(await dbPut(env, draftPath, d))) throw new Error('draft write failed'); },
     getLecturer: async () => {
@@ -666,6 +669,7 @@ async function chatReply(env, ev) {
   };
   try {
     const goalDraft = await io.getDraft();
+    if (goalDraft && goalDraft.paused && Date.now() - goalDraft.updatedAt < 7 * 24 * 3600 * 1000) ev.paused = true;
     const pro = await handleProfile(proIo, { text, data, eventId: ev.webhookEventId }, Boolean(goalDraft));
     if (pro && pro.unbound) return [unboundCard(env)];
     if (pro && proEnded && goalDraft) pro.push({ type: 'text', text: '剛才的目標還沒填完，傳「繼續」就可以接著填。' });
@@ -675,6 +679,46 @@ async function chatReply(env, ev) {
   } catch {
     return [{ type: 'text', text: '連線不穩，剛才那一則沒有記到，請再傳一次。' }];
   }
+}
+
+/**
+ * 平時的一般訊息：關鍵字對不上時，用意圖判斷決定要給哪一張卡片。
+ * 回傳 null 表示照原本的關鍵字規則（未開啟、試跑、連不上、群組、本來就是明確關鍵字）
+ */
+const IDLE_CMD = { add_goal: ['新增目標', '新增目標'], edit_goal: ['修改立好的目標', '修改目標'], report: ['回報本月進度', '回報'], stars: ['看我的星級', '星級'], print: ['列印呈表', '呈表'], profile: ['修改姓名或單位', '修改資料'], bind: ['綁定愿力表', '綁定'] };
+const RE_EDIT_GOAL = /^(我要|我想)?(修改|更改|改)(我的)?(目標|關鍵成果)$/;
+function editGoalCard(env) {
+  return flex('修改立好的目標：請打開愿力表', {
+    type: 'bubble',
+    body: { type: 'box', layout: 'vertical', paddingAll: '18px', spacing: 'sm', contents: [T('修改立好的目標', { size: 'lg', weight: 'bold', color: C.ink }), T('打開愿力表後，到「其他功能」按「修改我寫的內容」。', { size: 'sm', color: C.ink2, margin: 'md' })] },
+    footer: { type: 'box', layout: 'vertical', contents: [uriBtn('打開我的愿力表', appUrl(env, 'overview'))] },
+  });
+}
+async function smartReply(env, ev) {
+  if (modeOf(env) === 'off' || ev.type !== 'message' || ev.source?.type !== 'user') return null;
+  const s = String(ev.message.text || '').normalize('NFKC').replace(/\s+/g, '');
+  if (!s || Array.from(s).length > MAX_LEN || RE_MENU.test(s)) return null;
+  const on = modeOf(env) === 'on';
+  if (on && RE_EDIT_GOAL.test(s)) return [editGoalCard(env)];
+  const r = await judge(env, { kind: 'idle' }, ev.message.text);
+  if (!r) return null;
+  const level = levelOf(env, r);
+  const cmd = IDLE_CMD[r.intent];
+  if (level === 'do' && r.intent === 'thanks') return [{ type: 'text', text: '收到，感謝您。需要時再傳訊息給我就可以。' }];
+  if (level === 'unsure' || !cmd) return [helpCard()];
+  if (level === 'ask') {
+    const picks = Object.entries(r.probs).filter(([k, p]) => IDLE_CMD[k] && (k === r.intent || p >= 0.15)).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k]) => IDLE_CMD[k]);
+    if (!picks.length) picks.push(cmd);
+    return [flex(`您是想要「${picks[0][0]}」嗎？`, {
+      type: 'bubble',
+      body: { type: 'box', layout: 'vertical', paddingAll: '18px', spacing: 'sm', contents: [T('跟您確認一下', { size: 'xs', color: C.mute }), T(picks.length > 1 ? '您想做的是哪一件？' : `您是想要「${picks[0][0]}」嗎？`, { size: 'lg', weight: 'bold', color: C.ink })] },
+      footer: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [...picks.map(([label, t], i) => ({ ...msgBtn(label, t, i ? 'secondary' : 'primary'), ...(i ? {} : { color: C.deep }) })), msgBtn('都不是，看其他功能', '怎麼用')] },
+    })];
+  }
+  if (r.intent === 'edit_goal') return [editGoalCard(env)];
+  if (r.intent === 'bind') return bindReply(env, ev.source.userId, cmd[1]);
+  if (r.intent === 'add_goal' || r.intent === 'profile') return chatReply(env, { ...ev, message: { ...ev.message, text: cmd[1] } });
+  return buildReply(env, ev.source.userId, cmd[1]);
 }
 
 async function lineReply(env, replyToken, messages) {
@@ -728,8 +772,11 @@ export default {
           } else if ((ev.type === 'message' && ev.message?.type === 'text') || ev.type === 'postback') {
             const done = await pendingResult(env, ev);
             let out = await chatReply(env, ev);
+            const other = !out;
             if (!out && ev.type === 'message' && ev.source?.type === 'user') out = await bindReply(env, userId, ev.message.text);
+            if (!out) out = await smartReply(env, ev);
             if (!out) out = await buildReply(env, userId, ev.type === 'postback' ? ev.postback?.data || '' : ev.message.text);
+            if (other && ev.paused && out.length) out = [...out, { type: 'text', text: '剛才的目標還沒填完，傳「繼續」就可以接著填。' }];
             if (!out.length) continue; // LINE 重送的同一則
             const sent = await lineReply(env, ev.replyToken, done ? [resultMessage(done.result), ...out] : out);
             if (done && sent.ok) await dbPut(env, done.path, null).catch(() => {});

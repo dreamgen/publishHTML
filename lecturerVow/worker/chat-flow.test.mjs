@@ -8,7 +8,7 @@ const { default: worker, __test } = await import('./worker.js');
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
 const env = { LINE_MESSAGING_TOKEN: 't', LINE_MESSAGING_SECRET: 'sec', FIREBASE_CLIENT_EMAIL: 'a@b', FIREBASE_PRIVATE_KEY: privateKey, ALLOWED_ORIGIN: 'https://x.test' };
 
-let db; let replies; let failGoalsPut = 0; let onGoalsGet = null; let failReply = false; let evNo = 0;
+let db; let replies; let failGoalsPut = 0; let onGoalsGet = null; let failReply = false; let evNo = 0; let ai = null; let aiCalls = [];
 const parts = (u) => new URL(u).pathname.replace(/^\/vow2026\//, '').replace(/\.json$/, '').split('/');
 const getIn = (p) => p.reduce((o, k) => (o == null ? null : o[k] ?? null), db);
 // 模擬 Firebase：null、空物件、空陣列不會留下
@@ -21,6 +21,12 @@ const prune = (v) => {
 globalThis.fetch = async (url, o = {}) => {
   if (url.includes('oauth2.googleapis')) return Response.json({ access_token: 'g', expires_in: 3600 });
   if (url.includes('api.line.me')) { if (failReply) { failReply = false; return new Response('{}', { status: 500 }); } replies.push(JSON.parse(o.body)); return Response.json({}); }
+  if (url.includes('generativelanguage')) {
+    const b = JSON.parse(o.body); aiCalls.push({ body: b, key: o.headers['x-goog-api-key'] });
+    if (ai === 'timeout') throw new DOMException('t', 'TimeoutError');
+    if (typeof ai === 'number') return Response.json({ error: { message: 'User location is not supported for the API use.' } }, { status: ai });
+    const [choice, p] = ai; return Response.json({ answers: { intent: { type: 'choice', choice, probabilities: { [choice]: p }, confidence: p } } });
+  }
   const eq = new URL(url).searchParams.get('equalTo');
   if (eq) return Response.json(Object.fromEntries(Object.entries(db.lecturers).filter(([, l]) => l.lineUid === JSON.parse(eq))));
   const p = parts(url); const isGoals = p[2] === 'goals';
@@ -39,7 +45,7 @@ globalThis.fetch = async (url, o = {}) => {
 };
 const reset = (goals) => {
   db = { settings: { types: {} }, lecturers: { L1: { id: 'L1', name: '王小明', unit: '先天', status: 'active', lineUid: 'line:U1', ...(goals ? { goals } : {}) } } };
-  replies = []; failGoalsPut = 0; onGoalsGet = null;
+  replies = []; aiCalls = []; ai = null; failGoalsPut = 0; onGoalsGet = null;
 };
 async function post(ev, e = env) {
   const body = JSON.stringify({ events: [{ replyToken: 'r', source: { type: 'user', userId: 'U1' }, webhookEventId: `e${++evNo}`, ...ev }] });
@@ -268,4 +274,109 @@ test('處理結果：下次對話先回報一次，再照常回答；不推播',
   L.profileResult = { ok: false, at: 2, reason: '名字與簽名不同', changes: ['姓名改為：王大明'] };
   assert.match(await say('新增目標'), /哪方面精進/); assert.match(first(), /沒有通過.*\n姓名改為：王大明\n原因：名字與簽名不同/);
   L.profileResult = { ok: true, at: 3 }; await tapData(find('取消填寫').data); assert.match(first(), /處理好了/); assert.match(JSON.stringify(replies.at(-1)), /已取消/);
+});
+
+/* ---------------- 意圖判斷（假的模型回應） ---------------- */
+const aiEnv = { ...env, GEMINI_API_KEY: 'k', INTENT_MODE: 'on' };
+const quiet = (t) => { t.mock.method(console, 'log', () => {}); t.mock.method(console, 'warn', () => {}); };
+const sayAi = (t, r, e = aiEnv) => { ai = r; return post({ type: 'message', message: { type: 'text', text: t } }, e); };
+const tapAi = (label) => post({ type: 'postback', postback: { data: find(label).data } }, aiEnv);
+const draft = () => db.chatDrafts?.U1;
+
+test('意圖：關閉或沒有金鑰時完全不呼叫', async () => {
+  for (const e of [env, { ...aiEnv, INTENT_MODE: 'off' }, { ...env, INTENT_MODE: 'on' }]) {
+    reset();
+    assert.match(await sayAi('我想多加一項目標', ['add_goal', 0.99], e), /需要什麼幫忙/);
+    assert.equal(aiCalls.length, 0);
+  }
+});
+
+test('意圖：試跑會呼叫但回覆不變；記錄不含講師文字', async (t) => {
+  const lines = []; t.mock.method(console, 'log', (x) => lines.push(x));
+  reset();
+  assert.match(await sayAi('我想多加一項目標', ['add_goal', 0.99], { ...aiEnv, INTENT_MODE: 'shadow' }), /需要什麼幫忙/);
+  assert.equal(aiCalls.length, 1);
+  assert.match(lines[0], /add_goal/); assert.doesNotMatch(lines[0], /多加|U1/);
+});
+
+test('意圖：平時把握高直接給卡片、中等先問、低給選單', async (t) => {
+  quiet(t); reset();
+  assert.match(await sayAi('我想多加一項目標', ['add_goal', 0.95]), /今年想在哪方面精進/);
+  reset(); assert.match(await sayAi('我要改我的目標', ['edit_goal', 0.95]), /修改我寫的內容/);
+  assert.match(await sayAi('我搬到天仁了', ['profile', 0.9]), /要修改哪一項/);
+  reset(); assert.match(await sayAi('印象中我有填過', ['stars', 0.6]), /您是想要「看我的星級」嗎/);
+  assert.equal(find('看我的星級').text, '星級');
+  assert.match(await sayAi('嗯嗯那個', ['print', 0.3]), /需要什麼幫忙/);
+  assert.match(await sayAi('感恩喔', ['thanks', 0.95]), /收到，感謝您/);
+  const n = aiCalls.length;
+  for (const k of ['回報', '星級', '呈表', '怎麼用', '修改目標', '新增目標']) await sayAi(k, ['other', 1]);
+  assert.equal(aiCalls.length, n, '明確關鍵字不該呼叫');
+});
+
+test('意圖：逾時、地區錯誤、格式不對都退回原規則', async (t) => {
+  quiet(t);
+  for (const bad of ['timeout', 400, 500, ['不存在的選項', 0.9]]) {
+    reset(); assert.match(await sayAi('謝謝，我的進度很慢', bad), /回報/);
+    ai = null; await sayAi('新增目標', null);
+    assert.match(await sayAi('對道義問題能夠思考', bad), /第 2 題/);
+    assert.equal(draft().goal, '對道義問題能夠思考');
+  }
+});
+
+test('意圖：號碼與信箱不送出，太長不送出；群組不呼叫', async (t) => {
+  quiet(t); reset();
+  await sayAi('請打 0912-345-678 或 a.b@c.com 給我', ['other', 0.9]);
+  assert.doesNotMatch(JSON.stringify(aiCalls), /345|c\.com|王小明|U1/);
+  const n = aiCalls.length;
+  await sayAi('長'.repeat(121), ['other', 0.9]);
+  ai = ['other', 0.9]; await post({ type: 'message', message: { type: 'text', text: '大家好呀' }, source: { type: 'group', groupId: 'G', userId: 'U1' } }, aiEnv);
+  assert.equal(aiCalls.length, n);
+});
+
+test('意圖：填寫中說的話不會被當成答案', async (t) => {
+  quiet(t); reset(); await sayAi('新增目標', null); await sayAi('對道義問題能夠思考', ['answer', 0.97]);
+  assert.match(await sayAi('我不太懂這題要寫什麼', ['help', 0.95]), /疑問解答 24 篇[\s\S]*第 2 題/);
+  assert.equal(draft().krTitle, undefined);
+  // 沒把握：先問；按「是」才記下
+  assert.match(await sayAi('慢慢來', ['later', 0.6]), /這句是這一題的答案嗎/);
+  assert.equal(draft().krTitle, undefined);
+  await tapAi('是，這是答案'); assert.equal(draft().krTitle, '慢慢來');
+  // 不想填：一定再確認，不直接刪
+  assert.match(await sayAi('算了不想弄了', ['cancel', 0.99]), /要放棄這次填寫嗎/); assert.ok(draft());
+  await tapAi('放棄'); assert.equal(draft(), undefined);
+});
+
+test('意圖：晚點再填 → 之後的閒聊不當答案，傳「繼續」接回', async (t) => {
+  quiet(t); reset(); await sayAi('新增目標', null); await sayAi('對道義問題能夠思考', ['answer', 0.97]);
+  assert.match(await sayAi('等一下再填', ['later', 0.95]), /傳「繼續」/);
+  assert.match(await sayAi('今天天氣好', ['thanks', 0.9]), /收到，感謝您[\s\S]*還沒填完/);
+  assert.equal(draft().krTitle, undefined);
+  assert.match(await sayAi('繼續', null), /第 2 題/);
+  await sayAi('讀疑問解答 24 篇', ['answer', 0.98]); assert.equal(draft().krTitle, '讀疑問解答 24 篇');
+});
+
+test('意圖：改前面的題目，改好回到原本那一題', async (t) => {
+  quiet(t); reset(); await sayAi('新增目標', null); await sayAi('對道義問題能夠思考', ['answer', 0.97]); await sayAi('讀疑問解答 24 篇', ['answer', 0.97]);
+  await tapAi('累積次數'); await tapAi('24 篇'); assert.equal(draft().step, 'action');
+  await sayAi('我想改前面的目標', ['edit', 0.95]); await tapAi('目標');
+  assert.equal(draft().step, 'goal');
+  await sayAi('能夠帶領班員一起研究道義', ['answer', 0.97]);
+  assert.equal(draft().step, 'action'); assert.equal(draft().goal, '能夠帶領班員一起研究道義');
+  // 改衡量方式改到一半退回：原本的保留
+  await sayAi('衡量方式選錯了', ['edit', 0.95]); await tapAi('衡量方式'); await tapAi('階段里程碑'); assert.equal(draft().step, 'detail');
+  await tapAi('上一題'); await tapAi('上一題'); assert.equal(draft().step, 'action'); assert.equal(draft().type, 'COUNT');
+  // 改成需要細項的衡量方式，填完回來
+  await sayAi('衡量方式選錯了', ['edit', 0.95]); await tapAi('衡量方式'); await tapAi('週期達成'); await tapAi('6 個月');
+  assert.equal(draft().step, 'action');
+  await sayAi('每週日晚上和同修讀一篇，寫心得', ['answer', 0.97]); await tapAi('跳過'); assert.equal(draft().step, 'confirm');
+  // 確認頁：模型不能代替本人儲存
+  assert.match(await sayAi('看起來沒問題了', ['answer', 0.99]), /確認儲存/); assert.equal(goals(), undefined);
+  await tapAi('確認儲存'); assert.equal(goals()[0].krs[0].durationMonths, 6);
+});
+
+test('意圖：補充提示時說「差不多了」就往下；修改資料途中不呼叫', async (t) => {
+  quiet(t); reset(); await sayAi('新增目標', null); await sayAi('讀書', ['answer', 0.97]); assert.equal(draft().sup, true);
+  await sayAi('差不多這樣了', ['done', 0.9]); assert.equal(draft().step, 'krTitle'); assert.equal(draft().goal, '讀書');
+  reset(); await sayAi('改名字', null); const n = aiCalls.length;
+  await sayAi('陳大同', ['other', 0.9]); assert.equal(aiCalls.length, n, '姓名不該送出');
 });

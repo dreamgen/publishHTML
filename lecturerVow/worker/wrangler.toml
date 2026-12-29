@@ -12,3 +12,10 @@ crons = ["0 * * * *"]
 FIREBASE_API_KEY = "AIzaSyD7oC78mTUl81AF-62ByUxBzFYxNRAxgKM"
 # LIFF ID（公開值，與 config.js 相同）：卡片按鈕用 LIFF 開啟
 LIFF_ID = "2000819175-WzXlyG38"
+# 對話意圖判斷（Gemini Decision 2）：off 關閉｜shadow 只判斷並記錄、回覆不變｜on 啟用
+# 金鑰用 `npx wrangler secret put GEMINI_API_KEY` 設定，不要寫在這裡
+INTENT_MODE = "on"
+
+# 如果記錄出現「User location is not supported」，拿掉下面兩行的 #，讓 Worker 固定在東京附近執行
+# [placement]
+# region = "gcp:asia-northeast1"
