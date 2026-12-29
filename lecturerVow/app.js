@@ -54,7 +54,7 @@
     demoRole: localStorage.getItem(DEMO_KEY) || 'sys',
     homeUnit: 'ALL',
     review: { unit: '', month: LAST_M, sel: '' },
-    lect: { tab: 'all', q: '', unit: 'ALL', line: 'ALL' },
+    lect: { tab: 'all', q: '', unit: 'ALL', line: 'ALL', care: 'ALL', sort: { key: 'unit', dir: 1 } },
     selected: {},
     drawer: null,
     paper: { tab: 'new', step: 1, created: null, month: LAST_M, unit: 'ALL', draft: null },
@@ -99,6 +99,7 @@
   const ICON = {
     home: 'M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1v-9.5z',
     grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
+    search: 'M11 18a7 7 0 100-14 7 7 0 000 14zM20 20l-4-4',
     users: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21v-1a6 6 0 0112 0v1M16 3.5a4 4 0 010 7.5M18 14a5 5 0 014 5v2',
     paper: 'M5 4h11l3 3v13H5zM9 10h6M9 14h6M9 18h3',
     print: 'M7 9V3.5h10V9M7 17H5a2 2 0 01-2-2v-4a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2h-2M7 14h10v6.5H7z',
@@ -604,7 +605,33 @@
     if (f.line === 'bound') list = list.filter((l) => l.lineUid);
     if (f.line === 'unbound') list = list.filter((l) => !l.lineUid);
     if (q) list = list.filter((l) => `${l.name} ${l.bindCode || ''} ${l.phone || ''}`.toLowerCase().includes(q));
-    list.sort((a, b) => (a.unit || '').localeCompare(b.unit || '', 'zh-Hant') || a.name.localeCompare(b.name, 'zh-Hant'));
+    // 需要關心的狀況：未填目標／本月未達成（本月還沒回報完整）／申請或提問未答（綁定待審、LINE 資料修改或其他問題）
+    const waitingIds = new Set(Object.keys(S.get('bindRequests') || {}).filter((id) => Object.keys((S.get('bindRequests') || {})[id] || {}).length));
+    const noGoal = (l) => !(l.goals || []).length;
+    const monthTodo = (l) => ['todo', 'part'].includes(E.reportStatus(l, NOW_M));
+    const waiting = (l) => !!l.profileReq || (!l.lineUid && waitingIds.has(l.id));
+    if (f.care === 'nogoal') list = list.filter(noGoal);
+    if (f.care === 'month') list = list.filter(monthTodo);
+    if (f.care === 'waiting') list = list.filter(waiting);
+    // 標題列排序：再點一次反向；同值時依單位、姓名
+    const zh = (a, b) => String(a || '').localeCompare(String(b || ''), 'zh-Hant');
+    const rateOf = {};
+    list.forEach((l) => { rateOf[l.id] = computeLecturerStats(l).rate; });
+    const SORTERS = {
+      name: (a, b) => zh(a.name, b.name),
+      unit: (a, b) => zh(a.unit, b.unit),
+      mode: (a, b) => zh(a.inputMode === 'paper' ? 1 : 0, b.inputMode === 'paper' ? 1 : 0),
+      line: (a, b) => (a.lineUid ? 1 : 0) - (b.lineUid ? 1 : 0),
+      rate: (a, b) => rateOf[a.id] - rateOf[b.id],
+      status: (a, b) => (a.status === 'disabled' ? 1 : 0) - (b.status === 'disabled' ? 1 : 0)
+    };
+    const sk = SORTERS[f.sort.key] ? f.sort.key : 'unit';
+    list.sort((a, b) => (SORTERS[sk](a, b) * f.sort.dir) || zh(a.unit, b.unit) || zh(a.name, b.name));
+    const th = (key, label) => {
+      const on = sk === key;
+      const arrow = on ? (f.sort.dir > 0 ? '▲' : '▼') : '';
+      return `<span role="columnheader" aria-sort="${on ? (f.sort.dir > 0 ? 'ascending' : 'descending') : 'none'}"><button type="button" class="a3-sortbtn ${on ? 'on' : ''}" data-action="lect-sort" data-key="${key}" title="依${label}排序">${label}<i aria-hidden="true">${arrow}</i></button></span>`;
+    };
     const selIds = Object.keys(state.selected).filter((id) => state.selected[id] && all.find((l) => l.id === id));
     const allChecked = list.length && list.every((l) => state.selected[l.id]);
 
@@ -627,10 +654,11 @@
     const table = f.tab === 'pending' ? '' : `
       <div class="v2-card v2-tablecard">
         <div class="v2-filters">
-          <div class="v2-search">${ic('grid')}<input id="lectSearch" type="search" placeholder="搜尋姓名、綁定碼或電話" aria-label="搜尋講師" value="${esc(f.q)}"></div>
+          <div class="v2-search">${ic('search')}<input id="lectSearch" type="search" placeholder="搜尋姓名、綁定碼或電話" aria-label="搜尋講師" value="${esc(f.q)}"></div>
           <div class="v2-filters-r">
             <select id="lectUnit" aria-label="單位"><option value="ALL">全部單位</option>${scopeUnits().map((u) => `<option ${f.unit === u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>
             <select id="lectLine" aria-label="LINE 綁定"><option value="ALL">LINE：全部</option><option value="bound" ${f.line === 'bound' ? 'selected' : ''}>已綁定</option><option value="unbound" ${f.line === 'unbound' ? 'selected' : ''}>未綁定</option></select>
+            <select id="lectCare" aria-label="需要關心"><option value="ALL">狀況：全部</option><option value="nogoal" ${f.care === 'nogoal' ? 'selected' : ''}>未填目標</option><option value="month" ${f.care === 'month' ? 'selected' : ''}>本月未達成（${NOW_M} 月）</option><option value="waiting" ${f.care === 'waiting' ? 'selected' : ''}>申請或提問未答</option></select>
           </div>
         </div>
         ${selIds.length ? `
@@ -641,9 +669,9 @@
               <button type="button" class="v2-btn v2-btn-primary" data-action="bulk-print">${ic('print')} 列印呈表</button>
             </div></div>` : ''}
         <div class="v2-tscroll"><div style="min-width:780px;">
-          <div class="a3-thead a3-grid-lect"><span><input type="checkbox" class="v2-check" id="lectAll" ${allChecked ? 'checked' : ''} aria-label="全選"></span><span>講師</span><span>單位</span><span>立愿方式</span><span>LINE</span><span>年度達成率</span><span>狀態</span></div>
+          <div class="a3-thead a3-grid-lect"><span><input type="checkbox" class="v2-check" id="lectAll" ${allChecked ? 'checked' : ''} aria-label="全選"></span>${th('name', '講師')}${th('unit', '單位')}${th('mode', '立愿方式')}${th('line', 'LINE')}${th('rate', '年度達成率')}${th('status', '狀態')}</div>
           ${list.map((l) => {
-            const st = computeLecturerStats(l);
+            const st = { rate: rateOf[l.id] };
             return `<div class="a3-trow a3-grid-lect clickable ${state.drawer && state.drawer.id === l.id ? 'sel' : ''} ${l.status === 'disabled' ? 'off' : ''}" data-action="open-lecturer" data-id="${esc(l.id)}">
               <span><input type="checkbox" class="v2-check" data-select-id="${esc(l.id)}" ${state.selected[l.id] ? 'checked' : ''} aria-label="選取 ${esc(l.name)}"></span>
               <span class="v2-tname"><b>${esc(l.name)}</b><small>${esc(l.bindCode || l.id)}</small></span>
@@ -1452,6 +1480,11 @@
         break;
       }
       case 'lect-tab': state.lect.tab = ds.tab; break;
+      case 'lect-sort': {
+        const cur = state.lect.sort;
+        state.lect.sort = cur.key === ds.key ? { key: ds.key, dir: -cur.dir } : { key: ds.key, dir: ds.key === 'rate' ? -1 : 1 };
+        break;
+      }
       case 'new-lecturer': state.drawer = { mode: 'new' }; break;
       case 'close-drawer': state.drawer = null; break;
       case 'clear-select': state.selected = {}; break;
@@ -1923,8 +1956,17 @@
     app.addEventListener('keydown', (e) => {
       if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[role="button"][data-action]')) { e.preventDefault(); e.target.click(); }
     });
+    // 中文輸入法（倉頡、注音等）選字期間不要重畫畫面，否則每按一鍵就被當成一個字送出
+    let composing = false;
+    app.addEventListener('compositionstart', () => { composing = true; });
+    app.addEventListener('compositionend', (e) => {
+      composing = false;
+      const t = e.target;
+      if (t.id === 'lectSearch' && state.lect.q !== t.value) { state.lect.q = t.value; render(); }
+    });
     app.addEventListener('input', (e) => {
       const t = e.target;
+      if (t.id === 'lectSearch' && (composing || e.isComposing)) return;
       if (t.dataset.pf !== undefined) { setByPath(loadDraft(), t.dataset.pf, t.value); saveDraft(); return; }
       if (t.dataset.sf !== undefined && state.settingsDraft) { setByPath(state.settingsDraft, t.dataset.sf, t.value); return; }
       if (t.dataset.mv !== undefined) {
@@ -1972,6 +2014,7 @@
         rvMonth: () => { state.review.month = Number(v); },
         lectUnit: () => { state.lect.unit = v; },
         lectLine: () => { state.lect.line = v; },
+        lectCare: () => { state.lect.care = v; },
         pmMonth: () => { state.paper.month = Number(v); state.paper.edits = {}; },
         pmUnit: () => { state.paper.unit = v; },
         prCopies: () => { state.print.copies = Math.min(200, Math.max(1, Number(v) || 1)); },
@@ -1997,6 +2040,7 @@
   async function init() {
     render();
     bindEvents();
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
     setTimeout(() => { if (!state.me && !state.gate) { state.slow = true; render(); } }, 10000);
     const res = await S.initCloudIfConfigured(onDataChange, { nodes: ['admins', 'invites', 'bindRequests', 'reviews', 'audit', 'printLogs', 'reminderRules', 'reminderLogs'] });
     state.mode = res.mode === 'firebase' ? 'firebase' : 'local';

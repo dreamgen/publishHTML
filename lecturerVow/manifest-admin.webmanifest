@@ -1,0 +1,37 @@
+{
+  "id": "lecturerVow-admin",
+  "name": "講師愿力表 管理端",
+  "short_name": "愿力表管理",
+  "description": "講師愿力表管理端：單位檢閱、講師名冊、紙本代登、呈表列印與權限管理",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#FAF9F6",
+  "theme_color": "#7C8B74",
+  "lang": "zh-TW",
+  "categories": [
+    "productivity",
+    "utilities"
+  ],
+  "icons": [
+    {
+      "src": "./icons/lecturerVow-admin-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/lecturerVow-admin-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/lecturerVow-admin-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

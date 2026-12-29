@@ -3,7 +3,7 @@
  * - 僅管理 lecturerVow-* 快取；採用 Network-First（有網路時永遠取最新，離線時退回快取）
  * - 業務資料走 Firebase Realtime Database（或本機 localStorage），不經 SW 快取
  */
-const SW_VERSION = 'v24';
+const SW_VERSION = 'v25';
 const CACHE_PREFIX = 'lecturerVow-';
 const CACHE_NAME = `${CACHE_PREFIX}${SW_VERSION}`;
 const ASSETS = [
@@ -20,6 +20,10 @@ const ASSETS = [
   './app.js',
   './pwa.js',
   './manifest.webmanifest',
+  './manifest-admin.webmanifest',
+  './icons/lecturerVow-admin-192.png',
+  './icons/lecturerVow-admin-512.png',
+  './icons/apple-touch-icon-admin.png',
   './assets/line-oa-qr.png',
   './icons/lecturerVow.svg',
   './icons/lecturerVow-192.png',

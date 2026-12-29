@@ -1,20 +1,43 @@
 {
   "id": "lecturerVow",
-  "name": "講師愿力表系統",
+  "name": "我的講師愿力表",
   "short_name": "講師愿力表",
-  "description": "法會紙電雙軌立愿、1～12月多元進度回報、五星評比激勵與各單位分權總覽",
-  "start_url": "./",
-  "scope": "./",
+  "description": "講師個人愿力表：立愿、每月回報與五星評比",
+  "start_url": "./pwa.html",
+  "scope": "./pwa.html",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#FAF9F6",
   "theme_color": "#7C8B74",
   "lang": "zh-TW",
-  "categories": ["productivity", "utilities"],
+  "categories": [
+    "productivity",
+    "utilities"
+  ],
   "icons": [
-    { "src": "./icons/lecturerVow-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "./icons/lecturerVow-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "./icons/lecturerVow-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
-    { "src": "./icons/lecturerVow.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+    {
+      "src": "./icons/lecturerVow-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/lecturerVow-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/lecturerVow-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "./icons/lecturerVow.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
   ]
 }

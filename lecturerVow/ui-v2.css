@@ -754,3 +754,10 @@ body:has(.vh) .toast { left: 50% !important; right: auto !important; transform: 
 .vp-sum-table td, .vp-sum-table th { padding: 1.6mm 2mm; font-size: 9.5pt; }
 .v2-encourage { padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; border-left: 4px solid var(--v-gold); }
 .v2-encourage-t { font-family: var(--v-serif); font-size: 16px; line-height: 1.8; color: var(--v-ink); white-space: pre-wrap; }
+
+/* 講師名冊：可點擊排序的標題列 */
+.a3-sortbtn { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; min-height: 32px; font: inherit; color: inherit; border-radius: 6px; }
+.a3-sortbtn:hover { color: var(--v-ink, #1F1F1F); }
+.a3-sortbtn:focus-visible { outline: 2px solid #5F6F58; outline-offset: 2px; }
+.a3-sortbtn.on { color: #2F3A2B; }
+.a3-sortbtn i { font-style: normal; font-size: 10px; width: 10px; }
