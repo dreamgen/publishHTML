@@ -480,7 +480,7 @@ function welcomeCard(env, lec) {
     type: 'bubble',
     header: {
       type: 'box', layout: 'vertical', backgroundColor: C.moss, paddingAll: '18px',
-      contents: [T('已完成綁定', { size: 'lg', weight: 'bold', color: '#FFFFFF' }), T('以後打開這裡就能回報', { size: 'sm', color: '#EEF1EA' })],
+      contents: [T('已完成綁定', { size: 'lg', weight: 'bold', color: '#FFFFFF' }), T(modeOf(env) === 'on' ? '以後有事，直接在這裡跟我說' : '以後打開這裡就能回報', { size: 'sm', color: '#EEF1EA' })],
     },
     body: {
       type: 'box', layout: 'vertical', spacing: 'md', paddingAll: '18px',
@@ -489,10 +489,12 @@ function welcomeCard(env, lec) {
         row('單位', lec.unit || ''),
         row('綁定碼', lec.bindCode || lec.id),
         { type: 'separator', margin: 'md' },
-        T('點下方「功能選單」的「本月回報」，或直接傳「回報」兩個字給我。', { size: 'sm', color: C.ink2, margin: 'md' }),
+        ...(modeOf(env) === 'on'
+          ? [T('像平常傳訊息一樣打字就可以，例如（點一下也可以）：', { size: 'sm', color: C.ink2, margin: 'md' }), sayBox(['add', 'report', 'stars'])]
+          : [T('點下方「功能選單」的「本月回報」，或直接傳「回報」兩個字給我。', { size: 'sm', color: C.ink2, margin: 'md' })]),
       ],
     },
-    footer: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [uriBtn('打開我的愿力表', appUrl(env, 'overview')), msgBtn('怎麼使用？', '怎麼用', 'link')] },
+    footer: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [uriBtn('打開我的愿力表', appUrl(env, 'overview')), msgBtn(modeOf(env) === 'on' ? '還可以說什麼？' : '怎麼使用？', '怎麼用', 'link')] },
   });
 }
 
@@ -504,22 +506,59 @@ function unboundCard(env) {
       contents: [
         T('歡迎使用講師愿力表', { size: 'lg', weight: 'bold', color: C.ink }),
         T('還找不到您的愿力表。請用下面的按鈕以 LINE 登入；在法會填過紙本的講師，登入後輸入綁定碼即可接續使用，也可以直接把綁定碼傳給我。', { size: 'sm', color: C.ink2, margin: 'md' }),
+        ...(modeOf(env) === 'on' ? [T(`綁定好以後，想做什麼直接打字跟我說就可以，例如「${EXAMPLES.add}」。`, { size: 'sm', color: C.ink2, margin: 'md' })] : []),
       ],
     },
     footer: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [uriBtn('LINE 登入並綁定', appUrl(env)), msgBtn('怎麼使用？', '怎麼用', 'link')] },
   });
 }
 
-function helpCard() {
-  return flex('需要什麼幫忙呢？可點選：新增目標、本月回報、我的星級、呈表列印', {
+/** 示範說法：點一下就會照樣傳出，看過就知道可以怎麼說。這幾句不需要意圖判斷也能處理 */
+const EXAMPLES = {
+  add: '我想新增一個目標',
+  report: '我要回報這個月的進度',
+  stars: '我想看我的星級',
+  edit: '我想改之前寫的目標',
+  profile: '我的單位要更正',
+  print: '我要列印呈表',
+};
+const sayBox = (keys) => ({
+  type: 'box', layout: 'vertical', spacing: 'sm', margin: 'md',
+  contents: keys.map((k) => ({
+    type: 'box', layout: 'vertical', backgroundColor: C.soft, cornerRadius: '8px', paddingAll: '12px',
+    action: { type: 'message', label: EXAMPLES[k], text: EXAMPLES[k] },
+    contents: [T(`「${EXAMPLES[k]}」`, { size: 'md', color: C.ink })],
+  })),
+});
+
+/** missed：剛才那句沒聽懂；直接對話沒開啟時，維持關鍵字說明 */
+function helpCard(env = {}, missed = false) {
+  if (modeOf(env) !== 'on') {
+    return flex('需要什麼幫忙呢？可點選：新增目標、本月回報、我的星級、呈表列印', {
+      type: 'bubble',
+      body: {
+        type: 'box', layout: 'vertical', paddingAll: '18px', spacing: 'sm',
+        contents: [
+          T('需要什麼幫忙呢？', { size: 'lg', weight: 'bold', color: C.ink }),
+          T('點選下面的按鈕，或傳關鍵字「新增目標」「回報」「星級」「呈表」「修改資料」給我。', { size: 'sm', color: C.ink2, margin: 'sm' }),
+          { type: 'box', layout: 'vertical', spacing: 'sm', margin: 'lg', contents: [msgBtn('新增目標（一問一答）', '新增目標'), msgBtn('本月回報', '回報'), msgBtn('修改姓名或單位', '修改資料'), msgBtn('我的星級', '星級'), msgBtn('呈表列印', '呈表')] },
+          T('有問題請洽所屬單位負責人', { size: 'xs', color: C.mute, margin: 'lg' }),
+        ],
+      },
+    });
+  }
+  const title = missed ? '不好意思，我沒聽懂這句' : '想做什麼，直接跟我說';
+  return flex(`${title}，例如「${EXAMPLES.add}」「${EXAMPLES.report}」`, {
     type: 'bubble',
     body: {
       type: 'box', layout: 'vertical', paddingAll: '18px', spacing: 'sm',
       contents: [
-        T('需要什麼幫忙呢？', { size: 'lg', weight: 'bold', color: C.ink }),
-        T('點選下面的按鈕，或傳關鍵字「新增目標」「回報」「星級」「呈表」「修改資料」給我。', { size: 'sm', color: C.ink2, margin: 'sm' }),
-        { type: 'box', layout: 'vertical', spacing: 'sm', margin: 'lg', contents: [msgBtn('新增目標（一問一答）', '新增目標'), msgBtn('本月回報', '回報'), msgBtn('修改姓名或單位', '修改資料'), msgBtn('我的星級', '星級'), msgBtn('呈表列印', '呈表')] },
-        T('有問題請洽所屬單位負責人', { size: 'xs', color: C.mute, margin: 'lg' }),
+        T(title, { size: 'lg', weight: 'bold', color: C.ink }),
+        T(missed ? '請換個說法再傳一次，或點下面的句子：' : '像平常傳訊息一樣打字就可以，不用記指令。例如（點一下也可以）：', { size: 'sm', color: C.ink2, margin: 'sm' }),
+        sayBox(Object.keys(EXAMPLES)),
+        ...(missed ? [] : [T('填寫目標時，看不懂可以直接問「這題要寫什麼」；想休息就說「晚點再填」，填好的會幫您留著。', { size: 'sm', color: C.ink2, margin: 'lg' })]),
+        T('不方便打字，可以按手機鍵盤上的麥克風，用說的變成文字。', { size: 'sm', color: C.ink2, margin: 'md' }),
+        T('其他問題請洽所屬單位負責人', { size: 'xs', color: C.mute, margin: 'lg' }),
       ],
     },
   });
@@ -574,7 +613,7 @@ async function buildReply(env, userId, rawText) {
     : /星級|星等|愿力|願力|總覽|我的/.test(txt) ? 'stars'
       : /呈表|列印|印/.test(txt) ? 'print'
         : 'help';
-  if (want === 'help') return [helpCard()];
+  if (want === 'help') return [helpCard(env)];
   const { lec, ok } = await findLecturerByLineUser(env, userId);
   if (want === 'print') return [printCard(env, lec)];
   if (!lec) {
@@ -633,6 +672,7 @@ async function chatReply(env, ev) {
   const draftPath = `chatDrafts/${userId}`;
   const io = {
     ...(modeOf(env) === 'off' ? {} : { judge: async (ctx, t) => { const r = await judge(env, ctx, t); return r && { intent: r.intent, level: levelOf(env, r) }; } }),
+    smart: modeOf(env) === 'on',
     getDraft: () => dbGet(env, draftPath),
     putDraft: async (d) => { if (!(await dbPut(env, draftPath, d))) throw new Error('draft write failed'); },
     getLecturer: async () => {
@@ -686,7 +726,7 @@ async function chatReply(env, ev) {
  * 回傳 null 表示照原本的關鍵字規則（未開啟、試跑、連不上、群組、本來就是明確關鍵字）
  */
 const IDLE_CMD = { add_goal: ['新增目標', '新增目標'], edit_goal: ['修改立好的目標', '修改目標'], report: ['回報本月進度', '回報'], stars: ['看我的星級', '星級'], print: ['列印呈表', '呈表'], profile: ['修改姓名或單位', '修改資料'], bind: ['綁定愿力表', '綁定'] };
-const RE_EDIT_GOAL = /^(我要|我想)?(修改|更改|改)(我的)?(目標|關鍵成果)$/;
+const RE_EDIT_GOAL = /^(我要|我想)?(修改|更改|改)(我的|之前寫的)?(目標|關鍵成果)$/;
 function editGoalCard(env) {
   return flex('修改立好的目標：請打開愿力表', {
     type: 'bubble',
@@ -700,12 +740,13 @@ async function smartReply(env, ev) {
   if (!s || Array.from(s).length > MAX_LEN || RE_MENU.test(s)) return null;
   const on = modeOf(env) === 'on';
   if (on && RE_EDIT_GOAL.test(s)) return [editGoalCard(env)];
+  if (Object.values(EXAMPLES).includes(s)) return null; // 示範句照關鍵字規則就能處理
   const r = await judge(env, { kind: 'idle' }, ev.message.text);
   if (!r) return null;
   const level = levelOf(env, r);
   const cmd = IDLE_CMD[r.intent];
   if (level === 'do' && r.intent === 'thanks') return [{ type: 'text', text: '收到，感謝您。需要時再傳訊息給我就可以。' }];
-  if (level === 'unsure' || !cmd) return [helpCard()];
+  if (level === 'unsure' || !cmd) return [helpCard(env, r.intent !== 'help')];
   if (level === 'ask') {
     const picks = Object.entries(r.probs).filter(([k, p]) => IDLE_CMD[k] && (k === r.intent || p >= 0.15)).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k]) => IDLE_CMD[k]);
     if (!picks.length) picks.push(cmd);
@@ -769,6 +810,8 @@ export default {
           if (ev.type === 'follow') {
             const { lec } = await findLecturerByLineUser(env, userId);
             await lineReply(env, ev.replyToken, [lec ? welcomeCard(env, lec) : unboundCard(env)]);
+          } else if (ev.type === 'message' && ev.message?.type === 'audio' && ev.source?.type === 'user') {
+            await lineReply(env, ev.replyToken, [{ type: 'text', text: '不好意思，我還聽不懂語音訊息。\n請用打字的，或按手機鍵盤上的麥克風，用說的變成文字再傳給我。' }]);
           } else if ((ev.type === 'message' && ev.message?.type === 'text') || ev.type === 'postback') {
             const done = await pendingResult(env, ev);
             let out = await chatReply(env, ev);

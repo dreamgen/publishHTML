@@ -306,7 +306,7 @@ test('意圖：平時把握高直接給卡片、中等先問、低給選單', as
   assert.match(await sayAi('我搬到天仁了', ['profile', 0.9]), /要修改哪一項/);
   reset(); assert.match(await sayAi('印象中我有填過', ['stars', 0.6]), /您是想要「看我的星級」嗎/);
   assert.equal(find('看我的星級').text, '星級');
-  assert.match(await sayAi('嗯嗯那個', ['print', 0.3]), /需要什麼幫忙/);
+  assert.match(await sayAi('嗯嗯那個', ['print', 0.3]), /沒聽懂這句/);
   assert.match(await sayAi('感恩喔', ['thanks', 0.95]), /收到，感謝您/);
   const n = aiCalls.length;
   for (const k of ['回報', '星級', '呈表', '怎麼用', '修改目標', '新增目標']) await sayAi(k, ['other', 1]);
@@ -379,4 +379,22 @@ test('意圖：補充提示時說「差不多了」就往下；修改資料途�
   await sayAi('差不多這樣了', ['done', 0.9]); assert.equal(draft().step, 'krTitle'); assert.equal(draft().goal, '讀書');
   reset(); await sayAi('改名字', null); const n = aiCalls.length;
   await sayAi('陳大同', ['other', 0.9]); assert.equal(aiCalls.length, n, '姓名不該送出');
+});
+
+test('歡迎與說明：引導直接對話；示範句沒有模型也能用；語音訊息有回應', async (t) => {
+  quiet(t); reset();
+  const follow = (e) => post({ type: 'follow' }, e);
+  assert.match(await follow(aiEnv), /直接在這裡跟我說[\s\S]*我想新增一個目標/);
+  assert.match(await follow(env), /直接傳「回報」兩個字/);
+  const help = await sayAi('怎麼用', 'timeout');
+  assert.match(help, /想做什麼，直接跟我說/);
+  const says = actions(replies.at(-1).messages[0].contents).filter((a) => a.type === 'message').map((a) => a.text);
+  assert.equal(says.length, 6);
+  const want = [/今年想在哪方面精進/, /記錄|回報/, /達成|星/, /修改我寫的內容/, /正確的單位是哪一個|單位/, /母堂呈表/];
+  for (const [i, s] of says.entries()) { reset(); const r = await sayAi(s, 'timeout'); assert.match(r, want[i], s); assert.doesNotMatch(r, /想做什麼，直接跟我說/, s); assert.equal(aiCalls.length, 0, s); }
+  reset(); assert.match(await sayAi('嗯嗯那個', ['other', 0.9]), /沒聽懂這句/);
+  assert.match(await sayAi('我不會用', ['help', 0.95]), /想做什麼，直接跟我說/);
+  assert.match(await sayAi('新增目標', null), /想休息就說「晚點再填」/);
+  assert.match(await post({ type: 'message', message: { type: 'audio', id: '1' } }, aiEnv), /聽不懂語音訊息/);
+  reset(); db.lecturers = {}; assert.match(await follow(aiEnv), /綁定好以後/);
 });

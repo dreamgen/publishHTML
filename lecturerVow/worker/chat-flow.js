@@ -458,7 +458,7 @@ async function begin(io, goalId, now) {
   const g = goalId && goals.find((x) => x.id === goalId);
   if (g) { d.goal = g.title; d.goalId = g.id; d.step = 'krTitle'; }
   await io.putDraft(d);
-  return [...(g ? [] : [text(`${lec.name || ''} 講師吉祥，我們一題一題來，共 5 題。答錯了可以回上一題，中途離開也會幫您保留。`)]), question(d)];
+  return [...(g ? [] : [text(`${lec.name || ''} 講師吉祥，我們一題一題來，共 5 題。答錯了可以回上一題，中途離開也會幫您保留。${io.smart ? '\n看不懂可以直接問我，例如「這題要寫什麼」；想休息就說「晚點再填」。' : ''}`)]), question(d)];
 }
 
 /**
