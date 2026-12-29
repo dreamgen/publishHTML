@@ -1,5 +1,7 @@
 /* 講師愿力表系統 — 講師個人 PWA（UI v2：2026-12 改版）
- * 首頁直接列出講師自己寫的目標與關鍵成果，一次填一項；其他功能收在「其他功能」裡
+ * 兩種畫面，選擇記在講師帳號（lec.uiMode）：
+ * - 家常版：一次只做一件事，一題一題記、最後說心得；其他功能收在「需要幫忙」
+ * - 一般版：上方身分與今年成績，下面是自己寫的目標清單，一次填一項；其他功能收在「其他功能」
  */
 (function (global) {
   'use strict';
@@ -79,6 +81,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
     activeGoalIndex: 0,
     activeMonth: NOW_M,
     fill: null, // 正在填的那一項 { goalId, krId, val, note }
+    flow: null, // 家常版：一題一題記 { m, items:[{goalId, krId}], i, note, single, noteOnly }
     edit: null,
     newStep: 1,
     printLayout: 'single',
@@ -117,6 +120,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
   function icon(name, cls) {
     return `<svg class="${cls || 'i'}" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">${ICON[name] || ''}</svg>`;
   }
+  const GOOGLE_G = '<svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.6l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.6 5.4 2.6 13.2l7.8 6.1C12.3 13.5 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.5 5.8c4.4-4 6.8-10 6.8-17.2z"/><path fill="#FBBC05" d="M10.4 28.7c-.5-1.4-.7-2.9-.7-4.7s.3-3.2.7-4.7l-7.8-6.1C1 16.5 0 20.1 0 24s1 7.5 2.6 10.8l7.8-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.5-5.8c-2.1 1.4-4.8 2.3-8.4 2.3-6.3 0-11.7-4-13.6-9.8l-7.8 6.1C6.6 42.6 14.6 48 24 48z"/></svg>';
   const STAR_PATH = 'M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z';
   let starUid = 0;
 
@@ -210,6 +214,51 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
   /** 真的登入雲端才算同步；沒登入時資料只在這支手機 */
   function isSynced() {
     return state.cloudMode === 'firebase' && Boolean(state.cloudUid);
+  }
+
+  /* ---------------- 家常版／一般版 ----------------
+   * 選擇記在講師帳號（lec.uiMode），換手機也一樣；沒登入時先記在這支手機。
+   * 負責人可在管理端先幫講師選；家常版的字大小、自動唸題目只記在這支手機。 */
+  const MODE_KEY = 'vow_ui_mode_v1';
+  const ZOOM_KEY = 'vow_ui_zoom_v1';
+  const TTS_KEY = 'vow_ui_tts_v1';
+  const MODES = ['home', 'general'];
+  function uiMode(lec) {
+    if (lec && MODES.includes(lec.uiMode)) return lec.uiMode;
+    const local = localStorage.getItem(MODE_KEY);
+    return MODES.includes(local) ? local : '';
+  }
+  function setMode(mode) {
+    const lec = getMyLecturer();
+    if (!lec || !MODES.includes(mode)) return;
+    try { localStorage.setItem(MODE_KEY, mode); } catch { /* 只影響這支手機的記憶 */ }
+    if (lec.uiMode !== mode) {
+      lec.uiMode = mode;
+      saveMine(lec);
+    }
+    state.tab = 'overview';
+    state.flow = null;
+    state.fill = null;
+    render();
+    global.scrollTo({ top: 0 });
+    if (history.state && history.state.vow) history.back();
+  }
+  function uiZoom() {
+    const z = Number(localStorage.getItem(ZOOM_KEY));
+    return [1, 1.12, 1.25].includes(z) ? z : 1;
+  }
+  function ttsOn() {
+    return localStorage.getItem(TTS_KEY) === '1' && 'speechSynthesis' in global;
+  }
+  function speak(text) {
+    if (!('speechSynthesis' in global) || !text) return;
+    try {
+      global.speechSynthesis.cancel();
+      const u = new global.SpeechSynthesisUtterance(String(text));
+      u.lang = 'zh-TW';
+      u.rate = 0.9;
+      global.speechSynthesis.speak(u);
+    } catch { /* 這個瀏覽器不能唸 */ }
   }
 
   function hasVal(kr, m) {
@@ -349,6 +398,9 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
                 ${icon('line')} 使用 LINE 帳號登入
               </a>
               <div class="v2-mute" style="font-size:12px;text-align:center;margin-top:-8px;">登入後資料會自動同步，換手機也不會遺失</div>
+              ${global.VowStore.hasGoogleLogin() ? `
+              <button type="button" class="v2-btn v2-btn-line" style="height:52px;font-size:16px;display:flex;align-items:center;justify-content:center;gap:8px;" data-action="google-login">${GOOGLE_G} 使用 Google 帳號登入</button>
+              <div class="v2-mute" style="font-size:12px;text-align:center;margin-top:-8px;">在電腦上沒有 LINE 時使用；要先在 LINE 打開愿力表綁定 Google 帳號</div>` : ''}
               ${renderLoginHelp()}
               <div class="v2-or">或</div>
             ` : ''}
@@ -420,6 +472,28 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
       </div>`;
   }
 
+  /** 用 Google 登入，但這個 Google 帳號還沒綁到任何講師 */
+  function renderGoogleUnbound() {
+    return `
+      <div class="v2 v2-onb">
+        <section class="v2-onb-hero"><div class="v2-onb-hero-in">
+          <div class="v2-logo">愿</div>
+          <h1>這個 Google 帳號還沒綁定</h1>
+          <p>${esc(global.VowStore.googleEmail())}</p>
+        </div></section>
+        <div class="v2-onb-body"><div class="v2-onb-body-in">
+          <div class="v2-card" style="padding:16px;line-height:1.8;font-size:15px;">
+            <strong>怎麼綁定？</strong><br>
+            1. 用手機的 LINE 打開愿力表。<br>
+            2. 一般版按「其他功能」，家常版按「需要幫忙」。<br>
+            3. 按「綁定 Google 帳號」，選這個 Google 帳號。<br>
+            之後在電腦上用 Google 登入，就會打開同一份愿力表。
+          </div>
+          <button type="button" class="v2-btn v2-btn-line" data-action="sign-out">登出，改用 LINE 登入</button>
+        </div></div>
+      </div>`;
+  }
+
   function renderBindWaiting(pb) {
     return `
       <div class="v2 v2-onb">
@@ -455,11 +529,11 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
   }
   const backBar = () => `<div class="vh-back no-print"><button type="button" data-action="go-home">${icon('left', '')}回首頁</button></div>`;
 
-  function renderHome(lec) {
+  function renderHome(lec, opt) {
     const goals = lec.goals || [];
     const m = state.activeMonth;
     const list = allKrs(lec);
-    const top = `<div class="vh-name">${esc(lec.name)} 講師</div>`;
+    const top = opt && opt.noName ? '' : `<div class="vh-name">${esc(lec.name)} 講師</div>`;
     if (!list.length) {
       return `
         <div class="vh-head">${top}
@@ -525,8 +599,12 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
     return allKrs(lec).find((x) => x.goal.id === goalId && x.kr.id === krId) || null;
   }
   function openFill(goalId, krId) {
+    if (!loadFill(goalId, krId)) return;
+    go('fill');
+  }
+  function loadFill(goalId, krId) {
     const hit = findKr(getMyLecturer(), goalId, krId);
-    if (!hit) return;
+    if (!hit) return false;
     const { kr } = hit;
     const m = state.activeMonth;
     const has = hasVal(kr, m);
@@ -535,7 +613,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
     if (!has && !TYPE_NAME[kr.type]) val = computeKrProgress(kr, m);
     if (!has && kr.type === 'PERCENT') val = computeKrProgress(kr, m);
     state.fill = { goalId, krId, val, note: (kr.reflections && kr.reflections[m]) || '' };
-    go('fill');
+    return true;
   }
   const PCT_HINTS = [[25, '剛開始'], [50, '差不多一半'], [75, '快好了'], [100, '已經完成']];
   function fillControl(kr) {
@@ -547,11 +625,17 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
         <label><input type="number" id="fillNum" inputmode="numeric" min="0" max="${max}" step="1" value="${v}" data-max="${max}" aria-label="${label}"><span>${esc(unit)}</span></label>
         <button type="button" class="plus" data-action="fill-add" data-by="${step}" data-max="${max}" aria-label="增加 ${step}${esc(unit)}">＋</button>
       </div>`;
-    const choices = (list) => `<div class="vh-choices">${list.map(([n, t]) => `<button type="button" class="${v === n ? 'on' : ''}" aria-pressed="${v === n}" data-action="fill-pick" data-val="${n}">${esc(t)}</button>`).join('')}</div>`;
+    const choices = (list) => `<div class="vh-choices">${list.map(([n, t, sub]) => `<button type="button" class="${v === n ? 'on' : ''}" aria-pressed="${v === n}" data-action="fill-pick" data-val="${n}">${esc(t)}${sub ? `<small>${esc(sub)}</small>` : ''}</button>`).join('')}</div>`;
+    const homeMode = uiMode(getMyLecturer()) === 'home';
     if (kr.type === 'COUNT') {
-      return `<h2>${m} 月做了幾${esc(unitOf(kr))}？</h2>${stepper(1, 9999, unitOf(kr), `${m} 月的數量`)}<p id="fillSum">${countLine(kr)}</p>`;
+      const chips = homeMode ? `<div class="vk-chips" aria-label="常用數字">${[0, 1, 2, 3, 4, 5].map((n) => `<button type="button" class="${v === n ? 'on' : ''}" aria-pressed="${v === n}" data-action="fill-pick" data-val="${n}">${n}</button>`).join('')}</div>` : '';
+      return `<h2>${m} 月做了幾${esc(unitOf(kr))}？</h2>${stepper(1, 9999, unitOf(kr), `${m} 月的數量`)}${chips}<p id="fillSum">${countLine(kr)}</p>`;
     }
-    if (kr.type === 'PERIODIC') return `<h2>${m} 月有做到嗎？</h2>${choices([[100, '有做到'], [50, '做了一部分'], [0, '這個月沒有做']])}`;
+    if (kr.type === 'PERIODIC') {
+      return `<h2>${m} 月有做到嗎？</h2>${choices(homeMode
+        ? [[100, '有做到', '差不多都有做'], [50, '做了一部分', '有幾次沒做到'], [0, '這個月沒有做', '沒關係，下個月再加油']]
+        : [[100, '有做到'], [50, '做了一部分'], [0, '這個月沒有做']])}`;
+    }
     if (kr.type === 'MILESTONE') return `<h2>做到哪一步了？</h2>${choices([...stepsOf(kr).map((s, i) => [i + 1, `${i + 1}. ${s}`]), [0, '還沒開始']])}`;
     if (kr.type === 'QUALITATIVE') return `<h2>${m} 月給自己打幾分？</h2>${choices([[5, '5 分　得心應手'], [4, '4 分'], [3, '3 分'], [2, '2 分'], [1, '1 分　還在摸索']])}`;
     let last = null;
@@ -595,9 +679,10 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
     const sum = document.getElementById('fillSum');
     const hit = findKr(getMyLecturer(), state.fill.goalId, state.fill.krId);
     if (sum && hit) sum.innerHTML = countLine(hit.kr);
-    const btn = document.querySelector('[data-action="fill-save"]');
+    const btn = document.querySelector('[data-action="fill-save"], [data-action="flow-next"]');
+    if (!btn) return;
     btn.disabled = v === null;
-    btn.textContent = v === null ? (num ? '請先填數字' : '請先選一個') : '存好';
+    btn.textContent = v === null ? (num ? '請先填數字' : '請先選一個') : (btn.dataset.ready || '存好');
   }
   function saveFill() {
     const f = state.fill;
@@ -631,7 +716,19 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
         ${row('edit', '修改我寫的內容', '目標、關鍵成果、做法和愿景')}
         ${row('print', '列印呈表', '印出來呈給母堂')}
         ${state.cloudUid ? '' : row('switch', '換人使用', '這支手機改給別位講師用')}
+        ${googleRow()}
       </div>
+      <div class="vh-menu"><button type="button" data-action="set-mode" data-mode="home"><b>換成家常版</b><span>字更大，一次只問一題，隨時可以換回來</span></button></div>
+      ${accountFoot(lec)}`;
+  }
+  function googleRow() {
+    const S0 = global.VowStore;
+    if (!isSynced() || !S0.hasGoogleLogin() || S0.googleEmail()) return '';
+    return '<button type="button" data-action="google-link"><b>綁定 Google 帳號</b><span>在沒有 LINE 的電腦上，也能用 Google 打開愿力表</span></button>';
+  }
+  function accountFoot(lec) {
+    const g = isSynced() && global.VowStore.googleEmail();
+    return `${g ? `<p class="vh-foot">已綁定 Google：${esc(g)}</p>` : ''}
       <p class="vh-foot">${esc(lec.name)} 講師 · ${esc(lec.unit)}<br>${isSynced() ? '資料已存到雲端' : '資料只存在這支手機'}</p>
       ${isSynced() ? `<p class="vh-foot">${lec.profileReq ? '您申請的資料修改，管理員處理中。' : lec.profileResult ? (lec.profileResult.ok ? '您申請的資料修改已經處理好了。' : `您申請的資料修改沒有通過。${lec.profileResult.reason ? `原因：${esc(lec.profileResult.reason)}` : ''}`) : '姓名或單位要更正，請在 LINE 傳「修改資料」給我們。'}</p>` : ''}`;
   }
@@ -674,6 +771,288 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
             return `<div><div class="r"><b>${esc(kr.title)}</b><span>${p}%</span></div><div class="v2-bar"><i style="width:${p}%"></i></div></div>`;
           }).join('')}</div>
         </section>`).join('')}`;
+  }
+
+  /* ================= 家常版：一次只做一件事 ================= */
+  const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
+  const NUM_WORD = ['零', '一', '二', '三', '四', '五'];
+  function starWords(stars) {
+    const s = Math.round((Number(stars) || 0) * 2) / 2;
+    if (!s) return '還沒有星星';
+    const whole = Math.floor(s);
+    return whole ? `${NUM_WORD[whole]}顆${s % 1 ? '半' : ''}星` : '半顆星';
+  }
+  /** 家常版首頁要記的月份：上個月還沒截止又沒記完，先記上個月 */
+  function homeTarget(lec) {
+    const E = global.VowEngine;
+    const pm = NOW_M - 1;
+    if (pm >= 1 && !E.isMonthLocked(YEAR, pm) && pendingCount(lec, pm)) return pm;
+    return NOW_M;
+  }
+  function kTop(back) {
+    return `
+      <div class="vk-top no-print">
+        ${back ? `<button type="button" class="vk-back" data-action="${back[0]}">${icon('left', '')}${esc(back[1])}</button>` : '<span class="vk-brand">講師愿力表</span>'}
+        <button type="button" class="vk-help" data-action="go-tab" data-tab="help">${icon('chat', '')}需要幫忙</button>
+      </div>`;
+  }
+  function renderKHome(lec) {
+    const d = new Date();
+    const hello = `
+      <div class="vk-hello"><span>${d.getMonth() + 1} 月 ${d.getDate()} 日 星期${WEEK[d.getDay()]}</span><h1>${esc(lec.name)} 講師，吉祥</h1></div>`;
+    if (!allKrs(lec).length) {
+      return `${kTop()}${hello}
+        <section class="vk-main">
+          <h2>先寫下今年的第一個目標</h2>
+          <p>一次回答一題，共 5 題，寫完就可以開始記錄。</p>
+          <button type="button" class="vk-go" data-action="go-tab" data-tab="new">開始寫</button>
+        </section>`;
+    }
+    const m = homeTarget(lec);
+    const left = pendingCount(lec, m);
+    const dl = global.VowEngine.deadlineOf(YEAR, m);
+    const o = computeLecturerStats(lec);
+    const months = Array.from({ length: NOW_M }, (_, i) => i + 1).filter((x) => monthStatus(lec, x) !== 'none').length;
+    const note = latestNote(lec);
+    const canSpeak = 'speechSynthesis' in global;
+    return `${kTop()}${hello}
+      <section class="vk-main">
+        ${left ? `
+          <h2>${m} 月還有 ${left} 項沒記錄</h2>
+          <p>${dl.getMonth() + 1} 月 ${dl.getDate()} 日以前記好就可以</p>
+          <button type="button" class="vk-go" data-action="flow-start" data-month="${m}">開始記錄 ${icon('right', '')}</button>` : `
+          <h2>${m} 月都記好了</h2>
+          <p>感恩您的用心，負責人會看到</p>
+          <button type="button" class="vk-go" data-action="flow-done" data-month="${m}">看看記了什麼</button>`}
+      </section>
+      <section class="vk-card">
+        <div class="vk-label">今年到現在</div>
+        ${starsSvg(o.stars)}
+        <b class="vk-big">${starWords(o.stars)} · ${esc(o.badge)}</b>
+        <span>${months ? `已經記了 ${months} 個月，很棒` : '還沒有記錄，從這個月開始就好'}</span>
+      </section>
+      ${note ? `
+      <section class="vk-card vk-note">
+        <div class="vk-label">${esc(note.by || '單位負責人')}對您說</div>
+        <p>${esc(note.text)}</p>
+        ${canSpeak ? `<button type="button" class="vh-second" data-action="speak" data-text="${esc(note.text)}">${icon('chat', '')}唸給我聽</button>` : ''}
+      </section>` : ''}`;
+  }
+
+  /* 一題一題記：先問還沒記的每一項，最後問心得 */
+  function startFlow(m, opt) {
+    const lec = getMyLecturer();
+    if (!lec) return;
+    const o = opt || {};
+    let items = allKrs(lec).filter(({ kr }) => !hasVal(kr, m));
+    if (!items.length) items = allKrs(lec);
+    if (o.only) items = items.concat(allKrs(lec)).filter((x) => x.kr.id === o.only.krId && x.goal.id === o.only.goalId).slice(0, 1);
+    if (o.noteOnly) items = [];
+    state.activeMonth = m;
+    state.flow = { m, items: items.map(({ goal, kr }) => ({ goalId: goal.id, krId: kr.id })), i: 0, note: '', single: Boolean(o.only), noteOnly: Boolean(o.noteOnly), first: items[0] ? { goalId: items[0].goal.id, krId: items[0].kr.id } : null };
+    flowLoad();
+    go('flow');
+  }
+  function flowLoad() {
+    const f = state.flow;
+    const it = f && f.items[f.i];
+    state.fill = null;
+    if (it && !loadFill(it.goalId, it.krId)) { f.items.splice(f.i, 1); flowLoad(); }
+  }
+  function flowTotal(f) {
+    return f.items.length + (f.single ? 0 : 1);
+  }
+  function renderFlow(lec) {
+    const f = state.flow;
+    if (!f) return renderKHome(lec);
+    const total = flowTotal(f);
+    const stepLine = `<div class="vk-stepline"><b>${f.m} 月</b> · 第 ${f.i + 1} 題，共 ${total} 題</div>`;
+    const back = f.i > 0 ? ['flow-prev', '上一題'] : ['go-home', '回首頁'];
+    if (f.i < f.items.length && state.fill) {
+      const { goal, kr } = findKr(lec, state.fill.goalId, state.fill.krId);
+      const ready = state.fill.val !== null;
+      const last = f.single;
+      return `${kTop(back)}${stepLine}
+        <div class="vk-q"><span>為了「${esc(goal.title)}」</span><h1>${esc(kr.title)}</h1></div>
+        <section class="vh-ask">${fillControl(kr)}</section>
+        <div class="vh-bar no-print"><div class="vk-col">
+          <button type="button" class="vh-primary" data-action="flow-next" data-ready="${last ? '存好' : '好了，下一題'}" ${ready ? '' : 'disabled'}>${ready ? (last ? '存好' : '好了，下一題') : '請先選一個'}</button>
+          ${last ? '' : '<button type="button" class="vk-skip" data-action="flow-skip">這題先跳過，晚點再記</button>'}
+        </div></div>`;
+    }
+    const canTalk = Boolean(global.SpeechRecognition || global.webkitSpeechRecognition);
+    const phrases = ['感恩有機會服務', '道親有進步', '這個月比較忙', '會繼續努力'];
+    return `${kTop(f.i > 0 ? ['flow-prev', '上一題'] : ['go-home', '回首頁'])}${stepLine}
+      <div class="vk-q"><h1>這個月有什麼心得嗎？</h1><p>想說就說，不說也可以</p></div>
+      ${canTalk ? `<button type="button" class="vk-mic" data-action="flow-voice">${icon('mic', '')}按這裡，用說的</button>` : ''}
+      <div class="vh-note"><label for="flowNote">${canTalk ? '或用打的' : '寫幾句就好'}</label><textarea id="flowNote" class="v2-input" rows="3">${esc(f.note)}</textarea></div>
+      <div class="vk-label">或點一句常用的話</div>
+      <div class="vk-phrases">${phrases.map((t) => `<button type="button" data-action="flow-phrase" data-text="${esc(t)}">${esc(t)}</button>`).join('')}</div>
+      <div class="vh-bar no-print"><div><button type="button" class="vh-primary" data-action="flow-finish">好了，全部完成</button></div></div>`;
+  }
+  function flowNext() {
+    const f = state.flow;
+    if (!f || !state.fill || state.fill.val === null) return;
+    const { goalId, krId, val } = state.fill;
+    const ok = mutateKr(goalId, krId, (kr) => {
+      if (!kr.monthlyValues) kr.monthlyValues = {};
+      kr.monthlyValues[f.m] = val;
+    }, '', true);
+    if (!ok) return;
+    if (f.single) { showToast('改好了'); state.tab = 'done'; state.fill = null; render(); return; }
+    f.i += 1;
+    flowLoad();
+    render();
+    global.scrollTo({ top: 0 });
+    flowSpeak();
+  }
+  function flowFinish() {
+    const f = state.flow;
+    if (!f) return;
+    const box = document.getElementById('flowNote');
+    const note = (box ? box.value : f.note).trim();
+    // 心得記在這個月第一項的心得欄，呈表與負責人頁面都看得到
+    const target = f.first || (allKrs(getMyLecturer())[0] && { goalId: allKrs(getMyLecturer())[0].goal.id, krId: allKrs(getMyLecturer())[0].kr.id });
+    if (note && target) {
+      const ok = mutateKr(target.goalId, target.krId, (kr) => {
+        if (!kr.reflections) kr.reflections = {};
+        const old = String(kr.reflections[f.m] || '').trim();
+        kr.reflections[f.m] = old && !old.includes(note) ? `${old}\n${note}` : (old || note);
+      }, '', true);
+      if (!ok) return;
+    }
+    state.tab = 'done';
+    state.fill = null;
+    render();
+    global.scrollTo({ top: 0 });
+    showToast(isSynced() ? '記好了' : '記好了，資料在這支手機');
+  }
+  function flowSpeak() {
+    if (!ttsOn() || state.tab !== 'flow') return;
+    const q = document.querySelector('.vk-q');
+    const ask = document.querySelector('.vh-ask h2');
+    speak([q && q.textContent.replace(/\s+/g, ' ').trim(), ask && ask.textContent].filter(Boolean).join('。'));
+  }
+  function monthNote(lec, m) {
+    return allKrs(lec).map(({ kr }) => String((kr.reflections || {})[m] || '').trim()).filter(Boolean).join('　');
+  }
+  function renderDone(lec) {
+    const m = (state.flow && state.flow.m) || state.activeMonth;
+    const left = pendingCount(lec, m);
+    const o = computeLecturerStats(lec);
+    const note = monthNote(lec, m);
+    const next = o.stars >= 5 ? '已經是五顆星了，感恩您' : `現在是${starWords(o.stars)}，再多做一點就會更多星`;
+    return `${kTop()}
+      <div class="vk-done">
+        <svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="30" fill="#2F3A2B"/><path d="M19 33l9 9 17-19" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <h1>${left ? `${m} 月還有 ${left} 項沒記` : `${m} 月記好了`}</h1>
+        <p>${left ? '跳過的可以現在補，也可以晚點再來' : '感恩您的用心，負責人會看到'}</p>
+      </div>
+      <div class="vk-label">想改哪一項，點它就能改</div>
+      <div class="vk-list">
+        ${allKrs(lec).map(({ goal, kr }) => `
+          <button type="button" data-action="flow-one" data-goal="${esc(goal.id)}" data-kr="${esc(kr.id)}">
+            <span>${esc(kr.title)}</span><b class="${hasVal(kr, m) ? '' : 'todo'}">${hasVal(kr, m) ? esc(valueText(kr, m)) : '還沒記'}</b>
+          </button>`).join('')}
+        <button type="button" data-action="flow-note"><span>心得</span><b class="${note ? '' : 'todo'}">${note ? '已經寫好' : '還沒寫'}</b></button>
+      </div>
+      <section class="vk-card"><b class="vk-mid">${esc(next)}</b></section>
+      <div class="vh-bar no-print"><div>
+        ${left ? `<button type="button" class="vh-second" data-action="go-home">回首頁</button><button type="button" class="vh-primary" data-action="flow-start" data-month="${m}">繼續記</button>` : '<button type="button" class="vh-primary" data-action="go-home">回首頁</button>'}
+      </div></div>`;
+  }
+  function renderHelp(lec) {
+    const has = allKrs(lec).length;
+    const st = global.VowEngine.getSettings ? global.VowEngine.getSettings() : null;
+    const u = st && (st.units || []).find((x) => x.name === lec.unit);
+    const lead = (u && u.lead) || '';
+    const z = uiZoom();
+    const row = (tab, t, d) => `<button type="button" data-action="go-tab" data-tab="${tab}"><b>${t}</b><span>${d}</span></button>`;
+    return `${kTop(['go-home', '回去'])}
+      <div class="vh-head"><h1 class="sm">需要幫忙嗎？</h1></div>
+      <section class="vk-main vk-ask-lead">
+        <h2>有不清楚的地方</h2>
+        <p>請問 ${esc(lec.unit)} 的負責人${lead ? ` ${esc(lead)}` : ''}，或在 LINE 直接傳訊息問我們。</p>
+      </section>
+      <div class="vh-menu">
+        ${has && NOW_M > 1 ? row('months', '補記以前的月份', `1 月到 ${NOW_M - 1} 月`) : ''}
+        ${row('new', '新增目標', '一次回答一題，共 5 題')}
+        ${has ? row('score', '看今年的成績', '星級和每一項做到多少') : ''}
+        ${row('edit', '修改我寫的內容', '目標、要做到什麼、做法和愿景')}
+        ${row('print', '列印呈表', '印出來呈給母堂')}
+        <button type="button" data-action="go-tab" data-tab="switch"><b>換成一般版</b><span>一頁看到全部，隨時可以換回來</span></button>
+        ${state.cloudUid ? '' : '<button type="button" data-action="switch-identity"><b>換人使用</b><span>這支手機改給別位講師用</span></button>'}
+        ${googleRow()}
+      </div>
+      <div class="vk-label">字的大小</div>
+      <div class="vk-zoom" role="radiogroup" aria-label="字的大小">
+        ${[[1, '標準'], [1.12, '大'], [1.25, '特大']].map(([v, t], i) => `<button type="button" role="radio" aria-checked="${z === v}" class="${z === v ? 'on' : ''}" data-action="set-zoom" data-z="${v}"><b style="font-size:${22 + i * 6}px">字</b>${t}</button>`).join('')}
+      </div>
+      ${'speechSynthesis' in global ? `
+      <button type="button" class="vk-toggle" role="switch" aria-checked="${ttsOn()}" data-action="set-tts">
+        <span><b>自動唸出題目</b><small>每一題出現時唸給您聽</small></span><i class="${ttsOn() ? 'on' : ''}" aria-hidden="true"></i>
+      </button>` : ''}
+      ${accountFoot(lec)}`;
+  }
+  const miniHome = '<span class="vk-mini home" aria-hidden="true"><i></i><i class="box"></i><i class="dark"></i><i class="soft"></i></span>';
+  const miniGeneral = '<span class="vk-mini" aria-hidden="true"><i></i><i class="row"></i><i class="dark"></i><i class="row"></i><i class="row"></i><i class="soft"></i></span>';
+  function renderSwitch() {
+    return `${kTop(['go-home', '回去'])}
+      <div class="vh-head"><h1 class="sm">要換成一般版嗎？</h1></div>
+      <div class="vk-compare">
+        <div>${miniHome}<span>現在：家常版</span></div>
+        <span class="arrow" aria-hidden="true">${icon('right', '')}</span>
+        <div class="to">${miniGeneral}<b>換成：一般版</b></div>
+      </div>
+      <ul class="vk-checks">
+        <li>記過的資料都還在，不會不見</li>
+        <li>換手機也會記得您選的畫面</li>
+        <li>想換回來，按一般版右上角的「家常版」</li>
+      </ul>
+      <div class="vh-bar no-print"><div class="vk-col">
+        <button type="button" class="vh-primary" data-action="set-mode" data-mode="general">換成一般版</button>
+        <button type="button" class="vh-second" data-action="go-home">先不要，留在家常版</button>
+      </div></div>`;
+  }
+  function renderModePick() {
+    return `
+      <div class="vk-top no-print"><span class="vk-brand">講師愿力表</span></div>
+      <div class="vh-head"><h1 class="sm">您想用哪一種畫面？</h1><p>選了以後，隨時都可以換。</p></div>
+      <button type="button" class="vk-pick rec" data-action="set-mode" data-mode="home">
+        ${miniHome}<span class="t"><em>大多數講師選這個</em><b>家常版</b><span>字大、按鈕大，一次只問一題，跟著按就好。</span></span>
+      </button>
+      <button type="button" class="vk-pick" data-action="set-mode" data-mode="general">
+        ${miniGeneral}<span class="t"><b>一般版</b><span>一頁看到所有目標、星級和進度，適合常用手機的人。</span></span>
+      </button>
+      <p class="vk-later">之後想換：<br>家常版按右上角「需要幫忙」，一般版按右上角「家常版」。</p>`;
+  }
+
+  /* ================= 一般版：上方是身分與今年成績，下面是自己寫的清單 ================= */
+  function renderGeneralHome(lec) {
+    const o = computeLecturerStats(lec);
+    const C = 326.7;
+    const has = allKrs(lec).length;
+    return `
+      <header class="vg-top no-print">
+        <div class="v2-logo" aria-hidden="true">愿</div>
+        <div class="vg-id"><b>${esc(lec.name)} 講師</b><span>${esc(lec.unit)} · ${isSynced() ? '雲端已同步' : '資料在這支手機'}</span></div>
+        <button type="button" class="vg-mode" data-action="set-mode" data-mode="home" aria-label="換成家常版">家常版</button>
+      </header>
+      ${has ? `
+      <section class="v2-card vg-hero">
+        <div class="vg-hero-top">
+          <div class="v2-ring vg-ring">
+            <svg viewBox="0 0 120 120" role="img" aria-label="總達成率 ${o.rate}%">
+              <circle cx="60" cy="60" r="52" fill="none" stroke="#EFECE5" stroke-width="10"/>
+              <circle cx="60" cy="60" r="52" fill="none" stroke="#5F6F58" stroke-width="10" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${(C - (o.rate / 100) * C).toFixed(1)}"/>
+            </svg>
+            <div class="v2-ring-txt"><b>${o.rate}<small>%</small></b><span>總達成率</span></div>
+          </div>
+          <div class="vg-stars">${starsSvg(o.stars)}<div><strong>${o.stars.toFixed(1)} 星</strong> · ${YEAR} 年度</div><span class="v2-chip">${esc(o.badge)}</span></div>
+        </div>
+        ${lec.coreVision ? `<button type="button" class="vg-vision" data-action="open-edit" data-kind="vision"><span>年度核心精進愿景</span><b>${esc(lec.coreVision)}</b></button>` : ''}
+      </section>` : ''}
+      ${renderHome(lec, { noName: true })}`;
   }
 
   /* ---------------- 修改我寫的內容 ---------------- */
@@ -756,6 +1135,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
     state.tab = 'overview';
     state.fill = null;
     state.edit = null;
+    state.flow = null;
     render();
     global.scrollTo({ top: 0 });
     if (history.state && history.state.vow) history.back();
@@ -896,6 +1276,11 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
         bindEvents();
         return;
       }
+      if (state.cloudUid && global.VowStore.isGoogleOnly() && global.VowStore.isLecturersLoaded()) {
+        root.innerHTML = renderGoogleUnbound();
+        bindEvents();
+        return;
+      }
       root.innerHTML = state.bindCode && state.cloudUid && global.VowStore.isLecturersLoaded() ? renderBindConfirm() : renderOnboarding();
       bindEvents();
       return;
@@ -907,14 +1292,25 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
     }
     // 別的裝置刪掉了正在看的那一項
     if (state.tab === 'fill' && !(state.fill && findKr(lec, state.fill.goalId, state.fill.krId))) state.tab = 'overview';
+    if (state.tab === 'flow' && state.flow && state.flow.i < state.flow.items.length && !(state.fill && findKr(lec, state.fill.goalId, state.fill.krId))) flowLoad();
+    if (state.tab === 'flow' && !state.flow) state.tab = 'overview';
     if (state.tab === 'editone' && !editTarget(lec)) state.tab = 'edit';
 
-    const pages = { overview: renderHome, fill: renderFill, more: renderMore, months: renderMonths, score: renderScore, edit: renderEdit, editone: renderEditOne, new: renderNew, print: renderPrint };
+    const mode = uiMode(lec);
+    const kMode = mode === 'home';
+    if (kMode && ['more'].includes(state.tab)) state.tab = 'help';
+    if (!kMode && ['help', 'switch', 'flow', 'done'].includes(state.tab)) state.tab = 'overview';
+    const picking = !mode && state.tab === 'overview';
+    const pages = {
+      overview: picking ? renderModePick : kMode ? renderKHome : renderGeneralHome,
+      fill: renderFill, more: renderMore, months: renderMonths, score: renderScore, edit: renderEdit, editone: renderEditOne, new: renderNew, print: renderPrint,
+      flow: renderFlow, done: renderDone, help: renderHelp, switch: renderSwitch
+    };
     const home = state.tab === 'overview';
     root.innerHTML = `
-      <div class="v2 vh ${state.tab === 'print' ? 'wide' : ''}">
-        <main class="vh-main">${home && state.cloudUid ? renderLocalCard(lec) : ''}${pages[state.tab](lec)}${home ? renderLocalNotice() : ''}</main>
-        ${home ? renderHomeBar(lec) : ''}
+      <div class="v2 vh ${kMode ? 'vk' : 'vg'} ${state.tab === 'print' ? 'wide' : ''}" style="${uiZoom() !== 1 && state.tab !== 'print' ? `zoom:${uiZoom()}` : ''}">
+        <main class="vh-main">${home && !picking && state.cloudUid ? renderLocalCard(lec) : ''}${pages[state.tab](lec)}${home && !picking ? renderLocalNotice() : ''}</main>
+        ${home && !picking && !kMode ? renderHomeBar(lec) : ''}
       </div>`;
     bindEvents();
     if (state.tab === 'print') fitPreview();
@@ -1189,6 +1585,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
     root.oninput = (e) => {
       const err = document.getElementById('mNewError');
       if (err) err.classList.add('hidden');
+      if (e.target.id === 'flowNote' && state.flow) { state.flow.note = e.target.value; return; }
       if (!state.fill) return;
       if (e.target.id === 'fillNote') state.fill.note = e.target.value;
       if (e.target.id === 'fillNum') {
@@ -1216,7 +1613,20 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
       if (btn.tagName === 'INPUT' || btn.tagName === 'SELECT' || btn.tagName === 'TEXTAREA') return;
       const action = btn.dataset.action;
 
-      if (action === 'line-login') {
+      if (action === 'google-login') {
+        global.VowStore.googleSignIn().then((r) => {
+          if (!r.ok) { showToast(r.msg); return; }
+          if (!r.redirect) global.location.reload();
+        });
+      } else if (action === 'google-link') {
+        global.VowStore.linkGoogle().then((r) => {
+          if (!r.ok) { showToast(r.msg); return; }
+          render();
+          showToast(`已綁定 ${r.email}，在電腦上也可以用 Google 打開`);
+        });
+      } else if (action === 'sign-out') {
+        global.VowStore.signOut().then(() => { global.location.href = global.location.pathname; });
+      } else if (action === 'line-login') {
         global.VowStore.markLoginTry(); // 由 <a href> 直接前往，不用 JS 轉址
       } else if (action === 'bind-no') {
         setBind('');
@@ -1253,7 +1663,73 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
         goHome();
       } else if (action === 'home-month') {
         state.activeMonth = Number(btn.dataset.month);
+        if (uiMode(getMyLecturer()) === 'home') {
+          const lecH = getMyLecturer();
+          if (pendingCount(lecH, state.activeMonth)) startFlow(state.activeMonth);
+          else { state.flow = { m: state.activeMonth, items: [], i: 0, note: '' }; go('done'); }
+          return;
+        }
         goHome();
+      } else if (action === 'set-mode') {
+        const to = btn.dataset.mode;
+        const from = uiMode(getMyLecturer());
+        setMode(to);
+        if (from && from !== to) showToast(to === 'home' ? '已換成家常版，想換回來請按「需要幫忙」' : '已換成一般版，想換回來請按右上角「家常版」');
+      } else if (action === 'set-zoom') {
+        try { localStorage.setItem(ZOOM_KEY, btn.dataset.z); } catch { /* 只影響這次 */ }
+        render();
+      } else if (action === 'set-tts') {
+        try { localStorage.setItem(TTS_KEY, ttsOn() ? '0' : '1'); } catch { /* 只影響這次 */ }
+        render();
+        if (ttsOn()) speak('好，之後每一題都會唸給您聽');
+      } else if (action === 'speak') {
+        speak(btn.dataset.text);
+      } else if (action === 'flow-start') {
+        startFlow(Number(btn.dataset.month));
+        flowSpeak();
+      } else if (action === 'flow-done') {
+        state.flow = { m: Number(btn.dataset.month), items: [], i: 0, note: '' };
+        state.activeMonth = state.flow.m;
+        go('done');
+      } else if (action === 'flow-one') {
+        const m = (state.flow && state.flow.m) || state.activeMonth;
+        startFlow(m, { only: { goalId: btn.dataset.goal, krId: btn.dataset.kr } });
+      } else if (action === 'flow-note') {
+        const m = (state.flow && state.flow.m) || state.activeMonth;
+        startFlow(m, { noteOnly: true });
+      } else if (action === 'flow-next') {
+        flowNext();
+      } else if (action === 'flow-skip') {
+        state.flow.i += 1;
+        flowLoad();
+        render();
+        global.scrollTo({ top: 0 });
+        flowSpeak();
+      } else if (action === 'flow-prev') {
+        if (state.flow.i > 0) state.flow.i -= 1;
+        flowLoad();
+        render();
+        global.scrollTo({ top: 0 });
+      } else if (action === 'flow-finish') {
+        flowFinish();
+      } else if (action === 'flow-phrase') {
+        const box = document.getElementById('flowNote');
+        const t = btn.dataset.text;
+        state.flow.note = box ? box.value : state.flow.note;
+        state.flow.note = state.flow.note.includes(t) ? state.flow.note : `${state.flow.note}${state.flow.note ? '，' : ''}${t}`;
+        if (box) box.value = state.flow.note;
+      } else if (action === 'flow-voice') {
+        const rec = new (global.SpeechRecognition || global.webkitSpeechRecognition)();
+        rec.lang = 'zh-TW';
+        rec.onresult = (ev) => {
+          const box = document.getElementById('flowNote');
+          if (!state.flow || !box) return;
+          state.flow.note = `${box.value}${box.value ? '，' : ''}${ev.results[0][0].transcript}`;
+          box.value = state.flow.note;
+        };
+        rec.onerror = () => showToast('沒有聽清楚，請再按一次，或用打的');
+        rec.start();
+        showToast('請開始說話…');
       } else if (action === 'open-fill') {
         openFill(btn.dataset.goal, btn.dataset.kr);
       } else if (action === 'fill-add') {

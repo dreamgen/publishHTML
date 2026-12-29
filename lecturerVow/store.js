@@ -213,6 +213,8 @@
       subscribeNode('settings');
       if (user) {
         currentUid = user.uid;
+        // 用 Google 登入時沒有 LINE 名稱，改用 Google 的名字
+        if (!currentLineName && user.displayName && (user.providerData || []).some((x) => x.providerId === 'google.com')) currentLineName = user.displayName;
         lineLoginError = '';
         clearLoginTry();
         subscribeCloudLecturers();
@@ -425,6 +427,78 @@
     return rootPath;
   }
 
+  /* ---------------- Google 帳號 ----------------
+   * 在電腦上不一定有 LINE：把 Google 帳號「綁」到原本 LINE 登入的同一個帳號（Firebase linkWithPopup），
+   * 之後用 Google 登入就是同一個帳號，權限與講師資料都不用另外設定。
+   * 需在 Firebase 主控台開啟 Google 登入，並把網站網域加入「已授權的網域」。 */
+  function googleProvider() {
+    const p = new global.firebase.auth.GoogleAuthProvider();
+    p.setCustomParameters({ prompt: 'select_account' });
+    return p;
+  }
+  function googleError(e) {
+    const code = (e && e.code) || '';
+    const map = {
+      'auth/credential-already-in-use': '這個 Google 帳號已經單獨登入過，變成另一個帳號，不能再綁定。請換一個 Google 帳號，或請系統管理員協助。',
+      'auth/provider-already-linked': '這個帳號已經綁定 Google 了。',
+      'auth/popup-closed-by-user': '視窗關掉了，沒有完成。',
+      'auth/cancelled-popup-request': '視窗關掉了，沒有完成。',
+      'auth/unauthorized-domain': '這個網址還沒加入 Firebase 的「已授權的網域」，請系統管理員設定。',
+      'auth/operation-not-allowed': 'Firebase 還沒開啟 Google 登入，請系統管理員設定。',
+      'auth/network-request-failed': '網路不穩，請再試一次。',
+      'auth/requires-recent-login': '請先登出再用 LINE 登入一次，然後馬上綁定。'
+    };
+    return map[code] || `Google 登入沒有完成${code ? `（${code}）` : ''}，請再試一次。`;
+  }
+  async function googleSignIn() {
+    if (!fbAuth) return { ok: false, msg: '雲端還沒連上，請稍後再試。' };
+    try {
+      await fbAuth.signInWithPopup(googleProvider());
+      return { ok: true };
+    } catch (e) {
+      if (e && (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment')) {
+        await fbAuth.signInWithRedirect(googleProvider());
+        return { ok: true, redirect: true };
+      }
+      return { ok: false, code: e && e.code, msg: googleError(e) };
+    }
+  }
+  async function linkGoogle() {
+    const u = fbAuth && fbAuth.currentUser;
+    if (!u) return { ok: false, msg: '請先登入。' };
+    try {
+      await u.linkWithPopup(googleProvider());
+      await u.reload();
+      return { ok: true, email: googleEmail() };
+    } catch (e) {
+      return { ok: false, code: e && e.code, msg: googleError(e) };
+    }
+  }
+  async function unlinkGoogle() {
+    const u = fbAuth && fbAuth.currentUser;
+    if (!u) return { ok: false, msg: '請先登入。' };
+    try {
+      await u.unlink('google.com');
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, code: e && e.code, msg: googleError(e) };
+    }
+  }
+  /** 這個帳號綁定的 Google 信箱；沒綁定回傳空字串 */
+  function googleEmail() {
+    const u = fbAuth && fbAuth.currentUser;
+    const g = u && (u.providerData || []).find((x) => x && x.providerId === 'google.com');
+    return g ? (g.email || 'Google 帳號') : '';
+  }
+  /** 只用 Google 登入、沒有 LINE 的帳號（LINE 登入的帳號 uid 以 line: 開頭） */
+  function isGoogleOnly() {
+    const u = fbAuth && fbAuth.currentUser;
+    return Boolean(u && !/^line:/i.test(u.uid) && googleEmail());
+  }
+  function hasGoogleLogin() {
+    return Boolean(cfg.firebase && cfg.firebase.apiKey && cfg.googleLogin !== false);
+  }
+
   async function signOut() {
     if (fbAuth) {
       try { await fbAuth.signOut(); } catch { /* ignore */ }
@@ -519,6 +593,12 @@
     getMode,
     getRoot,
     signOut,
+    googleSignIn,
+    linkGoogle,
+    unlinkGoogle,
+    googleEmail,
+    isGoogleOnly,
+    hasGoogleLogin,
     lineLoginUrl,
     markLoginTry,
     hasFailedLogin,

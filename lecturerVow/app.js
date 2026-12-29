@@ -96,6 +96,7 @@
   function objVals(o) {
     return o && typeof o === 'object' ? Object.entries(o).map(([id, v]) => ({ id, ...(v || {}) })) : [];
   }
+  const GOOGLE_G = '<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.6l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.6 5.4 2.6 13.2l7.8 6.1C12.3 13.5 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.5 5.8c4.4-4 6.8-10 6.8-17.2z"/><path fill="#FBBC05" d="M10.4 28.7c-.5-1.4-.7-2.9-.7-4.7s.3-3.2.7-4.7l-7.8-6.1C1 16.5 0 20.1 0 24s1 7.5 2.6 10.8l7.8-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.5-5.8c-2.1 1.4-4.8 2.3-8.4 2.3-6.3 0-11.7-4-13.6-9.8l-7.8 6.1C6.6 42.6 14.6 48 24 48z"/></svg>';
   const ICON = {
     home: 'M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1v-9.5z',
     grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
@@ -131,6 +132,48 @@
   }
   function isWide() {
     return role() === 'sys' || role() === 'super';
+  }
+  /* ---- 版面切換：系統管理員／總管理員常常同時是某個單位的負責人 ----
+   * 切到「單位負責人版面」時，畫面與權限都照單位負責人顯示（只看那個單位）；資料庫權限不變。
+   * 選擇記在這台電腦。 */
+  const VIEW_KEY = 'vow_admin_view_v1';
+  function canSwitchView() {
+    const r = state.realMe && state.realMe.role;
+    return r === 'sys' || r === 'super';
+  }
+  function applyView() {
+    if (!state.me) return;
+    if (!state.realMe || state.realMe.uid !== state.me.uid || !state.me.viewAs) state.realMe = state.me;
+    const real = state.realMe;
+    let u = '';
+    try { u = localStorage.getItem(VIEW_KEY) || ''; } catch { u = ''; }
+    if (u && canSwitchView() && unitsAll().concat(allLecturers().map((l) => l.unit)).includes(u)) {
+      state.me = { ...real, role: 'unit', units: { [u]: true }, viewAs: u };
+    } else {
+      state.me = real;
+    }
+  }
+  function switchView(u) {
+    try {
+      if (u) localStorage.setItem(VIEW_KEY, u);
+      else localStorage.removeItem(VIEW_KEY);
+    } catch { /* 只影響這次 */ }
+    state.me = state.realMe || state.me;
+    applyView();
+    state.drawer = null;
+    state.selected = {};
+    state.review.unit = '';
+    state.print.units = {};
+    state.lect.unit = 'ALL';
+    if (!canView(state.view)) state.view = 'home';
+    render();
+    showToast(u ? `已切換為單位負責人版面（${u}）` : '已切回系統管理版面');
+  }
+  /** 參數裡寫的負責人是自己的單位，排在前面 */
+  function myLeadUnits() {
+    const real = state.realMe || state.me;
+    const name = real && real.name;
+    return settings().units.filter((x) => x.active !== false && name && x.lead && x.lead.includes(name)).map((x) => x.name);
   }
   function inScope(unit) {
     if (!state.me) return false;
@@ -269,6 +312,9 @@
         <h1>管理端登入</h1>
         <p>請用 LINE 登入。登入後依你的角色顯示可管理的單位與功能。</p>
         <a class="v2-btn v2-btn-primary" style="height:52px;" data-action="gate-login" href="${esc(S.lineLoginUrl())}">${ic('line')} 使用 LINE 登入</a>
+        ${S.hasGoogleLogin() ? `
+        <button type="button" class="v2-btn v2-btn-line a3-gbtn" style="height:52px;" data-action="gate-google">${GOOGLE_G} 使用 Google 帳號登入</button>
+        <p class="v2-mute" style="font-size:13px;">這台電腦沒有 LINE？Google 帳號要先綁定：在有 LINE 的手機或電腦登入管理端，按左下角「綁定 Google 帳號」。收到邀請連結的新管理者，也可以直接用 Google 登入後接受邀請。</p>` : ''}
         ${renderLoginHelp()}
         ${sessionStorage.getItem(INVITE_KEY) ? '<p class="v2-mute">你收到的邀請會在登入後自動套用。</p>' : ''}`;
     } else if (g.kind === 'bootstrap') {
@@ -290,7 +336,9 @@
     } else if (g.kind === 'disabled') {
       body = '<h1>帳號已停用</h1><p>你的管理帳號已被停用，如有需要請洽系統管理員。</p>';
     } else {
-      body = `<h1>尚未授權</h1><p>你的 LINE 帳號（${esc(name || '')}）還不是管理帳號。請向系統管理員索取邀請連結。</p><p class="v2-mute" style="font-size:12px;">帳號識別碼：${esc(state.uid || '')}</p><button type="button" class="v2-btn v2-btn-line" data-action="gate-logout">改用其他 LINE 帳號</button>`;
+      body = S.isGoogleOnly()
+        ? `<h1>這個 Google 帳號還沒綁定</h1><p>Google 帳號（${esc(S.googleEmail())}）還不是管理帳號。</p><p>已經是管理者：請在有 LINE 的手機或電腦用 LINE 登入管理端，按左下角「綁定 Google 帳號」，選這個 Google 帳號。</p><p>新的管理者：請向系統管理員索取邀請連結，打開連結後再用 Google 登入。</p><p class="v2-mute" style="font-size:12px;">帳號識別碼：${esc(state.uid || '')}</p><button type="button" class="v2-btn v2-btn-line" data-action="gate-logout">登出，改用 LINE 或其他帳號</button>`
+        : `<h1>尚未授權</h1><p>你的 LINE 帳號（${esc(name || '')}）還不是管理帳號。請向系統管理員索取邀請連結。</p><p class="v2-mute" style="font-size:12px;">帳號識別碼：${esc(state.uid || '')}</p><button type="button" class="v2-btn v2-btn-line" data-action="gate-logout">改用其他 LINE 帳號</button>`;
     }
     return `<div class="v2 a3-gate"><div class="a3-gate-card"><div class="v2-logo" style="width:48px;height:48px;font-size:22px;">愿</div>${body}</div></div>`;
   }
@@ -298,6 +346,8 @@
   async function resolveGate() {
     if (state.mode !== 'firebase') {
       state.me = { ...DEMO_USERS[state.demoRole] || DEMO_USERS.sys };
+      state.realMe = null;
+      applyView();
       state.gate = null;
       return;
     }
@@ -306,6 +356,8 @@
     const inviteCode = sessionStorage.getItem(INVITE_KEY);
     if (mine && mine.status === 'active') {
       state.me = { uid: state.uid, ...mine, units: mine.units || {} };
+      state.realMe = null;
+      applyView();
       state.gate = null;
       S.set(`admins/${state.uid}/lastLogin`, Date.now());
       return;
@@ -372,10 +424,24 @@
           ${state.mode !== 'firebase' ? `
             <label for="demoRole">試用模式 · 切換角色</label>
             <select id="demoRole">${Object.keys(DEMO_USERS).map((k) => `<option value="${k}" ${state.demoRole === k ? 'selected' : ''}>${ROLES[k].label}（${DEMO_USERS[k].name}）</option>`).join('')}</select>` : ''}
+          ${canSwitchView() ? (() => {
+            const lead = myLeadUnits();
+            const rest = unitsAll().filter((u) => !lead.includes(u));
+            const opt = (u, tag) => `<option value="${esc(u)}" ${me.viewAs === u ? 'selected' : ''}>單位負責人：${esc(u)}${tag || ''}</option>`;
+            return `
+            <label for="viewAs">版面</label>
+            <select id="viewAs">
+              <option value="" ${me.viewAs ? '' : 'selected'}>${esc(ROLES[state.realMe.role].label)}（全部功能）</option>
+              ${lead.length ? `<optgroup label="您負責的單位">${lead.map((u) => opt(u)).join('')}</optgroup><optgroup label="其他單位">${rest.map((u) => opt(u)).join('')}</optgroup>` : rest.map((u) => opt(u)).join('')}
+            </select>`;
+          })() : ''}
           <div class="a3-me">
             <div class="a3-avatar">${esc((me.name || '?').slice(0, 1))}</div>
             <div style="min-width:0;"><div style="font-size:13px;font-weight:700;">${esc(me.name)}</div><div style="font-size:11px;color:#D8D3C6;">${esc(ROLES[me.role].label)} · ${esc(unitText || '未指派單位')}</div></div>
           </div>
+          ${state.mode === 'firebase' && S.hasGoogleLogin() ? (S.googleEmail()
+            ? `<div class="a3-google">Google：${esc(S.googleEmail())}${S.isGoogleOnly() ? '' : ' <button type="button" class="a3-linkbtn" data-action="google-unlink">解除</button>'}</div>`
+            : '<button type="button" class="a3-linkbtn" data-action="google-link" title="綁定後，在沒有 LINE 的電腦也能用 Google 登入">綁定 Google 帳號</button>') : ''}
           ${state.mode === 'firebase' ? '<button type="button" class="a3-linkbtn" data-action="gate-logout">登出</button>' : ''}
           <a href="./pwa.html" class="v2-side-link">開啟講師端</a>
         </div>
@@ -757,6 +823,14 @@
           <div class="v2-row"><span><strong>綁定碼</strong>　${esc(lec.bindCode || '—')}</span>${manage ? '<button type="button" class="v2-tbtn" data-action="d-recode">重發新碼</button>' : ''}</div>
           <div class="v2-row"><span><strong>LINE</strong>　${lec.lineUid ? '已綁定' : '尚未綁定'}</span>${lec.lineUid && manage ? '<button type="button" class="v2-tbtn" data-action="d-unbind">解除綁定</button>' : (!lec.lineUid ? '<button type="button" class="v2-tbtn" data-action="d-printbind">列印雙聯（含綁定碼）</button>' : '')}</div>
         </div>`}
+        <label class="v2-field">講師手機畫面
+          <select id="dUiMode" class="v2-input">
+            <option value="" ${!lec.uiMode ? 'selected' : ''}>讓講師第一次打開時自己選</option>
+            <option value="home" ${lec.uiMode === 'home' ? 'selected' : ''}>家常版：字大、一次只問一題</option>
+            <option value="general" ${lec.uiMode === 'general' ? 'selected' : ''}>一般版：一頁看到全部</option>
+          </select>
+          <span class="a3-hint">講師之後仍可自己換；以講師最後一次的選擇為準。</span>
+        </label>
         <label class="v2-field">聯絡電話（選填，僅管理端可見）<input id="dPhone" class="v2-input" value="${esc(lec.phone || '')}" inputmode="tel"></label>
         <label class="v2-field">備註<textarea id="dNote" class="v2-input" rows="2">${esc(lec.note || '')}</textarea></label>
         <div style="display:flex;gap:8px;">
@@ -1329,7 +1403,7 @@
     app.innerHTML = `
       <div class="v2 v2-adm a3">
         ${renderSidebar()}
-        <main class="v2-adm-main" id="main">${views[state.view]()}</main>
+        <main class="v2-adm-main" id="main">${state.me.viewAs ? `<div class="a3-viewas no-print" role="status"><span>目前是<strong>單位負責人版面</strong>（${esc(state.me.viewAs)}）：只看到這個單位，功能和單位負責人一樣。</span><button type="button" class="v2-tbtn" data-action="view-reset">切回${esc(ROLES[state.realMe.role].label)}版面</button></div>` : ''}${views[state.view]()}</main>
       </div>`;
     if (focusId) {
       const el = document.getElementById(focusId);
@@ -1388,6 +1462,12 @@
       return;
     }
     if (action === 'gate-reload') { global.location.reload(); return; }
+    if (action === 'gate-google') {
+      const r = await S.googleSignIn();
+      if (!r.ok) { showToast(r.msg); return; }
+      if (!r.redirect) global.location.reload();
+      return;
+    }
     if (action === 'gate-clear-invite') { sessionStorage.removeItem(INVITE_KEY); await resolveGate(); render(); return; }
     if (action === 'gate-logout') { await S.signOut(); global.location.href = global.location.pathname; return; }
     if (action === 'gate-bootstrap') {
@@ -1396,6 +1476,8 @@
       if (r.ok === false) { showToast('無法建立：已經有管理員，請向他索取邀請'); return; }
       await S.set('settings/bootstrapped', true);
       state.me = { uid: state.uid, name, role: 'sys', units: {}, status: 'active' };
+      state.realMe = null;
+      applyView();
       await audit('帳號', `成為第一位系統管理員`, '', name);
       global.location.reload();
       return;
@@ -1477,6 +1559,23 @@
       case 'open-lecturer': {
         if (state.view !== 'lecturers') { state.lect.tab = 'all'; state.drawer = { mode: 'edit', id: ds.id }; go('lecturers'); return; }
         state.drawer = { mode: 'edit', id: ds.id };
+        break;
+      }
+      case 'view-reset': switchView(''); return;
+      case 'google-link': {
+        const r = await S.linkGoogle();
+        if (!r.ok) { showToast(r.msg); return; }
+        await audit('帳號', `${state.me.name} 綁定 Google 帳號`, '', r.email);
+        showToast(`已綁定 ${r.email}，在電腦上也可以用 Google 登入`);
+        break;
+      }
+      case 'google-unlink': {
+        if (!global.confirm(`解除 Google 帳號（${S.googleEmail()}）？之後只能用 LINE 登入。`)) return;
+        const old = S.googleEmail();
+        const r = await S.unlinkGoogle();
+        if (!r.ok) { showToast(r.msg); return; }
+        await audit('帳號', `${state.me.name} 解除 Google 帳號`, old, '');
+        showToast('已解除');
         break;
       }
       case 'lect-tab': state.lect.tab = ds.tab; break;
@@ -1760,11 +1859,14 @@
     const mode = document.getElementById('dMode').value;
     const phone = document.getElementById('dPhone').value.trim();
     const note = document.getElementById('dNote').value.trim();
+    const uiMode = (document.getElementById('dUiMode') || {}).value || '';
+    const MODE_NAME = { '': '講師自己選', home: '家常版', general: '一般版' };
     if (!name) { showToast('請填姓名'); return; }
     if (d.mode === 'new') {
       if (allLecturers().some((l) => l.name === name && l.unit === unit)) { showToast(`${unit} 已有 ${name}`); return; }
       const vision = (document.getElementById('dVision') || {}).value || '';
       const lec = { id: `L_${Date.now().toString(36)}`, name, unit, role: 'lecturer', inputMode: mode, lineBound: false, bindCode: genCode('V'), coreVision: vision.trim(), phone, note, status: 'active', goals: [], createdAt: Date.now() };
+      if (uiMode) lec.uiMode = uiMode;
       if (await saveLec(lec, '講師資料', `新增講師 ${name}（${unit}）`, '', lec.bindCode)) {
         showToast(`已新增，綁定碼 ${lec.bindCode}`);
         state.drawer = { mode: 'edit', id: lec.id };
@@ -1779,9 +1881,12 @@
     if ((lec.inputMode || 'digital') !== mode) changes.push(['立愿方式', lec.inputMode === 'paper' ? '紙本組' : '電子自填', mode === 'paper' ? '紙本組' : '電子自填']);
     if ((lec.phone || '') !== phone) changes.push(['電話', lec.phone || '', phone]);
     if ((lec.note || '') !== note) changes.push(['備註', lec.note || '', note]);
+    if ((lec.uiMode || '') !== uiMode) changes.push(['手機畫面', MODE_NAME[lec.uiMode || ''] || '講師自己選', MODE_NAME[uiMode]]);
     if (!changes.length) { showToast('沒有變更'); return; }
     if (lec.unit !== unit && !global.confirm(`把 ${lec.name} 從 ${lec.unit} 轉到 ${unit}？`)) return;
     Object.assign(lec, { name, unit, inputMode: mode, phone, note });
+    if (uiMode) lec.uiMode = uiMode;
+    else delete lec.uiMode;
     const ok = await saveLec(lec);
     if (!ok) return;
     for (const [f, from, to] of changes) await audit(f === '單位' ? '轉單位' : '講師資料', `${name} 的${f}`, from, to);
@@ -1985,10 +2090,13 @@
       const t = e.target;
       const id = t.id;
       const v = t.value;
+      if (id === 'viewAs') { switchView(v); return; }
       if (id === 'demoRole') {
         state.demoRole = v;
         localStorage.setItem(DEMO_KEY, v);
         state.me = { ...DEMO_USERS[v] };
+        state.realMe = null;
+        applyView();
         state.selected = {}; state.drawer = null; state.settingsDraft = null; state.review.unit = '';
         state.print.units = {};
         render();
