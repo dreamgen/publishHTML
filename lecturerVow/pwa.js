@@ -815,7 +815,25 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
     const months = Array.from({ length: NOW_M }, (_, i) => i + 1).filter((x) => monthStatus(lec, x) !== 'none').length;
     const note = latestNote(lec);
     const canSpeak = 'speechSynthesis' in global;
-    return `${kTop()}${hello}
+    // 先讓講師看到自己寫的目標和要做到的事，點一項就只記那一項
+    const mine = `
+      <div class="vk-label">我今年的目標</div>
+      ${lec.coreVision ? `<div class="vk-vision"><small>我的愿景</small><b>${esc(lec.coreVision)}</b></div>` : ''}
+      ${(lec.goals || []).filter((g) => (g.krs || []).length).map((g) => `
+        <section class="vh-goal">
+          <h2>${esc(g.title)}</h2>
+          ${g.krs.map((kr) => {
+            const done = hasVal(kr, m);
+            return `
+            <button type="button" class="vh-item ${done ? 'done' : ''}" data-action="flow-one" data-month="${m}" ${dataAttrs(g.id, kr)}>
+              <span class="t"><b>${esc(kr.title)}</b><span>${done ? `${m} 月記好了：${esc(valueText(kr, m))}` : `${m} 月還沒記`}</span></span>
+              ${done
+                ? '<span class="ok"><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="16" fill="#4C5F44"/><path d="M10 17.5l5 5 9.5-10.5" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>修改</span>'
+                : '<span class="go">記錄</span>'}
+            </button>`;
+          }).join('')}
+        </section>`).join('')}`;
+    return `${kTop()}${hello}${mine}
       <section class="vk-main">
         ${left ? `
           <h2>${m} 月還有 ${left} 項沒記錄</h2>
@@ -971,9 +989,13 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
     return `${kTop(['go-home', '回去'])}
       <div class="vh-head"><h1 class="sm">需要幫忙嗎？</h1></div>
       <section class="vk-main vk-ask-lead">
-        <h2>有不清楚的地方</h2>
-        <p>請問 ${esc(lec.unit)} 的負責人${lead ? ` ${esc(lead)}` : ''}，或在 LINE 直接傳訊息問我們。</p>
+        <h2>不會用，可以問人</h2>
+        <ol class="vk-ask">
+          <li><b>問單位的負責人</b><span>${esc(lec.unit)}${lead ? ` ${esc(lead)}` : ''}</span></li>
+          <li><b>問 LINE 小幫手</b><span>在 LINE 傳「怎麼用」三個字給小幫手，它會告訴您可以怎麼做</span></li>
+        </ol>
       </section>
+      <div class="vk-label">想做下面這些事，直接按</div>
       <div class="vh-menu">
         ${has && NOW_M > 1 ? row('months', '補記以前的月份', `1 月到 ${NOW_M - 1} 月`) : ''}
         ${row('new', '新增目標', '一次回答一題，共 5 題')}
@@ -1692,7 +1714,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
         state.activeMonth = state.flow.m;
         go('done');
       } else if (action === 'flow-one') {
-        const m = (state.flow && state.flow.m) || state.activeMonth;
+        const m = Number(btn.dataset.month) || (state.flow && state.flow.m) || state.activeMonth;
         startFlow(m, { only: { goalId: btn.dataset.goal, krId: btn.dataset.kr } });
       } else if (action === 'flow-note') {
         const m = (state.flow && state.flow.m) || state.activeMonth;
