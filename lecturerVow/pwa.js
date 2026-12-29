@@ -971,9 +971,13 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
     return `${kTop(['go-home', '回去'])}
       <div class="vh-head"><h1 class="sm">需要幫忙嗎？</h1></div>
       <section class="vk-main vk-ask-lead">
-        <h2>有不清楚的地方</h2>
-        <p>請問 ${esc(lec.unit)} 的負責人${lead ? ` ${esc(lead)}` : ''}，或在 LINE 直接傳訊息問我們。</p>
+        <h2>不會用，可以問人</h2>
+        <ol class="vk-ask">
+          <li><b>問單位的負責人</b><span>${esc(lec.unit)}${lead ? ` ${esc(lead)}` : ''}</span></li>
+          <li><b>問 LINE 小幫手</b><span>在 LINE 傳「怎麼用」三個字給小幫手，它會告訴您可以怎麼做</span></li>
+        </ol>
       </section>
+      <div class="vk-label">想做下面這些事，直接按</div>
       <div class="vh-menu">
         ${has && NOW_M > 1 ? row('months', '補記以前的月份', `1 月到 ${NOW_M - 1} 月`) : ''}
         ${row('new', '新增目標', '一次回答一題，共 5 題')}

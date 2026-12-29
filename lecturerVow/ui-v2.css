@@ -778,6 +778,11 @@ body:has(.vh) .toast { left: 50% !important; right: auto !important; transform: 
 .vk-go svg { width: 26px; height: 26px; }
 .vk-ask-lead { background: var(--v-moss-soft); color: var(--v-ink); }
 .vh .vk-ask-lead p { color: var(--v-ink-2); }
+.vk-ask { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; counter-reset: ask; }
+.vk-ask li { counter-increment: ask; position: relative; padding: 12px 14px 12px 56px; min-height: 64px; background: #fff; border-radius: 14px; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
+.vk-ask li::before { content: counter(ask); position: absolute; left: 14px; top: 50%; transform: translateY(-50%); width: 30px; height: 30px; border-radius: 50%; background: var(--v-deep); color: #fff; font-size: 18px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.vk-ask b { font-size: 21px; line-height: 1.4; }
+.vk-ask span { font-size: 18px; line-height: 1.5; color: var(--v-ink-2); overflow-wrap: anywhere; }
 .vk-card { background: #fff; border: 2px solid var(--v-line-2); border-radius: 20px; padding: 18px; display: flex; flex-direction: column; gap: 8px; }
 .vk-card .v2-stars svg { width: 30px; height: 30px; }
 .vk-label { font-size: 17px; color: #5A5751; }
@@ -860,7 +865,7 @@ body:has(.vh) .toast { left: 50% !important; right: auto !important; transform: 
 .a3-gbtn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
 
 /* ================= 單位負責人簡易模式（sm）：大字、大按鈕；電腦三欄、手機一頁一件事 ================= */
-.sm { min-height: 100vh; background: var(--v-bg); color: var(--v-ink); font-size: 17px; }
+.v2.sm { min-height: 100vh; background: var(--v-bg); color: var(--v-ink); font-size: 17px; }
 .sm-head { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 16px; padding: 10px 24px; min-height: 72px; background: #FAF9F6; border-bottom: 1px solid var(--v-line); flex-wrap: wrap; }
 .sm-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .sm-brand b { display: block; font-size: 18px; font-family: var(--v-serif); }
