@@ -13,16 +13,28 @@
  * 選填（wrangler.toml [vars] 或 secret）：
  *   APP_URL                    講師 PWA 網址，預設 `${ALLOWED_ORIGIN}/publishHTML/lecturerVow/pwa.html`
  *   FIREBASE_DATABASE_URL      Realtime Database 網址，預設 lecturervow 專案
- *   VOW_ROOT                   資料根節點，預設 vow2026
+ *   LINE_MESSAGING_TOKEN_<團隊代號大寫>、LINE_MESSAGING_SECRET_<團隊代號大寫>
+ *                              其他團隊的官方帳號金鑰，例如 LINE_MESSAGING_TOKEN_TDMID；團隊清單與資料位置在 ../teams.js
  *   GEMINI_API_KEY、INTENT_MODE  對話意圖判斷，見 intent.js；沒設定就照原本的關鍵字規則
  *   LIFF_ID                    LIFF ID；設定後卡片按鈕改用 LIFF 開啟（自動登入）
  *
  * UI v2（2026-12）：Webhook 改回覆 Flex 卡片（星級卡／本月回報卡／歡迎卡／說明卡）＋ 快速回覆按鈕；
  * 管理端「提醒」改由 Worker 讀取講師資料後組成 Flex 提醒卡單人 Push。
  */
+import '../teams.js';
 import { handleProfile, parseIntent } from './profile-flow.js';
 import { handleChat, isStart, mergeGoals, RE_MENU, TYPES } from './chat-flow.js';
 import { judge, levelOf, MAX_LEN, modeOf } from './intent.js';
+
+/* ---------------- 團隊 ----------------
+ * 每個團隊有自己的資料位置和 LINE 官方帳號。進到各功能前先用 teamEnv 換成該團隊的設定，後面的程式不用再分團隊。 */
+const TEAMS = globalThis.VOW_TEAMS;
+const HOME = TEAMS[0];
+const teamOf = (id) => (id ? TEAMS.find((t) => t.id === id) || null : HOME);
+function teamEnv(env, team) {
+  const key = (name) => (team === HOME ? env[name] : env[`${name}_${team.id.toUpperCase()}`]); // 沒設定就是沒有，不能退回別團隊的金鑰
+  return { ...env, TEAM: team, VOW_ROOT: team.root, VOW_YEAR: team.year, STARS: null, LINE_MESSAGING_TOKEN: key('LINE_MESSAGING_TOKEN'), LINE_MESSAGING_SECRET: key('LINE_MESSAGING_SECRET') };
+}
 
 const DEFAULT_DB_URL = 'https://lecturervow-default-rtdb.asia-southeast1.firebasedatabase.app';
 const C = {
@@ -105,17 +117,12 @@ async function getGoogleAccessToken(env) {
 
 async function fetchLecturers(env) {
   if (!env.FIREBASE_CLIENT_EMAIL || !env.FIREBASE_PRIVATE_KEY) return null;
-  const token = await getGoogleAccessToken(env);
-  const db = (env.FIREBASE_DATABASE_URL || DEFAULT_DB_URL).replace(/\/$/, '');
-  const root = env.VOW_ROOT || 'vow2026';
-  const res = await fetch(`${db}/${root}/lecturers.json?access_token=${encodeURIComponent(token)}`);
-  if (!res.ok) throw new Error('db read failed');
-  const data = (await res.json()) || {};
+  const data = (await dbGet(env, 'lecturers')) || {};
   return Object.entries(data).map(([id, v]) => ({ id, ...(v || {}) }));
 }
 
 function dbBase(env) {
-  return `${(env.FIREBASE_DATABASE_URL || DEFAULT_DB_URL).replace(/\/$/, '')}/${env.VOW_ROOT || 'vow2026'}`;
+  return `${(env.FIREBASE_DATABASE_URL || DEFAULT_DB_URL).replace(/\/$/, '')}/${env.VOW_ROOT}`;
 }
 async function dbGet(env, path) {
   const token = await getGoogleAccessToken(env);
@@ -127,6 +134,16 @@ async function dbPut(env, path, value) {
   const token = await getGoogleAccessToken(env);
   const res = await fetch(`${dbBase(env)}/${path}.json?access_token=${encodeURIComponent(token)}`, { method: 'PUT', body: JSON.stringify(value) });
   return res.ok;
+}
+/** 建立整個資料區；已經有任何資料就不寫（if-match 空值），不會蓋掉現有團隊或年度 */
+async function dbCreateRoot(env, root, value) {
+  const token = await getGoogleAccessToken(env);
+  const url = `${dbBase({ ...env, VOW_ROOT: root })}.json?access_token=${encodeURIComponent(token)}`;
+  const cur = await fetch(`${url}&shallow=true`);
+  if (!cur.ok) return 'error';
+  if ((await cur.json()) !== null) return 'exists';
+  const res = await fetch(url, { method: 'PUT', headers: { 'if-match': 'null_etag' }, body: JSON.stringify(value) });
+  return res.ok ? 'ok' : res.status === 412 ? 'exists' : 'error';
 }
 /** 讀出目前值 → 修改 → 只在期間沒人改過時寫回（ETag），避免蓋掉網頁端同時存的內容 */
 async function dbTransact(env, path, change) {
@@ -146,8 +163,7 @@ async function loadSettings(env) {
   try {
     const st = (await dbGet(env, 'settings')) || {};
     const arr = Array.isArray(st.stars) ? st.stars : (st.stars ? Object.values(st.stars) : null);
-    if (arr && arr.length) STAR_TABLE = arr.map((r) => ({ from: Number(r.from) || 0, stars: Number(r.stars) || 0, badge: String(r.badge || '') })).sort((a, b) => a.from - b.from);
-    if (st.zeroBadge) ZERO_BADGE = st.zeroBadge;
+    if ((arr && arr.length) || st.zeroBadge) env.STARS = { zero: st.zeroBadge || '尚未啟動', table: (arr || []).map((r) => ({ from: Number(r.from) || 0, stars: Number(r.stars) || 0, badge: String(r.badge || '') })).sort((a, b) => a.from - b.from) };
     return st;
   } catch {
     return {};
@@ -223,57 +239,87 @@ function ruleTargetMonth(rule, st, now, year = now.y) {
   }
   return Number(rule.day) === now.day && now.y === year ? now.m : null; // 不是這個年度的月份就不提醒
 }
-async function runSchedules(env, force) {
-  if (!env.LINE_MESSAGING_TOKEN || !env.FIREBASE_CLIENT_EMAIL) return { skipped: true };
+/* Workers 免費方案每次執行最多 50 次對外連線，一次推完整批會有人收不到。
+ * 所以每 5 分鐘執行一次，每次最多推 PUSH_BATCH 位，沒推完的記在 reminderLogs 的 left，下次接著推。 */
+const PUSH_BATCH = 30;
+async function runAllSchedules(env) {
+  let budget = PUSH_BATCH;
+  for (const team of TEAMS) {
+    try {
+      budget -= await runSchedules(teamEnv(env, team), budget);
+    } catch { /* 一個團隊出錯，不影響其他團隊 */ }
+    if (budget <= 0) return;
+  }
+}
+/** 回傳這次推了幾位 */
+async function runSchedules(env, budget) {
+  if (!env.LINE_MESSAGING_TOKEN || !env.FIREBASE_CLIENT_EMAIL) return 0;
   const now = taipeiNow();
   const year = vowYear(env);
+  const rules = Object.entries((await dbGet(env, 'reminderRules')) || {}).filter(([, r]) => r && r.active && now.hour >= Number(r.hour || 19));
+  if (!rules.length) return 0;
   const st = await loadSettings(env);
-  const rules = (await dbGet(env, 'reminderRules')) || {};
-  const lecturers = (await fetchLecturers(env)) || [];
   const greeting = (st.line && st.line.greeting) || '{姓名} 講師吉祥';
   const body = (st.line && st.line.body) || '這個月還有 {未回報數} 項尚未回報，花一分鐘記錄一下吧。';
-  const results = [];
-  for (const [id, rule] of Object.entries(rules)) {
-    const m = force && force.ruleId === id ? (force.month || vowMonth(env)) : ruleTargetMonth(rule, st, now, year);
+  let lecturers = null;
+  let used = 0;
+  for (const [id, rule] of rules) {
+    if (used >= budget) break;
+    const m = ruleTargetMonth(rule, st, { ...now, hour: Number(rule.hour || 19) }, year);
     if (!m) continue;
-    const logKey = `auto_${id}_${now.ymd}`;
-    if (!force && (await dbGet(env, `reminderLogs/${logKey}`))) continue; // 今天已跑過
+    const logPath = `reminderLogs/auto_${id}_${now.ymd}`;
+    let log = await dbGet(env, logPath);
+    if (log ? !log.left : now.hour !== Number(rule.hour || 19)) continue; // 今天已推完；或時間已過又沒開始過
+    lecturers = lecturers || (await fetchLecturers(env)) || [];
     const kind = rule.kind === 'stars' ? 'stars' : 'reminder';
-    const targets = lecturers.filter((l) => l.lineUid && l.status !== 'disabled').filter((l) => {
-      if (rule.target === 'all') return true;
-      const s = reportStatus(l, m);
-      return rule.target === 'todo' ? s === 'todo' : (s === 'todo' || s === 'part');
-    });
+    if (!log) {
+      const ids = lecturers.filter((l) => l.lineUid && l.status !== 'disabled').filter((l) => {
+        if (rule.target === 'all') return true;
+        const s = reportStatus(l, m);
+        return rule.target === 'todo' ? s === 'todo' : (s === 'todo' || s === 'part');
+      }).map((l) => l.id);
+      log = { t: Date.now(), who: '自動排程', what: `${rule.name || id}（${m} 月）`, ok: 0, fail: 0, ids: ids.join(','), kind, ruleId: id, left: ids.join(',') };
+    }
+    const queue = log.left ? log.left.split(',') : [];
+    const batch = queue.slice(0, budget - used);
+    log.left = queue.slice(batch.length).join(',') || null;
+    // 先記下「這批已處理」再推：中途中斷時寧可少推，也不要重複打擾
+    if (!(await dbPut(env, logPath, log))) continue;
     const dl = deadlineOf(st, year, m);
-    let ok = 0;
-    let fail = 0;
-    for (const l of targets) {
+    for (const l of batch.map((x) => lecturers.find((y) => y.id === x)).filter(Boolean)) {
       const msgs = kind === 'stars'
         ? [starsCard(env, l)]
         : [{ type: 'text', text: fillTpl(`${greeting}\n${body}`, l, m, dl).slice(0, 1000) }, reportCard(env, l, m, true)];
       try {
         const r = await linePush(env, stripLine(l.lineUid), msgs);
-        if (r.ok) ok += 1; else fail += 1;
+        if (r.ok) log.ok += 1; else log.fail += 1;
       } catch {
-        fail += 1;
+        log.fail += 1;
       }
     }
-    await dbPut(env, `reminderLogs/${logKey}`, { t: Date.now(), who: '自動排程', what: `${rule.name || id}（${m} 月）`, ok, fail, ids: targets.map((l) => l.id).join(','), kind, ruleId: id });
-    results.push({ id, m, ok, fail });
+    used += batch.length;
+    if (batch.length) await dbPut(env, logPath, log);
   }
-  return { results };
+  return used;
 }
 
 function stripLine(uid) {
   return String(uid || '').replace(/^line:/, '');
 }
 
+/** 只抓這個帳號的講師資料，不下載整份名冊 */
+async function lecturersOf(env, uid) {
+  if (!env.FIREBASE_CLIENT_EMAIL || !env.FIREBASE_PRIVATE_KEY) throw new Error('no service account');
+  const token = await getGoogleAccessToken(env);
+  const q = `orderBy=${encodeURIComponent('"lineUid"')}&equalTo=${encodeURIComponent(JSON.stringify(uid))}`;
+  const res = await fetch(`${dbBase(env)}/lecturers.json?${q}&access_token=${encodeURIComponent(token)}`);
+  if (!res.ok) throw new Error('db read failed');
+  return res.json();
+}
 async function findLecturerByLineUser(env, userId) {
   try {
-    const list = await fetchLecturers(env);
-    if (!list) return { lec: null, ok: false };
-    const lec = list.find((l) => stripLine(l.lineUid) === userId) || null;
-    return { lec, ok: true };
+    const hit = Object.entries((await lecturersOf(env, `line:${userId}`)) || {})[0];
+    return { lec: hit ? { id: hit[0], ...hit[1] } : null, ok: true };
   } catch {
     return { lec: null, ok: false };
   }
@@ -333,17 +379,15 @@ function krProgress(kr) {
   const last = vals.pop();
   return last ? Math.min(100, Math.max(0, Math.round(last[1]))) : 0;
 }
-// 後台參數的星級門檻（排程或推播前由 loadSettings 更新）
-let STAR_TABLE = null;
-let ZERO_BADGE = '尚未啟動';
-function rateToStars(rate) {
-  if (STAR_TABLE && STAR_TABLE.length) {
-    if (rate <= 0) return { stars: 0, badge: ZERO_BADGE };
+/** cfg：後台參數的星級門檻 { zero, table }，由 loadSettings 放在 env.STARS；各團隊不同，所以不存成共用變數 */
+function rateToStars(rate, cfg) {
+  const zero = { stars: 0, badge: (cfg && cfg.zero) || '尚未啟動' };
+  if (rate <= 0) return zero;
+  if (cfg && cfg.table.length) {
     let hit = null;
-    STAR_TABLE.forEach((r) => { if (rate >= r.from) hit = r; });
-    return hit ? { stars: hit.stars, badge: hit.badge } : { stars: 0, badge: ZERO_BADGE };
+    cfg.table.forEach((r) => { if (rate >= r.from) hit = r; });
+    return hit ? { stars: hit.stars, badge: hit.badge } : zero;
   }
-  if (rate <= 0) return { stars: 0, badge: '尚未啟動' };
   if (rate < 20) return { stars: 1, badge: '發心起步' };
   if (rate < 40) return { stars: 2, badge: '持續精進' };
   if (rate < 60) return { stars: 3, badge: '穩步前行' };
@@ -352,27 +396,26 @@ function rateToStars(rate) {
   if (rate < 100) return { stars: 4.5, badge: '即將圓滿' };
   return { stars: 5, badge: '功德圓滿' };
 }
-function goalStats(g) {
+function goalStats(g, cfg) {
   const krs = g.krs || [];
-  if (!krs.length) return { rate: 0, ...rateToStars(0) };
+  if (!krs.length) return { rate: 0, ...rateToStars(0, cfg) };
   const rate = Math.min(100, Math.round(krs.reduce((a, k) => a + krProgress(k), 0) / krs.length));
-  return { rate, ...rateToStars(rate) };
+  return { rate, ...rateToStars(rate, cfg) };
 }
-function lecturerStats(lec) {
+function lecturerStats(lec, cfg) {
   const goals = lec.goals || [];
-  if (!goals.length) return { rate: 0, ...rateToStars(0) };
+  if (!goals.length) return { rate: 0, ...rateToStars(0, cfg) };
   const rate = Math.min(100, Math.round(goals.reduce((a, g) => a + goalStats(g).rate, 0) / goals.length));
-  return { rate, ...rateToStars(rate) };
+  return { rate, ...rateToStars(rate, cfg) };
 }
 function pendingKrs(lec, m) {
   const out = [];
   (lec.goals || []).forEach((g) => (g.krs || []).forEach((k) => { if (!hasVal(k, m)) out.push(k); }));
   return out;
 }
-/** 愿力表年度，取自資料根節點（vow2026 → 2026） */
+/** 愿力表年度 */
 function vowYear(env) {
-  const hit = /20\d\d/.exec(env.VOW_ROOT || 'vow2026');
-  return hit ? Number(hit[0]) : taipeiNow().y;
+  return env.VOW_YEAR;
 }
 /** 目前的回報月份，與網頁一致：跨年後停在 12 月，新年度提早啟用時停在 1 月 */
 function vowMonth(env) {
@@ -385,11 +428,11 @@ function vowMonth(env) {
 /** 設定 LIFF_ID 時一律給 LIFF 網址：在 LINE 裡點開就自動登入 */
 function appUrl(env, tab, bind) {
   if (env.LIFF_ID) {
-    const q = new URLSearchParams({ ...(tab ? { tab } : {}), ...(bind ? { bind } : {}) }).toString();
-    return `https://liff.line.me/${env.LIFF_ID}${q ? `?${q}` : ''}`;
+    const q = new URLSearchParams({ ...(tab ? { tab } : {}), ...(bind ? { bind } : {}), team: env.TEAM.id }).toString();
+    return `https://liff.line.me/${env.LIFF_ID}?${q}`;
   }
   const base = env.APP_URL || `${env.ALLOWED_ORIGIN}/publishHTML/lecturerVow/pwa.html`;
-  return tab ? `${base}${base.includes('?') ? '&' : '?'}tab=${tab}` : base;
+  return `${base}${base.includes('?') ? '&' : '?'}${tab ? `tab=${tab}&` : ''}team=${env.TEAM.id}`;
 }
 const T = (text, o = {}) => ({ type: 'text', text: String(text), wrap: true, ...o });
 const uriBtn = (label, uri, style = 'primary') => ({ type: 'button', style, color: style === 'primary' ? C.deep : undefined, height: 'md', action: { type: 'uri', label, uri } });
@@ -416,7 +459,7 @@ function flex(altText, contents) {
 }
 
 function starsCard(env, lec) {
-  const st = lecturerStats(lec);
+  const st = lecturerStats(lec, env.STARS);
   const m = vowMonth(env);
   const goals = (lec.goals || []).slice(0, 6);
   return flex(`${lec.name} 講師：年度達成率 ${st.rate}%，★ ${st.stars.toFixed(1)} 星`, {
@@ -504,6 +547,7 @@ function unboundCard(env) {
     body: {
       type: 'box', layout: 'vertical', paddingAll: '18px', spacing: 'sm',
       contents: [
+        ...(TEAMS.length > 1 ? [T(env.TEAM.name, { size: 'xs', color: C.mute })] : []),
         T('歡迎使用講師愿力表', { size: 'lg', weight: 'bold', color: C.ink }),
         T('還找不到您的愿力表。請用下面的按鈕以 LINE 登入；在法會填過紙本的講師，登入後輸入綁定碼即可接續使用，也可以直接把綁定碼傳給我。', { size: 'sm', color: C.ink2, margin: 'md' }),
         ...(modeOf(env) === 'on' ? [T(`綁定好以後，想做什麼直接打字跟我說就可以，例如「${EXAMPLES.add}」。`, { size: 'sm', color: C.ink2, margin: 'md' })] : []),
@@ -626,6 +670,7 @@ async function buildReply(env, userId, rawText) {
     return [unboundCard(env)];
   }
   if (want === 'report') return [reportCard(env, lec, vowMonth(env), false)];
+  await loadSettings(env); // 星級門檻各團隊不同
   return [starsCard(env, lec)];
 }
 
@@ -636,11 +681,7 @@ async function buildReply(env, userId, rawText) {
 async function pendingResult(env, ev) {
   if (!ev.source || ev.source.type !== 'user' || !ev.source.userId || !env.FIREBASE_CLIENT_EMAIL) return null;
   try {
-    const token = await getGoogleAccessToken(env);
-    const q = `orderBy=${encodeURIComponent('"lineUid"')}&equalTo=${encodeURIComponent(`"line:${ev.source.userId}"`)}`;
-    const res = await fetch(`${dbBase(env)}/lecturers.json?${q}&access_token=${encodeURIComponent(token)}`);
-    if (!res.ok) return null;
-    const hit = Object.entries((await res.json()) || {}).find(([, l]) => l && l.profileResult);
+    const hit = Object.entries((await lecturersOf(env, `line:${ev.source.userId}`)) || {}).find(([, l]) => l && l.profileResult);
     return hit ? { path: `lecturers/${hit[0]}/profileResult`, result: hit[1].profileResult } : null;
   } catch {
     return null; // 查不到就照常回答，下次再回報
@@ -762,6 +803,60 @@ async function smartReply(env, ev) {
   return buildReply(env, ev.source.userId, cmd[1]);
 }
 
+/* ---------------- 綁定碼、團隊與年度 ---------------- */
+/** 講師端讀不到別人的資料，所以由這裡比對綁定碼，只回傳姓名、單位、是否已被綁定 */
+async function bindLookup(env, raw) {
+  const code = normCode(raw);
+  if (!code) return { found: null };
+  const lec = (await fetchLecturers(env)).find((l) => normCode(l.bindCode) === code);
+  return { found: lec ? { id: lec.id, name: lec.name || '', unit: lec.unit || '', lineUid: Boolean(lec.lineUid) } : null };
+}
+/** 這個帳號送出、還沒審核的綁定申請 */
+async function bindStatus(env, uid) {
+  const all = (await dbGet(env, 'bindRequests')) || {};
+  for (const id of Object.keys(all).filter((k) => all[k] && all[k][uid])) {
+    const lec = await dbGet(env, `lecturers/${id}`);
+    if (lec && !lec.lineUid) return { pending: { id, name: lec.name || '', unit: lec.unit || '' } };
+  }
+  return { pending: null };
+}
+async function isSys(env, uid) {
+  const a = await dbGet(env, `admins/${encodeURIComponent(uid)}`);
+  return Boolean(a && a.role === 'sys' && a.status === 'active');
+}
+/** 建立新團隊的資料區；只有原本團隊的系統管理員可以做，建立的人先當第一位系統管理員 */
+async function createTeam(env, uid, body) {
+  if (env.TEAM === HOME) return { error: '這個團隊不能從這裡建立', status: 400 };
+  if (!(await isSys({ ...env, VOW_ROOT: HOME.root }, uid))) return { error: `只有${HOME.name}的系統管理員可以建立新團隊`, status: 403 };
+  const units = (Array.isArray(body.units) ? body.units : []).map((u) => String(u).trim()).filter(Boolean);
+  if (!units.length || units.length > 60 || new Set(units).size !== units.length) return { error: '請填單位，每行一個，不能重複', status: 400 };
+  if (units.some((u) => u.length > 30 || /[.#$/[\]]/.test(u))) return { error: '單位名稱最多 30 字，不能有 . # $ / [ ]', status: 400 };
+  const name = String(body.name || '').trim().slice(0, 30) || '系統管理員';
+  const title = String(body.title || '').trim().slice(0, 40);
+  const r = await dbCreateRoot(env, env.VOW_ROOT, {
+    settings: { bootstrapped: true, units: units.map((u) => ({ name: u, lead: '', active: true })), ...(title ? { print: { title } } : {}) },
+    admins: { [uid]: { name, role: 'sys', status: 'active', createdAt: Date.now() } },
+    // 先關著，由該團隊自己決定要不要開
+    reminderRules: {
+      r1: { name: '每月提醒未回報', day: 25, hour: 19, target: 'pending', kind: 'reminder', active: false },
+      r2: { name: '截止前一天提醒', day: 'deadline-1', hour: 19, target: 'pending', kind: 'reminder', active: false },
+    },
+    audit: { a0: { t: Date.now(), uid, who: name, type: '帳號', what: `建立團隊「${env.TEAM.name}」`, from: '', to: '' } },
+  });
+  return r === 'ok' ? { ok: true } : r === 'exists' ? { error: '這個團隊已經建立過了', status: 409 } : { error: '寫入失敗，請稍後再試', status: 502 };
+}
+/** 年度結轉：資料庫規則不允許網頁直接建立新的資料位置，所以由這裡寫入 */
+async function rollover(env, uid, body) {
+  if (!(await isSys(env, uid))) return { error: '只有系統管理員可以做年度結轉', status: 403 };
+  const d = body.data;
+  if (!d || !d.settings || !d.lecturers || !d.admins || !d.admins[uid]) return { error: '結轉資料不完整，請重新整理後再試', status: 400 };
+  const next = env.TEAM.root.replace(/20\d\d$/, String(env.TEAM.year + 1));
+  if (next === env.TEAM.root) return { error: 'teams.js 的 root 沒有以年度結尾', status: 400 };
+  const pick = Object.fromEntries(['settings', 'admins', 'lecturers', 'reminderRules', 'unitMeta', 'bindRequests'].filter((k) => d[k]).map((k) => [k, d[k]]));
+  const r = await dbCreateRoot(env, next, pick);
+  return r === 'ok' ? { ok: true, root: next } : r === 'exists' ? { error: `「${next}」已經建立過了，沒有覆蓋`, status: 409 } : { error: '寫入失敗，請稍後再試', status: 502 };
+}
+
 async function lineReply(env, replyToken, messages) {
   const msgs = messages.slice(0, 5);
   // 問答填寫中的題目自帶「上一題／取消」，不要換成一般選單
@@ -775,10 +870,11 @@ async function lineReply(env, replyToken, messages) {
 
 export default {
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(runSchedules(env).catch(() => {}));
+    ctx.waitUntil(runAllSchedules(env));
   },
 
-  async fetch(request, env) {
+  async fetch(request, baseEnv) {
+    let env = teamEnv(baseEnv, HOME);
     const url = new URL(request.url);
     const origin = request.headers.get('Origin') || '';
     const cors = {
@@ -797,7 +893,13 @@ export default {
     if (request.method !== 'POST') return json({ error: 'POST only' }, 405);
 
     // 1. LINE Official Account Webhook (由 LINE 平台呼叫，不檢查瀏覽器 Origin)
-    if (url.pathname === '/line/webhook') {
+    //    原本的團隊用 /line/webhook，其他團隊用 /line/webhook/<團隊代號>
+    const hook = /^\/line\/webhook(?:\/([a-z0-9]+))?$/.exec(url.pathname);
+    if (hook) {
+      const team = teamOf(hook[1]);
+      if (!team) return json({ error: 'unknown team' }, 404);
+      env = teamEnv(baseEnv, team);
+      if (team !== HOME && !(env.LINE_MESSAGING_TOKEN && env.LINE_MESSAGING_SECRET)) return json({ error: 'team not configured' }, 503);
       try {
         const raw = await request.text();
         const okSig = await verifyLineSignature(env, raw, request.headers.get('x-line-signature'));
@@ -874,7 +976,9 @@ export default {
     //    { toLineUserId, messageText } → 純文字（舊版相容）
     if (url.pathname === '/line/push') {
       try {
-        const { toLineUserId, messageText, kind, lecturerId, month } = await request.json();
+        const { team: teamId, toLineUserId, messageText, kind, lecturerId, month } = await request.json();
+        if (!teamOf(teamId)) return json({ error: '找不到這個團隊' }, 400);
+        env = teamEnv(baseEnv, teamOf(teamId));
         const to = stripLine(toLineUserId);
         if (!to) return json({ error: 'missing parameters' }, 400);
         if (!env.LINE_MESSAGING_TOKEN) return json({ error: 'LINE_MESSAGING_TOKEN not configured' }, 501);
@@ -921,9 +1025,27 @@ export default {
       }
     }
 
+    // 4. 綁定碼查詢、建立團隊、年度結轉（都要登入）
+    if (['/bind/lookup', '/bind/status', '/team/create', '/team/rollover'].includes(url.pathname)) {
+      try {
+        const body = await request.json();
+        const team = teamOf(body.team);
+        if (!team) return json({ error: '找不到這個團隊' }, 400);
+        env = teamEnv(baseEnv, team);
+        const uid = await verifyFirebaseIdToken(env, (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, ''));
+        if (!uid) return json({ error: '請先登入' }, 401);
+        if (url.pathname === '/bind/lookup') return json(await bindLookup(env, body.code));
+        if (url.pathname === '/bind/status') return json(await bindStatus(env, uid));
+        const r = await (url.pathname === '/team/create' ? createTeam(env, uid, body) : rollover(env, uid, body));
+        return json(r.error ? { error: r.error } : r, r.status || 200);
+      } catch {
+        return json({ error: '後端發生錯誤，請稍後再試' }, 500);
+      }
+    }
+
     return json({ error: 'not found' }, 404);
   },
 };
 
 // 供本機測試使用（Cloudflare 不會呼叫）
-export const __test = { ruleTargetMonth, deadlineOf, reportStatus, fillTpl, rateToStars, setStarTable: (t, z) => { STAR_TABLE = t; ZERO_BADGE = z || ZERO_BADGE; }, starsCard, reportCard, welcomeCard, unboundCard, helpCard, printCard, buildReply, krProgress, lecturerStats };
+export const __test = { ruleTargetMonth, deadlineOf, reportStatus, fillTpl, rateToStars, teamEnv, runAllSchedules, starsCard, reportCard, welcomeCard, unboundCard, helpCard, printCard, buildReply, krProgress, lecturerStats };

@@ -9,7 +9,7 @@
         ".read": "(auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active')",
         "$uid": {
           ".read": "auth != null && auth.uid === $uid",
-          ".write": "((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && root.child($root).child('admins').child(auth.uid).child('role').val() === 'sys') || (auth != null && auth.uid === $uid && !data.exists() && ((!root.child($root).child('admins').exists() && newData.child('role').val() === 'sys' && newData.child('status').val() === 'active') || (newData.child('status').val() === 'pending' && root.child($root).child('invites').child(newData.child('inviteCode').val()).child('usedBy').val() === auth.uid && root.child($root).child('invites').child(newData.child('inviteCode').val()).child('role').val() === newData.child('role').val())))",
+          ".write": "((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && root.child($root).child('admins').child(auth.uid).child('role').val() === 'sys') || (auth != null && auth.uid === $uid && !data.exists() && (newData.child('status').val() === 'pending' && root.child($root).child('invites').child(newData.child('inviteCode').val()).child('usedBy').val() === auth.uid && root.child($root).child('invites').child(newData.child('inviteCode').val()).child('role').val() === newData.child('role').val()))",
           "lastLogin": {
             ".write": "auth != null && auth.uid === $uid && data.parent().exists()"
           }
@@ -26,31 +26,33 @@
         }
       },
       "lecturers": {
-        ".read": "auth != null",
+        ".read": "(auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') || (auth != null && query.orderByChild == 'lineUid' && query.equalTo == auth.uid)",
         ".indexOn": [
           "lineUid",
           "bindCode"
         ],
         "$lecturerId": {
-          ".write": "(((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && (root.child($root).child('admins').child(auth.uid).child('role').val() === 'sys' || root.child($root).child('admins').child(auth.uid).child('role').val() === 'super')) || ((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && (root.child($root).child('admins').child(auth.uid).child('role').val() === 'unit' || root.child($root).child('admins').child(auth.uid).child('role').val() === 'paper') && ((data.exists() && root.child($root).child('admins').child(auth.uid).child('units').child(data.child('unit').val()).val() === true) || (!data.exists() && root.child($root).child('admins').child(auth.uid).child('units').child(newData.child('unit').val()).val() === true)))) || (auth != null && ((data.exists() && data.child('lineUid').val() === auth.uid && newData.child('lineUid').val() === auth.uid && newData.child('unit').val() === data.child('unit').val()) || (!data.exists() && newData.child('lineUid').val() === auth.uid)))"
+          ".write": "(((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && (root.child($root).child('admins').child(auth.uid).child('role').val() === 'sys' || root.child($root).child('admins').child(auth.uid).child('role').val() === 'super')) || ((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && (root.child($root).child('admins').child(auth.uid).child('role').val() === 'unit' || root.child($root).child('admins').child(auth.uid).child('role').val() === 'paper') && ((data.exists() && root.child($root).child('admins').child(auth.uid).child('units').child(data.child('unit').val()).val() === true) || (!data.exists() && root.child($root).child('admins').child(auth.uid).child('units').child(newData.child('unit').val()).val() === true)))) || (auth != null && ((data.exists() && data.child('lineUid').val() === auth.uid && newData.child('lineUid').val() === auth.uid && newData.child('unit').val() === data.child('unit').val()) || (!data.exists() && root.child($root).child('admins').exists() && newData.child('lineUid').val() === auth.uid)))"
         }
       },
       "bindRequests": {
-        ".read": "auth != null",
+        ".read": "(auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active')",
         "$lecturerId": {
           ".write": "((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && (root.child($root).child('admins').child(auth.uid).child('role').val() === 'sys' || root.child($root).child('admins').child(auth.uid).child('role').val() === 'super')) || ((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && root.child($root).child('admins').child(auth.uid).child('role').val() === 'unit' && root.child($root).child('admins').child(auth.uid).child('units').child(root.child($root).child('lecturers').child($lecturerId).child('unit').val()).val() === true)",
           "$uid": {
+            ".read": "auth != null && auth.uid === $uid",
             ".write": "auth != null && auth.uid === $uid && root.child($root).child('lecturers').child($lecturerId).exists() && !root.child($root).child('lecturers').child($lecturerId).child('lineUid').exists()"
           }
         }
       },
       "reviews": {
-        ".read": "auth != null",
+        ".read": "(auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active')",
         "$unit": {
           "$month": {
             ".write": "(((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && (root.child($root).child('admins').child(auth.uid).child('role').val() === 'sys' || root.child($root).child('admins').child(auth.uid).child('role').val() === 'super')) || ((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && root.child($root).child('admins').child(auth.uid).child('role').val() === 'unit' && root.child($root).child('admins').child(auth.uid).child('units').child($unit).val() === true))",
             "notes": {
               "$lecId": {
+                ".read": "auth != null && root.child($root).child('lecturers').child($lecId).child('lineUid').val() === auth.uid",
                 ".write": "((((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && (root.child($root).child('admins').child(auth.uid).child('role').val() === 'sys' || root.child($root).child('admins').child(auth.uid).child('role').val() === 'super')) || ((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && root.child($root).child('admins').child(auth.uid).child('role').val() === 'unit' && root.child($root).child('admins').child(auth.uid).child('units').child($unit).val() === true)) || ((auth != null && root.child($root).child('admins').child(auth.uid).child('status').val() === 'active') && root.child($root).child('admins').child(auth.uid).child('role').val() === 'viewer' && root.child($root).child('admins').child(auth.uid).child('units').child($unit).val() === true))"
               }
             }

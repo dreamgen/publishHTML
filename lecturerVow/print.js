@@ -161,7 +161,7 @@
         <div class="vp-foot vp-foot-3">
           <div class="vp-box">
             <strong>平時回報</strong>
-            <div>加入 LINE 官方帳號「講師愿力表」，輸入綁定碼 <b>${code}</b>，每月即可自行更新進度與心得。</div>
+            <div>加入 LINE 官方帳號「${esc(global.VowTeam.current.oaName)}」，輸入綁定碼 <b>${code}</b>，每月即可自行更新進度與心得。</div>
           </div>
           <div class="vp-box"><strong>點傳師／單位負責人勉勵</strong>${noteHtml(lec, blank)}</div>
           <div class="vp-box vp-sign">
@@ -177,7 +177,8 @@
     const id = (global.VOW_CONFIG || {}).liffId;
     if (blank || !id || !global.qrcode) return '';
     const qr = global.qrcode(0, 'M');
-    qr.addData(`https://liff.line.me/${id}${!lec.lineUid && lec.bindCode ? `?bind=${encodeURIComponent(lec.bindCode)}` : ''}`);
+    const q = { ...(!lec.lineUid && lec.bindCode ? { bind: lec.bindCode } : {}), team: global.VowTeam.current.id };
+    qr.addData(`https://liff.line.me/${id}?${new URLSearchParams(q)}`);
     qr.make();
     return `<div class="vp-qr">${qr.createSvgTag({ cellSize: 2, margin: 4, scalable: true })}</div>`;
   }
@@ -208,7 +209,7 @@
            <div class="vp-box vp-sign"><strong>立愿講師親筆簽名</strong><div class="vp-sign-row"><span class="vp-sign-line"></span><span>${YEAR} 年 ＿ 月 ＿ 日</span></div></div>
          </div>`
       : `<div class="vp-foot vp-box vp-keep">
-           <div><strong>講師留存聯</strong>　貼在書桌或經書夾，隨時對照進度。<br>平時回報：${qr ? `手機掃右上角 QR Code，${lec.lineUid ? '打開愿力表' : '確認姓名後送出綁定'}。` : '加入 LINE 官方帳號「講師愿力表」，輸入綁定碼即可。'}</div>
+           <div><strong>講師留存聯</strong>　貼在書桌或經書夾，隨時對照進度。<br>平時回報：${qr ? `手機掃右上角 QR Code，${lec.lineUid ? '打開愿力表' : '確認姓名後送出綁定'}。` : '加入 LINE 官方帳號「${esc(global.VowTeam.current.oaName)}」，輸入綁定碼即可。'}</div>
            <div class="vp-code"><small>綁定碼</small><b>${code}</b></div>
          </div>`;
     return `

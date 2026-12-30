@@ -1024,3 +1024,15 @@ body:has(.vh) .toast { left: 50% !important; right: auto !important; transform: 
   .sm-zoom button { width: 40px; height: 42px; }
   .sm-brand span { font-size: 13px; }
 }
+
+/* 團隊（v29）：參與兩個以上團隊的人才會看到 */
+.v2-teambtn { height: auto; min-height: 72px; padding: 14px 18px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; text-align: left; white-space: normal; }
+.v2-teambtn b { font-size: 19px; }
+.v2-teambtn span { font-size: 14px; font-weight: 400; color: #3D3B37; }
+.v2-teambar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; max-width: 640px; width: 100%; margin: 0 auto; padding: 10px 20px 0; box-sizing: border-box; font-size: 15px; }
+.v2-teambar button { min-height: 44px; padding: 0 14px; border: 1px solid #5F6F58; border-radius: 10px; background: #fff; color: #2F3A2B; font: inherit; font-weight: 700; cursor: pointer; }
+.a3-teamsel { padding: 0 16px 12px; }
+.a3-teamsel label { display: block; font-size: 12px; color: #D8D3C6; margin-bottom: 4px; }
+.a3-teamsel select { width: 100%; min-height: 40px; border-radius: 8px; padding: 0 8px; font: inherit; }
+.sm-tools .a3-teamsel { padding: 0; }
+.sm-tools .a3-teamsel label { display: none; }

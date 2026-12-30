@@ -3,9 +3,10 @@ main = "worker.js"
 compatibility_date = "2026-01-01"
 workers_dev = true
 
-# 自動提醒排程：每小時整點檢查一次（依 reminderRules 的日期／時間，以台北時間判斷）
+# 自動提醒排程：每 5 分鐘檢查一次（依 reminderRules 的日期／時間，以台北時間判斷）
+# 每次最多推 30 位，人多時分批接著推，才不會超過免費方案每次執行 50 次對外連線的上限
 [triggers]
-crons = ["0 * * * *"]
+crons = ["*/5 * * * *"]
 
 [vars]
 # Firebase 網頁 API Key（公開值，與 config.js 相同），用來驗證管理端送來的登入憑證

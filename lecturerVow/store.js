@@ -1,6 +1,6 @@
 /* 講師愿力表系統 — 資料持久層（localStorage 試用模式 + Firebase Realtime Database + LINE Login / Push）
  *
- * 節點（皆在 VOW_CONFIG.root 之下，例如 vow2026/）：
+ * 節點（皆在團隊的資料位置之下，例如 vow2026/；見 teams.js）：
  *   lecturers/{id}            講師與目標、月度進度
  *   settings                  後台參數（單位、星級門檻、期程、文案…）
  *   admins/{uid}              管理帳號 { name, lineName, role, units:{單位:true}, status }
@@ -15,8 +15,9 @@
 (function (global) {
   'use strict';
 
-  const STORAGE_KEY = 'lecturer_vow_pwa_v1';
-  const NODES_KEY = 'lecturer_vow_nodes_v1';
+  const TEAM = global.VowTeam;
+  const STORAGE_KEY = TEAM.key('lecturer_vow_pwa_v1');
+  const NODES_KEY = TEAM.key('lecturer_vow_nodes_v1');
   const NAME_KEY = 'lecturer_vow_line_name';
   const LOGIN_TRY_KEY = 'lecturer_vow_line_login_try';
   const LOGIN_TRY_TTL = 30 * 60 * 1000;
@@ -26,6 +27,13 @@
 
   let lecturers = [];
   let lecturersLoaded = false;
+  let settingsLoaded = false;
+  let readAll = false; // 管理端讀整份名冊；講師端只讀自己的
+  let myBind = null; // 自己送出、待審核的綁定申請 { lec: {id, name, unit}, req }
+  let bindChecked = false;
+  let offBind = null;
+  let notesKey = '';
+  let offNotes = [];
   let flushLecturers = null; // 有尚未套用的雲端名單時，立即套用
   let nodes = {};
   let fbApp = null;
@@ -121,12 +129,13 @@
 
   /**
    * @param {Function} onChange 資料變更時呼叫
-   * @param {{nodes?: string[]}} opts 要即時同步的節點（管理端全部；講師端只要部分）
+   * @param {{nodes?: string[], all?: boolean}} opts nodes：要即時同步的節點；all：讀整份名冊（管理端）
    */
   async function initCloudIfConfigured(onChange, opts) {
     onDataChangeCb = onChange;
     loadLocal();
-    const wanted = (opts && opts.nodes) || ['settings', 'reviews', 'bindRequests'];
+    const wanted = (opts && opts.nodes) || ['settings'];
+    readAll = Boolean(opts && opts.all);
     if (!cfg.firebase || !cfg.firebase.apiKey) {
       mode = 'local';
       return { mode, uid: null };
@@ -218,6 +227,7 @@
         if (!currentLineName && user.displayName && (user.providerData || []).some((x) => x.providerId === 'google.com')) currentLineName = user.displayName;
         lineLoginError = '';
         clearLoginTry();
+        if (!readAll) { nodes.reviews = {}; nodes.bindRequests = {}; } // 舊版在手機留過別人的資料，清掉
         subscribeCloudLecturers();
         wanted.filter((n) => n !== 'settings').forEach(subscribeNode);
       }
@@ -254,11 +264,14 @@
       const val = latest.val();
       lecturersLoaded = true;
       lecturers = val && typeof val === 'object' ? Object.values(val).map(normalizeLecturer) : [];
+      if (!readAll) syncMine();
       saveLocal();
       notify();
       lastAt = Date.now();
     };
-    fbDb.ref(`${rootPath}/lecturers`).on('value', (snap) => {
+    // 規則只讓講師用「lineUid 等於自己」查詢，讀不到別人的
+    const all = fbDb.ref(`${rootPath}/lecturers`);
+    (readAll ? all : all.orderByChild('lineUid').equalTo(currentUid)).on('value', (snap) => {
       latest = snap;
       if (timer) return;
       const wait = Math.min(LECTURERS_THROTTLE_MS, Math.max(0, lastAt + LECTURERS_THROTTLE_MS - Date.now()));
@@ -268,6 +281,83 @@
         flushLecturers = apply;
       }
     }, () => {});
+  }
+
+  /** 講師端：找到自己的愿力表後，只訂閱給自己的勉勵；還沒有愿力表時，查有沒有待審核的綁定 */
+  function syncMine() {
+    const lec = lecturers.find((l) => l.lineUid === currentUid);
+    const key = lec ? `${lec.unit}/${lec.id}` : '';
+    if (key !== notesKey) {
+      notesKey = key;
+      offNotes.forEach((f) => f());
+      offNotes = [];
+      nodes.reviews = {};
+      for (let m = 1; lec && m <= 12; m++) {
+        const parts = ['reviews', lec.unit, String(m), 'notes', lec.id];
+        const ref = fbDb.ref(`${rootPath}/${parts.join('/')}`);
+        ref.on('value', (snap) => { setIn(nodes, parts, snap.val()); saveLocal(); notify(); }, () => {});
+        offNotes.push(() => ref.off());
+      }
+    }
+    if (lec) { myBind = null; return; }
+    if (bindChecked) return;
+    bindChecked = true;
+    callWorker('/bind/status', {}).then((r) => { if (r.ok && r.data.pending && !myBind) watchBind(r.data.pending); });
+  }
+  function watchBind(lec) {
+    if (offBind) offBind();
+    const ref = fbDb.ref(`${rootPath}/bindRequests/${lec.id}/${currentUid}`);
+    ref.on('value', (snap) => { myBind = snap.val() ? { lec, req: snap.val() } : null; notify(); }, () => {});
+    offBind = () => ref.off();
+  }
+  function getMyBind() {
+    return myBind;
+  }
+  async function submitBind(lec) {
+    const r = await set(`bindRequests/${lec.id}/${currentUid}`, { name: currentLineName || '', at: Date.now() });
+    if (r.ok) watchBind(lec);
+    return r;
+  }
+  async function cancelBind() {
+    if (!myBind) return { ok: true };
+    const r = await set(`bindRequests/${myBind.lec.id}/${currentUid}`, null);
+    if (r.ok) myBind = null;
+    return r;
+  }
+  /** 用綁定碼找講師，只拿得到姓名和單位。回傳 { found } 或 { error: true } */
+  async function lookupBind(code) {
+    if (!(fbAuth && fbAuth.currentUser)) return { found: global.VowEngine.findByBindCode(lecturers, code) };
+    const r = await callWorker('/bind/lookup', { code });
+    return r.ok ? { found: r.data.found || null } : { error: true };
+  }
+
+  /** 呼叫後端，附上登入憑證與目前團隊 */
+  async function callWorker(path, body) {
+    if (!cfg.lineWorkerUrl) return { ok: false, msg: '還沒設定後端網址' };
+    try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (fbAuth && fbAuth.currentUser) headers.Authorization = `Bearer ${await fbAuth.currentUser.getIdToken()}`;
+      const res = await fetch(`${cfg.lineWorkerUrl.replace(/\/$/, '')}${path}`, { method: 'POST', headers, body: JSON.stringify({ team: TEAM.current.id, ...body }) });
+      const data = await res.json().catch(() => ({}));
+      return { ok: res.ok, data, msg: data.error || '' };
+    } catch {
+      return { ok: false, msg: '連線不穩，請再試一次' };
+    }
+  }
+
+  /** 這個帳號在哪些團隊有資料：kind 為 lecturers（愿力表）或 admins（管理帳號） */
+  async function myTeams(kind) {
+    if (!fbDb || !currentUid) return [];
+    const hits = await Promise.all(TEAM.list.map(async (t) => {
+      try {
+        const ref = kind === 'admins' ? fbDb.ref(`${t.root}/admins/${currentUid}`) : fbDb.ref(`${t.root}/lecturers`).orderByChild('lineUid').equalTo(currentUid);
+        const val = (await ref.once('value')).val();
+        return val && (kind !== 'admins' || val.status === 'active') ? { team: t, role: val.role } : null;
+      } catch {
+        return null;
+      }
+    }));
+    return hits.filter(Boolean);
   }
 
   // 使用者一操作就先套用最新名單（capture 階段，早於畫面的事件處理），
@@ -280,7 +370,7 @@
     if (!fbDb) return;
     fbDb.ref(`${rootPath}/${name}`).on('value', (snap) => {
       nodes[name] = snap.val() || (name === 'settings' ? null : {});
-      if (name === 'settings') global.VowEngine.setSettings(nodes.settings);
+      if (name === 'settings') { settingsLoaded = true; global.VowEngine.setSettings(nodes.settings); }
       saveLocal();
       notify();
     }, () => {
@@ -296,6 +386,11 @@
   /** 雲端講師名單是否已下載完成 */
   function isLecturersLoaded() {
     return lecturersLoaded;
+  }
+
+  /** 團隊的資料區還沒建立（雲端已回覆、但沒有任何參數） */
+  function isTeamMissing() {
+    return !TEAM.isHome && settingsLoaded && !nodes.settings;
   }
 
   function setLecturers(next) {
@@ -398,19 +493,6 @@
     return { ...res, id };
   }
 
-  /** 寫到另一個年度根節點（年度結轉用） */
-  async function writeRoot(newRoot, data) {
-    if (fbDb && fbAuth && fbAuth.currentUser) {
-      try {
-        await fbDb.ref(newRoot).set(data);
-        return { ok: true };
-      } catch (err) {
-        return { ok: false, error: err };
-      }
-    }
-    return { ok: false, local: true };
-  }
-
   function exportAll() {
     return { root: rootPath, exportedAt: new Date().toISOString(), lecturers: clone(lecturers), ...clone(nodes) };
   }
@@ -509,7 +591,7 @@
 
   function liffUrl(query) {
     if (!cfg.liffId) return '';
-    const q = query ? new URLSearchParams(query).toString() : '';
+    const q = new URLSearchParams({ ...(query || {}), ...(TEAM.chosen ? { team: TEAM.current.id } : {}) }).toString();
     return `https://liff.line.me/${encodeURIComponent(cfg.liffId)}${q ? `?${q}` : ''}`;
   }
 
@@ -530,7 +612,7 @@
       return liffUrl(o.bind ? { bind: o.bind } : null);
     }
     const redirectUri = encodeURIComponent(global.location.origin + global.location.pathname);
-    const state = Math.random().toString(36).slice(2);
+    const state = `${Math.random().toString(36).slice(2)}.${TEAM.current.id}.${TEAM.chosen ? 1 : 0}`; // 回來時才知道是哪個團隊
     // iPhone「加入主畫面」的 App 跳去 LINE 後只會回到 Safari，登不進來，所以一律關閉自動登入
     const noAuto = o.disableAuto || (isIOS && global.navigator.standalone === true);
     return `https://access.line.me/oauth2/v2.1/authorize?response_type=code&client_id=${encodeURIComponent(cfg.lineChannelId)}&redirect_uri=${redirectUri}&state=${state}&scope=profile%20openid${noAuto ? '&disable_auto_login=true' : ''}`;
@@ -559,20 +641,9 @@
     if (!cfg.lineWorkerUrl) {
       return { ok: false, simulated: true };
     }
-    try {
-      // extra：{ kind: 'reminder' | 'stars', lecturerId, month } → 由 Worker 讀取講師資料後組成 Flex 卡片
-      // 附上 Firebase 登入憑證，Worker 據此確認發送者是管理者
-      const headers = { 'Content-Type': 'application/json' };
-      if (fbAuth && fbAuth.currentUser) headers.Authorization = `Bearer ${await fbAuth.currentUser.getIdToken()}`;
-      const res = await fetch(`${cfg.lineWorkerUrl.replace(/\/$/, '')}/line/push`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ toLineUserId, messageText, ...(extra || {}) })
-      });
-      return { ok: res.ok, simulated: false };
-    } catch {
-      return { ok: false, simulated: false };
-    }
+    // extra：{ kind: 'reminder' | 'stars', lecturerId, month } → 由 Worker 讀取講師資料後組成 Flex 卡片，用該團隊的官方帳號發送
+    const r = await callWorker('/line/push', { toLineUserId, messageText, ...(extra || {}) });
+    return { ok: r.ok, simulated: false };
   }
 
   global.VowStore = {
@@ -580,6 +651,13 @@
     initCloudIfConfigured,
     getLecturers,
     isLecturersLoaded,
+    isTeamMissing,
+    myTeams,
+    callWorker,
+    lookupBind,
+    getMyBind,
+    submitBind,
+    cancelBind,
     setLecturers,
     saveLecturer,
     get,
@@ -587,7 +665,6 @@
     update,
     push,
     newId,
-    writeRoot,
     exportAll,
     getUid,
     getLineName,

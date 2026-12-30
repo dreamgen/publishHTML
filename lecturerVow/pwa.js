@@ -7,12 +7,13 @@
   'use strict';
 
   const { computeKrProgress, computeGoalStats, computeLecturerStats } = global.VowEngine;
-  const MY_ID_KEY = 'vow_my_lecturer_id_v1';
+  const TEAM = global.VowTeam;
+  const MY_ID_KEY = TEAM.key('vow_my_lecturer_id_v1');
   const YEAR = (global.VOW_CONFIG && global.VOW_CONFIG.year) || new Date().getFullYear();
   // 跨年後（下一年度還沒啟用前）停在 12 月，才能補填上一年度的最後一個月
   const NOW_M = global.VowEngine.currentMonth(YEAR);
   // 沒登入時存的愿力表另外留一份 { 講師 id: 愿力表 }：登入後雲端名單會蓋掉本機名單，靠這份才能帶上雲端
-  const LOCAL_KEY = 'lecturer_vow_local_only_v1';
+  const LOCAL_KEY = TEAM.key('lecturer_vow_local_only_v1');
   const HAS_CLOUD = Boolean(global.VOW_CONFIG && global.VOW_CONFIG.firebase && global.VOW_CONFIG.firebase.apiKey);
   const isDemo = (id) => global.VowEngine.DEFAULT_LECTURERS.some((l) => l.id === id);
   let importing = false;
@@ -29,7 +30,7 @@
   function rescueLegacyLocal() {
     if (!HAS_CLOUD || !state.myId || isDemo(state.myId) || localOnly()[state.myId]) return;
     try {
-      const lec = (JSON.parse(localStorage.getItem('lecturer_vow_pwa_v1')) || []).find((l) => l && l.id === state.myId);
+      const lec = (JSON.parse(localStorage.getItem(TEAM.key('lecturer_vow_pwa_v1'))) || []).find((l) => l && l.id === state.myId);
       if (lec && !lec.lineUid) setLocalOnly(lec.id, lec);
     } catch { /* 沒有舊資料 */ }
   }
@@ -61,7 +62,7 @@
   };
   const urlTab = urlParam('tab');
   /* 掃 QR Code 或點機器人按鈕帶來的綁定碼；登入會離開頁面，所以先記著，一小時內有效 */
-  const BIND_KEY = 'lecturer_vow_bind_code';
+  const BIND_KEY = TEAM.key('lecturer_vow_bind_code');
   function savedBind() {
     try {
       const b = JSON.parse(localStorage.getItem(BIND_KEY));
@@ -70,6 +71,7 @@
   }
   function setBind(code) {
     state.bindCode = code || '';
+    state.bindHit = undefined; // 換一組碼就重新查
     try {
       if (code) localStorage.setItem(BIND_KEY, JSON.stringify({ code, at: Date.now() }));
       else localStorage.removeItem(BIND_KEY);
@@ -87,6 +89,9 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
     printLayout: 'single',
     cloudMode: 'local',
     cloudUid: null,
+    teams: [], // 這個帳號有愿力表的團隊
+    teamPick: null, // 要請使用者選團隊時的選項
+    bindHit: undefined, // 綁定碼查詢結果：undefined 還沒查、null 查詢中、{ found } 或 { error }
     bindCode: ''
   };
   setBind(global.VowEngine.normalizeBindCode(urlParam('bind')).slice(0, 12) || savedBind());
@@ -201,14 +206,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
   }
   /** 這個 LINE 帳號送出、尚待審核的綁定申請 */
   function pendingBind() {
-    if (!state.cloudUid) return null;
-    // 直接查雲端：在瀏覽器送出、改從 LINE 打開時也認得
-    const all = global.VowStore.get('bindRequests') || {};
-    for (const lec of global.VowStore.getLecturers()) {
-      const req = !lec.lineUid && all[lec.id] && all[lec.id][state.cloudUid];
-      if (req) return { lec, req };
-    }
-    return null;
+    return state.cloudUid ? global.VowStore.getMyBind() : null; // 由後端查：在瀏覽器送出、改從 LINE 打開時也認得
   }
 
   /** 真的登入雲端才算同步；沒登入時資料只在這支手機 */
@@ -386,7 +384,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
         <section class="v2-onb-hero">
           <div class="v2-onb-hero-in">
             <div class="v2-logo">愿</div>
-            <div style="font-size:13px;color:#D8D3C6;">講師愿力表 · ${YEAR} 年度</div>
+            <div style="font-size:13px;color:#D8D3C6;">${TEAM.isHome ? '' : `${esc(TEAM.current.name)} · `}講師愿力表 · ${YEAR} 年度</div>
             <h1>法會誠心立愿<br>平時自主精進</h1>
             <p>不用記帳號密碼。每月隨時回報進度，系統自動換算星級，年底一鍵列印呈表。</p>
           </div>
@@ -405,6 +403,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
               <div class="v2-or">或</div>
             ` : ''}
 
+            ${otherTeams().map((t) => teamBtn(t, '您在這裡已經有愿力表，按這裡打開')).join('')}
             ${renderLocalCard(null)}
             ${HAS_CLOUD && !state.cloudUid ? `
             <div class="v2-card" style="padding:16px;">
@@ -452,7 +451,18 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
 
   /** 送出前先確認是不是本人的資料 */
   function renderBindConfirm() {
-    const found = global.VowEngine.findByBindCode(global.VowStore.getLecturers(), state.bindCode);
+    if (state.bindHit === undefined) {
+      const code = state.bindCode;
+      state.bindHit = null;
+      global.VowStore.lookupBind(code).then((r) => {
+        if (state.bindCode !== code) return;
+        state.bindHit = r;
+        render();
+      });
+    }
+    if (!state.bindHit) return simplePage('正在查詢綁定碼…', `綁定碼 ${esc(state.bindCode)}`, '');
+    if (state.bindHit.error) return simplePage('連線不穩，查不到綁定碼', '請確認網路後再試一次。', '<button type="button" class="v2-btn v2-btn-primary" data-action="bind-retry">再試一次</button>');
+    const found = state.bindHit.found;
     const problem = !found ? `找不到綁定碼「${esc(state.bindCode)}」，請核對後再輸入一次。`
       : found.lineUid ? '這組綁定碼已被其他 LINE 帳號使用，請洽單位負責人。' : '';
     return `
@@ -470,6 +480,48 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
           <button type="button" class="v2-btn v2-btn-line" data-action="bind-no">${problem ? '重新輸入綁定碼' : '不是我，重新輸入'}</button>
         </div></div>
       </div>`;
+  }
+
+  /** 只有標題、說明和按鈕的頁面（內容須先 esc） */
+  function simplePage(title, desc, buttons) {
+    return `
+      <div class="v2 v2-onb">
+        <section class="v2-onb-hero"><div class="v2-onb-hero-in">
+          <div class="v2-logo">愿</div>
+          <h1>${title}</h1>
+          <p>${desc}</p>
+        </div></section>
+        <div class="v2-onb-body"><div class="v2-onb-body-in">${buttons}</div></div>
+      </div>`;
+  }
+
+  /* ---------------- 團隊 ----------------
+   * 只參與一個團隊的人不會看到任何團隊畫面。 */
+  const teamBtn = (t, sub) => `<button type="button" class="v2-btn v2-btn-line v2-teambtn" data-action="team" data-id="${esc(t.id)}"><b>${esc(t.name)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</button>`;
+  const otherTeams = () => state.teams.filter((t) => t !== TEAM.current);
+  function renderTeamPick() {
+    const has = state.teams.length > 1;
+    return simplePage(has ? '您要打開哪一份愿力表？' : '您是哪一個團隊的講師？',
+      has ? '兩邊的目標和紀錄是分開的，之後隨時可以換。' : '選好後就可以開始填寫。',
+      state.teamPick.map((t) => teamBtn(t, has ? `${t.year} 年度愿力表` : '')).join(''));
+  }
+  function renderTeamBar() {
+    return state.teams.length > 1 ? `<div class="v2-teambar no-print"><b>${esc(TEAM.current.name)}</b>${otherTeams().map((t) => `<button type="button" data-action="team" data-id="${esc(t.id)}">換到${esc(t.name)}</button>`).join('')}</div>` : '';
+  }
+  /** 打開時沒有指定團隊：只有一邊有愿力表就直接進去，兩邊都有（或都沒有）才問 */
+  async function pickTeam() {
+    if (!TEAM.many || !state.cloudUid) return;
+    const work = global.VowStore.myTeams('lecturers').then((hits) => { state.teams = hits.map((h) => h.team); });
+    if (TEAM.chosen) { work.then(() => { if (state.teams.length && !isEditing() && !hasDraft()) render(); }); return; }
+    const done = await Promise.race([work.then(() => true), new Promise((r) => { setTimeout(() => r(false), 6000); })]);
+    if (!done) return; // 網路慢就先照上次的團隊打開
+    if (state.teams.length === 1) {
+      if (state.teams[0] !== TEAM.current) { TEAM.switchTo(state.teams[0].id); await new Promise(() => {}); }
+      return;
+    }
+    const options = state.teams.length ? state.teams : TEAM.list.filter((t) => t.open);
+    if (options.length > 1) state.teamPick = options;
+    else if (options.length === 1 && options[0] !== TEAM.current && !global.VowStore.getMyBind()) { TEAM.switchTo(options[0].id); await new Promise(() => {}); }
   }
 
   /** 用 Google 登入，但這個 Google 帳號還沒綁到任何講師 */
@@ -717,9 +769,13 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
         ${row('print', '列印呈表', '印出來呈給母堂')}
         ${state.cloudUid ? '' : row('switch', '換人使用', '這支手機改給別位講師用')}
         ${googleRow()}
+        ${teamRow()}
       </div>
       <div class="vh-menu"><button type="button" data-action="set-mode" data-mode="home"><b>換成家常版</b><span>字更大，一次只問一題，隨時可以換回來</span></button></div>
       ${accountFoot(lec)}`;
+  }
+  function teamRow() {
+    return otherTeams().map((t) => `<button type="button" data-action="team" data-id="${esc(t.id)}"><b>換到${esc(t.name)}</b><span>打開您在那邊的愿力表</span></button>`).join('');
   }
   function googleRow() {
     const S0 = global.VowStore;
@@ -1005,6 +1061,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
         <button type="button" data-action="go-tab" data-tab="switch"><b>換成一般版</b><span>一頁看到全部，隨時可以換回來</span></button>
         ${state.cloudUid ? '' : '<button type="button" data-action="switch-identity"><b>換人使用</b><span>這支手機改給別位講師用</span></button>'}
         ${googleRow()}
+        ${teamRow()}
       </div>
       <div class="vk-label">字的大小</div>
       <div class="vk-zoom" role="radiogroup" aria-label="字的大小">
@@ -1278,6 +1335,12 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
     lastSig = mySig();
     const root = document.getElementById('pwaApp');
     document.body.classList.remove('elder-mode');
+    if (state.teamPick) { root.innerHTML = renderTeamPick(); bindEvents(); return; }
+    if (global.VowStore.isTeamMissing()) {
+      root.innerHTML = simplePage('這個團隊還沒開放', `「${esc(TEAM.current.name)}」的愿力表還在準備中，請洽您的單位負責人。`, `<button type="button" class="v2-btn v2-btn-line" data-action="team" data-id="${esc(TEAM.home.id)}">到${esc(TEAM.home.name)}</button>`);
+      bindEvents();
+      return;
+    }
     const lec = getMyLecturer();
     if (!lec) {
       if (!['new', 'print'].includes(state.tab)) state.tab = 'overview';
@@ -1331,6 +1394,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
     const home = state.tab === 'overview';
     root.innerHTML = `
       <div class="v2 vh ${kMode ? 'vk' : 'vg'} ${state.tab === 'print' ? 'wide' : ''}" style="${uiZoom() !== 1 && state.tab !== 'print' ? `zoom:${uiZoom()}` : ''}">
+        ${home && !picking ? renderTeamBar() : ''}
         <main class="vh-main">${home && !picking && state.cloudUid ? renderLocalCard(lec) : ''}${pages[state.tab](lec)}${home && !picking ? renderLocalNotice() : ''}</main>
         ${home && !picking && !kMode ? renderHomeBar(lec) : ''}
       </div>`;
@@ -1529,13 +1593,12 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
         e.preventDefault();
         const code = global.VowEngine.normalizeBindCode(document.getElementById('claimCodeInput').value);
         if (!code) { showToast('請輸入綁定碼'); return; }
-        if (state.cloudUid && !global.VowStore.isLecturersLoaded()) { showToast('正在讀取雲端資料，請稍候幾秒再按一次'); return; }
+        if (state.cloudUid) { setBind(code); render(); return; } // 先看姓名、單位再送出
         const found = global.VowEngine.findByBindCode(global.VowStore.getLecturers(), code);
         if (!found) {
           showToast('找不到此綁定碼，請確認後再試');
           return;
         }
-        if (state.cloudUid) { setBind(code); render(); return; } // 先看姓名、單位再送出
         state.myId = found.id;
         localStorage.setItem(MY_ID_KEY, found.id);
         state.tab = 'overview';
@@ -1626,9 +1689,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
       if (summary) return;
       const btn = e.target.closest('[data-action]');
       if (btn && btn.dataset.action === 'cancel-bind') {
-        const pb = pendingBind();
-        if (pb) global.VowStore.set(`bindRequests/${pb.lec.id}/${state.cloudUid}`, null);
-        render();
+        global.VowStore.cancelBind().then((r) => { if (!r.ok) showToast('取消失敗，請稍後再試'); render(); });
         return;
       }
       if (!btn) return;
@@ -1650,15 +1711,20 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
         global.VowStore.signOut().then(() => { global.location.href = global.location.pathname; });
       } else if (action === 'line-login') {
         global.VowStore.markLoginTry(); // 由 <a href> 直接前往，不用 JS 轉址
+      } else if (action === 'team') {
+        TEAM.switchTo(btn.dataset.id);
+      } else if (action === 'bind-retry') {
+        state.bindHit = undefined;
+        render();
       } else if (action === 'bind-no') {
         setBind('');
         render();
       } else if (action === 'bind-yes') {
-        const found = global.VowEngine.findByBindCode(global.VowStore.getLecturers(), state.bindCode);
+        const found = state.bindHit && state.bindHit.found;
         if (!found || found.lineUid || btn.disabled) { render(); return; }
         btn.disabled = true;
         // 由單位負責人在管理端確認後才生效
-        global.VowStore.set(`bindRequests/${found.id}/${state.cloudUid}`, { name: global.VowStore.getLineName() || '', at: Date.now() }).then((r) => {
+        global.VowStore.submitBind({ id: found.id, name: found.name, unit: found.unit }).then((r) => {
           if (r && r.ok === false) { showToast('送出失敗，請稍後再試'); btn.disabled = false; return; }
           setBind('');
           render();
@@ -1840,8 +1906,9 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
     const lec = getMyLecturer();
     const st = global.VowEngine.getSettings ? global.VowEngine.getSettings() : null;
     const pb = pendingBind();
+    const missing = global.VowStore.isTeamMissing();
     const notes = lec ? Object.values(global.VowStore.get(`reviews/${lec.unit}`) || {}).map((r) => r && r.notes && r.notes[lec.id]) : null;
-    return JSON.stringify([lec, st, pb && pb.req, notes, global.VowStore.isLecturersLoaded() && Object.keys(localOnly())]);
+    return JSON.stringify([lec, st, pb && pb.req, notes, missing, global.VowStore.isLecturersLoaded() && Object.keys(localOnly())]);
   }
   function isEditing() {
     const a = document.activeElement;
@@ -1874,6 +1941,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
     const status = await global.VowStore.initCloudIfConfigured(onCloudChange);
     state.cloudMode = status.mode;
     state.cloudUid = status.uid;
+    await pickTeam();
     render();
     setTimeout(() => { if (state.cloudUid && !global.VowStore.isLecturersLoaded() && !getMyLecturer()) { state.slow = true; render(); } }, 10000);
   }

@@ -14,8 +14,9 @@
   const LAST_M = global.VowEngine.previousMonth(YEAR);
   const DAY = 86400000;
   const DEMO_KEY = 'vow_admin_demo_role';
-  const DRAFT_KEY = 'vow_paper_draft_v3';
-  const INVITE_KEY = 'vow_pending_invite';
+  const TEAM = global.VowTeam;
+  const DRAFT_KEY = TEAM.key('vow_paper_draft_v3');
+  const INVITE_KEY = TEAM.key('vow_pending_invite');
 
   const ROLES = {
     sys: { label: '系統管理員', desc: '帳號權限、後台參數、年度結轉' },
@@ -51,6 +52,7 @@
     uid: null,
     me: null,
     gate: null,
+    teams: [], // 這個帳號可以管理的團隊 { team, role }
     demoRole: localStorage.getItem(DEMO_KEY) || 'sys',
     homeUnit: 'ALL',
     review: { unit: '', month: LAST_M, sel: '' },
@@ -139,7 +141,7 @@
   /* ---- 版面切換：系統管理員／總管理員常常同時是某個單位的負責人 ----
    * 切到「單位負責人版面」時，畫面與權限都照單位負責人顯示（只看那個單位）；資料庫權限不變。
    * 選擇記在這台電腦。 */
-  const VIEW_KEY = 'vow_admin_view_v1';
+  const VIEW_KEY = TEAM.key('vow_admin_view_v1');
   function canSwitchView() {
     const r = state.realMe && state.realMe.role;
     return r === 'sys' || r === 'super';
@@ -320,12 +322,16 @@
         <p class="v2-mute" style="font-size:13px;">這台電腦沒有 LINE？Google 帳號要先綁定：在有 LINE 的手機或電腦登入管理端，按左下角「綁定 Google 帳號」。收到邀請連結的新管理者，也可以直接用 Google 登入後接受邀請。</p>` : ''}
         ${renderLoginHelp()}
         ${sessionStorage.getItem(INVITE_KEY) ? '<p class="v2-mute">你收到的邀請會在登入後自動套用。</p>' : ''}`;
-    } else if (g.kind === 'bootstrap') {
+    } else if (g.kind === 'create') {
       body = `
-        <h1>設定第一位系統管理員</h1>
-        <p>這個年度還沒有任何管理帳號。你（LINE：${esc(name || '已登入')}）將成為系統管理員，之後可邀請其他人。</p>
-        <label class="v2-field">你的姓名<input id="gateName" class="v2-input" value="${esc(name)}"></label>
-        <button type="button" class="v2-btn v2-btn-primary" data-action="gate-bootstrap">成為系統管理員</button>`;
+        <h1>建立「${esc(TEAM.current.name)}」</h1>
+        <p>${YEAR} 年度。名冊、權限、參數和提醒都和${esc(TEAM.home.name)}分開。你會先成為這個團隊的系統管理員，之後再邀請其他人。</p>
+        <label class="v2-field">你的姓名<input id="ctName" class="v2-input" value="${esc(name)}"></label>
+        <label class="v2-field">單位（每行一個，之後可以在後台參數修改）<textarea id="ctUnits" class="v2-input" rows="6" style="height:auto;"></textarea></label>
+        <label class="v2-field">呈表標題<input id="ctTitle" class="v2-input" value="講師精進愿力表"></label>
+        <button type="button" class="v2-btn v2-btn-primary" data-action="gate-create">建立團隊</button>`;
+    } else if (g.kind === 'missing') {
+      body = `<h1>這個團隊還沒建立</h1><p>${TEAM.isHome ? '資料庫裡還沒有管理帳號，請依 README「第一次上線」設定第一位系統管理員。' : `「${esc(TEAM.current.name)}」要由${esc(TEAM.home.name)}的系統管理員登入後建立。`}</p><button type="button" class="v2-btn v2-btn-line" data-action="gate-logout">改用其他帳號</button>`;
     } else if (g.kind === 'invite') {
       const inv = g.invite;
       body = `
@@ -343,7 +349,7 @@
         ? `<h1>這個 Google 帳號還沒綁定</h1><p>Google 帳號（${esc(S.googleEmail())}）還不是管理帳號。</p><p>已經是管理者：請在有 LINE 的手機或電腦用 LINE 登入管理端，按左下角「綁定 Google 帳號」，選這個 Google 帳號。</p><p>新的管理者：請向系統管理員索取邀請連結，打開連結後再用 Google 登入。</p><p class="v2-mute" style="font-size:12px;">帳號識別碼：${esc(state.uid || '')}</p><button type="button" class="v2-btn v2-btn-line" data-action="gate-logout">登出，改用 LINE 或其他帳號</button>`
         : `<h1>尚未授權</h1><p>你的 LINE 帳號（${esc(name || '')}）還不是管理帳號。請向系統管理員索取邀請連結。</p><p class="v2-mute" style="font-size:12px;">帳號識別碼：${esc(state.uid || '')}</p><button type="button" class="v2-btn v2-btn-line" data-action="gate-logout">改用其他 LINE 帳號</button>`;
     }
-    return `<div class="v2 a3-gate"><div class="a3-gate-card"><div class="v2-logo" style="width:48px;height:48px;font-size:22px;">愿</div>${body}</div></div>`;
+    return `<div class="v2 a3-gate"><div class="a3-gate-card"><div class="v2-logo" style="width:48px;height:48px;font-size:22px;">愿</div>${TEAM.many ? `<div class="v2-mute">${esc(TEAM.current.name)}</div>` : ''}${body}${state.teams.filter((x) => x.team !== TEAM.current).map((x) => `<button type="button" class="v2-btn v2-btn-line" data-action="gate-team" data-id="${esc(x.team.id)}">到${esc(x.team.name)}管理端</button>`).join('')}</div></div>`;
   }
 
   async function resolveGate() {
@@ -375,10 +381,12 @@
       state.gate = { kind: 'invite', code: inviteCode, invite: inv };
       return;
     }
-    const hasAdmins = await adminsExist();
-    state.gate = hasAdmins ? { kind: 'unauthorized' } : { kind: 'bootstrap' };
+    if (await adminsExist()) { state.gate = { kind: 'unauthorized' }; return; }
+    // 第一位管理員由後端寫入，網頁不能自己登記，避免被不相干的人搶先
+    state.gate = { kind: !TEAM.isHome && homeSys() ? 'create' : 'missing' };
   }
 
+  const homeSys = () => state.teams.some((x) => x.team === TEAM.home && x.role === 'sys');
   // 未授權者讀不到 admins 清單：用「寫入第一位」能否成立來判斷太危險，改讀 settings.bootstrapped 旗標
   async function adminsExist() {
     const s = await fetchOnce('settings');
@@ -397,6 +405,14 @@
   }
 
   /* ================= shell ================= */
+  /** 管理兩個以上團隊的人才看得到；原本團隊的系統管理員也看得到還沒建立的團隊 */
+  function renderTeamSelect() {
+    const mine = state.teams.map((x) => x.team);
+    const list = TEAM.list.filter((t) => t === TEAM.current || mine.includes(t) || homeSys());
+    return list.length < 2 ? '' : `
+        <div class="a3-teamsel"><label for="teamSel">團隊</label>
+          <select id="teamSel">${list.map((t) => `<option value="${esc(t.id)}" ${t === TEAM.current ? 'selected' : ''}>${esc(t.name)}${mine.includes(t) || t === TEAM.current ? '' : '（未加入）'}</option>`).join('')}</select></div>`;
+  }
   function renderSidebar() {
     const badges = homeTodos().reduce((a, t) => a + t.n, 0);
     const pendingUnits = homeTodos().find((t) => t.key === 'review');
@@ -415,6 +431,7 @@
           <div class="v2-logo" style="background:#FAF9F6;color:#2F3A2B;">愿</div>
           <div><div style="font-weight:700;font-size:15px;">講師愿力表</div><div style="font-size:12px;color:#D8D3C6;">管理端 · ${YEAR} 年度</div></div>
         </div>
+ ${renderTeamSelect()}
         <nav class="v2-side-nav a3-nav" aria-label="管理端功能">
           ${groups.map(([label, items]) => {
             const vis = items.filter(([v]) => canView(v));
@@ -447,7 +464,7 @@
             ? `<div class="a3-google">Google：${esc(S.googleEmail())}${S.isGoogleOnly() ? '' : ' <button type="button" class="a3-linkbtn" data-action="google-unlink">解除</button>'}</div>`
             : '<button type="button" class="a3-linkbtn" data-action="google-link" title="綁定後，在沒有 LINE 的電腦也能用 Google 登入">綁定 Google 帳號</button>') : ''}
           ${state.mode === 'firebase' ? '<button type="button" class="a3-linkbtn" data-action="gate-logout">登出</button>' : ''}
-          <a href="./pwa.html" class="v2-side-link">開啟講師端</a>
+          <a href="${esc(TEAM.url('pwa.html', TEAM.current.id))}" class="v2-side-link">開啟講師端</a>
         </div>
       </aside>`;
   }
@@ -1381,9 +1398,9 @@
         </section>
         <section class="v2-card a3-panel" style="flex:1 1 360px;">
           <h2 class="a3-h2">年度結轉</h2>
-          <p class="a3-p">建立新年度：複製講師名冊（姓名、單位、立愿方式、LINE 綁定）、後台參數與管理者，<strong>不含</strong>目標與回報。舊年度保留可查詢。</p>
-          <label class="v2-field">新年度資料位置<input id="roNew" class="v2-input" value="vow${YEAR + 1}"></label>
-          <label class="a3-checks"><span><input type="checkbox" class="v2-check" id="roConfirm"> 我已下載備份，了解結轉後需把 config.js 的 root 改成新位置</span></label>
+          <p class="a3-p">建立新年度：複製講師名冊（姓名、單位、立愿方式、LINE 綁定、區域與標籤）、後台參數與管理者，<strong>不含</strong>目標與回報。舊年度保留可查詢。</p>
+          <p class="a3-p">新年度資料位置：<strong>${esc(nextRoot())}</strong></p>
+          <label class="a3-checks"><span><input type="checkbox" class="v2-check" id="roConfirm"> 我已下載備份，了解結轉後需修改 teams.js 並重新部署</span></label>
           <button type="button" class="v2-btn a3-danger" data-action="rollover">建立 ${YEAR + 1} 年度</button>
         </section>
       </div>` : ''}`;
@@ -1473,7 +1490,8 @@
   }
 
   /* ================= actions ================= */
-  async function gateAction(action) {
+  async function gateAction(action, ds) {
+    if (action === 'gate-team') { TEAM.switchTo(ds.id); return; }
     if (action === 'gate-login') {
       S.markLoginTry(); // 由 <a href> 直接前往，不用 JS 轉址
       return;
@@ -1487,15 +1505,12 @@
     }
     if (action === 'gate-clear-invite') { sessionStorage.removeItem(INVITE_KEY); await resolveGate(); render(); return; }
     if (action === 'gate-logout') { await S.signOut(); global.location.href = global.location.pathname; return; }
-    if (action === 'gate-bootstrap') {
-      const name = (document.getElementById('gateName').value || '').trim() || S.getLineName() || '系統管理員';
-      const r = await S.set(`admins/${state.uid}`, { name, lineName: S.getLineName() || '', role: 'sys', units: {}, status: 'active', createdAt: Date.now() });
-      if (r.ok === false) { showToast('無法建立：已經有管理員，請向他索取邀請'); return; }
-      await S.set('settings/bootstrapped', true);
-      state.me = { uid: state.uid, name, role: 'sys', units: {}, status: 'active' };
-      state.realMe = null;
-      applyView();
-      await audit('帳號', `成為第一位系統管理員`, '', name);
+    if (action === 'gate-create') {
+      const val = (id) => document.getElementById(id).value.trim();
+      const btn = document.querySelector('[data-action="gate-create"]');
+      btn.disabled = true;
+      const r = await S.callWorker('/team/create', { name: val('ctName'), title: val('ctTitle'), units: val('ctUnits').split(/\n+/).map((x) => x.trim()).filter(Boolean) });
+      if (!r.ok) { btn.disabled = false; showToast(r.msg || '建立失敗，請稍後再試'); return; }
       global.location.reload();
       return;
     }
@@ -1519,7 +1534,7 @@
 
   async function handleAction(action, el) {
     const ds = el.dataset;
-    if (action.startsWith('gate-')) { await gateAction(action); return; }
+    if (action.startsWith('gate-')) { await gateAction(action, ds); return; }
     if (action.startsWith('sm-')) { await simpleAction(action, ds); return; }
     if (action === 'simple-on') { setSimple(true); render(); return; }
 
@@ -1820,7 +1835,7 @@
         const units = {};
         if (scoped) Object.keys(inv.units).forEach((k) => { if (inv.units[k]) units[k] = true; });
         await S.set(`invites/${code}`, { name: inv.name, role: inv.role, units, createdBy: state.me.uid, createdByName: state.me.name, createdAt: Date.now(), expiresAt: Date.now() + 7 * DAY });
-        state.users.inviteResult = `${global.location.origin}${global.location.pathname}?invite=${code}`;
+        state.users.inviteResult = `${global.location.origin}${global.location.pathname}?team=${TEAM.current.id}&invite=${code}`;
         await audit('帳號', `邀請 ${inv.name} 擔任${ROLES[inv.role].label}`, '', Object.keys(units).join('、'));
         state.users.invite = { name: '', role: inv.role, units: {} };
         break;
@@ -2047,28 +2062,27 @@
     showToast('參數已儲存，講師端會立即套用');
   }
 
+  const nextRoot = () => S.getRoot().replace(/20\d\d$/, String(YEAR + 1));
   async function rollover() {
-    const target = (document.getElementById('roNew').value || '').trim();
     if (!document.getElementById('roConfirm').checked) { showToast('請先勾選確認'); return; }
-    if (!/^[A-Za-z0-9_-]{3,40}$/.test(target) || target === S.getRoot()) { showToast('新年度位置只能用英數字，且不能和目前相同'); return; }
-    if (!global.confirm(`建立新年度「${target}」？目前年度「${S.getRoot()}」的資料不會被修改。`)) return;
+    if (state.mode !== 'firebase') { showToast('試用模式不會建立雲端年度；正式環境才會寫入'); return; }
+    if (!global.confirm(`建立新年度「${nextRoot()}」？目前年度「${S.getRoot()}」的資料不會被修改。`)) return;
     const lecturers = {};
     allLecturers().filter((l) => l.status !== 'disabled').forEach((l) => {
       const c = { id: l.id, name: l.name, unit: l.unit, role: 'lecturer', inputMode: l.inputMode || 'digital', lineBound: Boolean(l.lineUid), bindCode: l.bindCode || genCode('V'), coreVision: '', status: 'active', goals: [] };
       if (l.lineUid) c.lineUid = l.lineUid;
-      if (l.phone) c.phone = l.phone;
+      ['phone', 'note', 'area', 'tags', 'uiMode'].forEach((k) => { if (l[k]) c[k] = l[k]; });
       if (l.profileReq) c.profileReq = l.profileReq; // 還沒處理的申請、還沒告訴講師的結果一起帶過去
       if (l.profileResult) c.profileResult = l.profileResult;
       lecturers[l.id] = c;
     });
-    const data = { settings: { ...settings(), bootstrapped: true }, admins: S.get('admins') || {}, lecturers, reminderRules: S.get('reminderRules') || {} };
-    const res = await S.writeRoot(target, data);
-    if (res.local) { showToast('試用模式不會建立雲端年度；正式環境才會寫入'); return; }
-    if (!res.ok) { showToast('建立失敗：請確認資料庫規則允許寫入新位置'); return; }
+    const data = { settings: { ...settings(), bootstrapped: true }, admins: S.get('admins') || {}, lecturers, reminderRules: S.get('reminderRules') || {}, unitMeta: S.get('unitMeta') || {}, bindRequests: S.get('bindRequests') || {} };
+    const res = await S.callWorker('/team/rollover', { data });
+    if (!res.ok) { showToast(`建立失敗：${res.msg || '請稍後再試'}`); return; }
+    const target = res.data.root;
     await audit('年度', `建立新年度 ${target}（${Object.keys(lecturers).length} 位講師）`, S.getRoot(), target);
-    global.alert(`已建立「${target}」。\n\n下一步：把 config.js 的 root 改成 "${target}"、年度改成 ${YEAR + 1}；再把 worker/wrangler.toml 的 [vars] 加上 VOW_ROOT = "${target}"。網頁和 LINE 機器人都要重新部署，才會一起切到新年度。`);
+    global.alert(`已建立「${target}」。\n\n下一步：把 teams.js 裡「${TEAM.current.name}」的 root 改成 "${target}"、year 改成 ${YEAR + 1}，再重新部署網頁和 LINE 機器人（worker），兩邊會一起切到新年度。`);
   }
-
 
   /* ================= 單位負責人簡易模式 =================
    * 給單位負責人：看大家的愿心、找積極的講師、分區關心；提醒負責人另有「記錄與提醒」。
@@ -2191,6 +2205,7 @@
           <nav class="sm-tabs" aria-label="簡易模式">${tabs.map(([k, t]) => `<button type="button" class="${f.tab === k ? 'on' : ''}" ${f.tab === k ? 'aria-current="page"' : ''} data-action="sm-tab" data-tab="${k}">${t}</button>`).join('')}</nav>
           <div class="sm-tools">
             <div class="sm-zoom" role="group" aria-label="字的大小">${[[1, '字'], [1.12, '字'], [1.25, '字']].map(([v, t], i) => `<button type="button" class="${z === v ? 'on' : ''}" aria-pressed="${z === v}" data-action="sm-zoom" data-z="${v}" style="font-size:${15 + i * 3}px" aria-label="${['標準', '大', '特大'][i]}">${t}</button>`).join('')}</div>
+            ${renderTeamSelect()}
             <button type="button" class="sm-full" data-action="sm-full">完整管理端</button>
           </div>
         </header>
@@ -2634,6 +2649,7 @@
       if (['smUnit', 'smShowDone', 'smArea', 'smUiMode'].includes(t.id) || t.dataset.smRecent || t.dataset.smAssignArea) { simpleChange(t); return; }
       const id = t.id;
       const v = t.value;
+      if (id === 'teamSel') { TEAM.switchTo(v); return; }
       if (id === 'viewAs') { switchView(v); return; }
       if (id === 'demoRole') {
         state.demoRole = v;
@@ -2694,7 +2710,7 @@
     bindEvents();
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
     setTimeout(() => { if (!state.me && !state.gate) { state.slow = true; render(); } }, 10000);
-    const res = await S.initCloudIfConfigured(onDataChange, { nodes: ['admins', 'invites', 'bindRequests', 'reviews', 'audit', 'printLogs', 'reminderRules', 'reminderLogs', 'unitMeta'] });
+    const res = await S.initCloudIfConfigured(onDataChange, { nodes: ['admins', 'invites', 'bindRequests', 'reviews', 'audit', 'printLogs', 'reminderRules', 'reminderLogs', 'unitMeta'], all: true });
     state.mode = res.mode === 'firebase' ? 'firebase' : 'local';
     state.uid = res.uid;
     if (state.mode !== 'firebase') {
@@ -2705,6 +2721,11 @@
         Object.values(DEMO_USERS).forEach((u) => { seed[u.uid] = { name: u.name, role: u.role, units: u.units, status: 'active', lastLogin: Date.now() - Math.floor(Math.random() * 5) * DAY }; });
         await S.set('admins', seed);
       }
+    }
+    if (TEAM.many && state.uid) {
+      state.teams = await S.myTeams('admins');
+      // 沒指定團隊時，只管理另一個團隊的人直接過去
+      if (!TEAM.chosen && state.teams.length === 1 && state.teams[0].team !== TEAM.current) { TEAM.switchTo(state.teams[0].team.id); return; }
     }
     await resolveGate();
     render();

@@ -17,9 +17,6 @@ window.VOW_CONFIG = {
     appId: '1:511690346127:web:245dd8f42e43e064cd2afa'
   },
 
-  // Realtime Database 根節點名稱（建議依年度區分）
-  root: 'vow2026',
-
   // LINE Login Channel ID（LINE Developers）
   lineChannelId: '2000819175',
 
@@ -27,8 +24,7 @@ window.VOW_CONFIG = {
   liffId: '2000819175-WzXlyG38',
 
   // Cloudflare Worker 後端網址（負責 LINE Login Token 交換、Firebase Custom Token 簽發與單人 Push API）
-  lineWorkerUrl: 'https://lecturer-vow-line-worker.dreamgen-dev.workers.dev',
+  lineWorkerUrl: 'https://lecturer-vow-line-worker.dreamgen-dev.workers.dev'
 
-  // 預設年度
-  year: 2026
+  // 資料位置（root）與年度（year）在 teams.js，依團隊設定
 };

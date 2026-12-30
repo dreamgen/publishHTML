@@ -8,6 +8,29 @@
 - **🖨️ 母堂呈表 A4 列印**：一鍵切換「目前講師資料版」與「空白手寫紙本模板」，透過 `@media print` 輸出 A4 橫式呈表。
 - **📊 管理端與各單位分權總覽**：依單位、立愿方式（電子 / 紙本）、星級區間篩選，支援單人 Push 提醒與一鍵匯出 CSV（Excel 相容）。
 
+## 團隊（v29）
+
+同一套網頁、Firebase 和 Worker 給多個團隊使用，**每個團隊有自己的資料位置和 LINE 官方帳號**。團隊清單在 `teams.js`，網頁與 Worker 共用，改完兩邊都要重新部署。
+
+- 名冊、管理帳號、參數、提醒、檢閱都依團隊分開。同一人可以在兩邊都有愿力表，也可以在兩邊擔任不同角色。
+- 只參與一個團隊的講師不會看到團隊畫面；兩邊都有的人可在首頁上方切換。
+- 沒有帶團隊代號的舊連結、舊 QR Code，都算清單中的第一個團隊。
+
+### 新增一個團隊
+
+1. `teams.js` 加一筆，先設 `open: false`。
+2. 建立 LINE 官方帳號並啟用 Messaging API，**Provider 要選現有的那一個**（之後不能改），否則認不出同一位講師。LIFF 和 LINE Login 共用原本的，不用新增。
+3. 設定金鑰（名稱結尾是團隊代號大寫），然後部署 Worker 和網頁：
+   `npx wrangler secret put LINE_MESSAGING_TOKEN_TDMID`、`npx wrangler secret put LINE_MESSAGING_SECRET_TDMID`、`npx wrangler deploy`
+4. 該官方帳號的 Webhook 設為 `<Worker 網址>/line/webhook/tdmid`，開啟「使用 Webhook」，關閉自動回應訊息。
+5. 圖文選單：`LINE_MESSAGING_TOKEN=該帳號的token worker/setup-richmenu.sh tdmid`
+6. 原團隊的系統管理員登入管理端，左上「團隊」選新團隊，填單位後建立；再到「使用者與權限」邀請其他管理者。
+7. 試用沒問題後把 `open` 改成 `true`，讓第一次使用的人也能選到。
+
+### v29 部署順序
+
+**Worker → 網頁 → 資料庫規則**。規則最後才發布，因為舊版網頁需要讀整份名冊，先換規則會讓還沒更新的手機打不開。
+
 ## 計算規則
 - **單項達成率上限**：所有關鍵成果單項達成率最高鎖定為 `100%`。
 - **週期達成型 (`PERIODIC`)**：分母由講師自行設定完成期限（`3 ～ 12` 個月）。
@@ -46,7 +69,7 @@
 - **管理端 `index.html`**：側邊選單、本月回報率與「需要關心」、各單位回報率、講師表格（搜尋／單位／回報狀態篩選）、勾選後批次列印或 LINE 提醒。支援 `?view=admin|paper|print|pwa`。
 - **呈表列印 `print.js`**（講師端與管理端共用）：單聯 A4 橫式、雙聯 A4 直式（第一聯呈母堂／第二聯講師留存＋裁切線），皆有帶入資料版與空白手寫版（可設份數）。
 - **LINE Bot `worker/worker.js`**：回覆改為 Flex 卡片（星級卡、本月回報卡、綁定歡迎卡、說明卡）＋快速回覆；關鍵字「回報」「星級」「呈表」「怎麼用」；加好友自動歡迎；`LINE_MESSAGING_SECRET` 設定後驗證 Webhook 簽章；管理端提醒以 `kind:'reminder'` 由 Worker 讀 Firebase 組 Flex 卡，且只推給該講師本人綁定的 LINE。
-  - 新增選填變數：`APP_URL`（預設 `${ALLOWED_ORIGIN}/publishHTML/lecturerVow/pwa.html`）、`FIREBASE_DATABASE_URL`、`VOW_ROOT`。
+  - 新增選填變數：`APP_URL`（預設 `${ALLOWED_ORIGIN}/publishHTML/lecturerVow/pwa.html`）、`FIREBASE_DATABASE_URL`。
 - **圖文選單**：新圖 `assets/rich-menu.png`（2500×1686）與區塊定義 `worker/richmenu.json`，執行 `LINE_MESSAGING_TOKEN=xxx worker/setup-richmenu.sh` 套用。
 
 ## 管理端 v3（2026-12）
@@ -66,23 +89,25 @@
 ### 跨年與年度切換
 
 - 1 月 1 日後、新年度還沒啟用前，網頁、管理端與機器人都停在上一年度的 12 月，不會問新一年的 1 月；每月固定日的提醒會停止，12 月截止前一天的提醒照常。
-- 啟用新年度：管理端「年度結轉」→ `config.js` 改 `root`、`year` → `wrangler.toml` 的 `[vars]` 設 `VOW_ROOT`（例 `vow2027`，年度由此判斷）→ 網頁與 Worker 都重新部署。
+- 啟用新年度：管理端「操作紀錄 → 年度結轉」→ `teams.js` 改該團隊的 `root`、`year` → 網頁與 Worker 都重新部署。各團隊可以不同時間結轉。
+- 結轉由 Worker 寫入（`/team/rollover`），新位置已有資料時不會覆蓋。
 
 ### 第一次上線
 
 1. 部署新版 `database.rules.json`（Firebase 主控台 → Realtime Database → 規則）。
-2. 第一位用 LINE 登入管理端的人會看到「設定第一位系統管理員」，按下後成為 `sys`；之後的人一律要用邀請連結。
+2. 第一位系統管理員不能從網頁登記（避免被不相干的人搶先）。全新的 Firebase 專案請先用 LINE 登入一次，再到 Realtime Database 主控台手動建立：`<root>/admins/<帳號識別碼>` 填 `name`、`role: sys`、`status: active`，以及 `<root>/settings/bootstrapped: true`。之後的人一律要用邀請連結。
 3. 舊資料中講師的 `lineUid` 不受影響；新綁定改為「講師輸入綁定碼 → 單位負責人在名冊確認」。
 
 ### Worker（LINE 機器人）
 
-- `wrangler.toml` 新增每小時 Cron，依 `reminderRules` 自動推播（台北時間；同一規則一天只跑一次，紀錄寫入 `reminderLogs/auto_*`）。
+- `wrangler.toml` 每 5 分鐘 Cron，依 `reminderRules` 自動推播（台北時間；同一規則一天只跑一次，紀錄寫入 `reminderLogs/auto_*`）。每次最多推 30 位，沒推完的下次接著推，避免超過免費方案每次 50 次對外連線的上限。
+- 講師端只讀得到自己的資料：綁定碼由 `/bind/lookup` 查詢，只回傳姓名和單位。
 - **LIFF 綁定**：`config.js` 的 `liffId` 與 `wrangler.toml` 的 `LIFF_ID` 要相同，Endpoint URL 為 `pwa.html`。網址加 `?bind=綁定碼` 會在登入後帶入並請講師確認姓名；雙聯留存聯印有個人 QR Code。講師把綁定碼傳給機器人會收到「一鍵綁定」。
   - LINE Login 與 Messaging API 兩個 channel 必須在同一個 Provider，否則機器人認不出已綁定的講師。
 - **1 對 1 問答填寫**（`worker/chat-flow.js`）：講師傳「新增目標」，機器人一題一題問目標、關鍵成果、衡量方式、做法、原因，並提示可以再補充什麼，確認後才寫入 `lecturers/{id}/goals`。
   - 草稿存在 `chatDrafts/{LINE userId}`，只有 Worker 的服務帳戶能讀寫，`database.rules.json` 不用改；12 小時沒動會先問要不要接著填，7 天後失效。
   - 必須設定 `LINE_MESSAGING_SECRET`，否則不啟用（避免有人冒名寫入）。群組內只會請講師改到 1 對 1。
-  - 測試：`node --test worker/chat-flow.test.mjs`。
+  - 測試：`node --test worker/chat-flow.test.mjs worker/team.test.mjs`。
 - **對話意圖判斷**（`worker/intent.js`，Gemini Decision 2）：關鍵字對不上，或填寫途中說了「看不懂」「等一下再填」「想改前面的」時，判斷講師想做什麼。只做分類，回覆仍是固定卡片；儲存、放棄、送出一律由本人按鈕確認。
   - 開關在 `wrangler.toml` 的 `INTENT_MODE`：`off`（預設）→ `shadow`（只記錄判斷結果，回覆不變）→ `on`。金鑰用 `npx wrangler secret put GEMINI_API_KEY` 設定。
   - 把握 0.8 以上直接照辦、0.5～0.8 先問一句、更低給選單。逾時（1.5 秒）、連不上時自動照原本的關鍵字規則。
