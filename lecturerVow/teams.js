@@ -9,5 +9,5 @@
  */
 globalThis.VOW_TEAMS = [
   { id: 'zhongshu', name: '忠恕學院', oaName: '講師愿力表', root: 'vow2026', year: 2026, open: true },
-  { id: 'tdmid', name: '天達分部-中級部', oaName: '中級部講師愿力表', root: 'tdmid2027', year: 2027, open: false }
+  { id: 'tdmid', name: '天達分部-中級部', oaName: '天達分部愿力表', root: 'tdmid2027', year: 2027, open: false }
 ];
