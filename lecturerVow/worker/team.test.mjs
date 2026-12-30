@@ -82,3 +82,18 @@ test('自動提醒分批：全部送到、不重複，每次連線少於 50', as
   } finally { globalThis.Date = Real; }
   assert.equal(sent.length, 100); assert.equal(new Set(sent.map((s) => s.to)).size, 100);
 });
+test('不分單位的團隊：機器人不提單位；分單位的團隊照舊', async () => {
+  const say = async (team, text) => {
+    const [path, secret] = team === HOME ? ['/line/webhook', 'hs'] : [`/line/webhook/${team.id}`, 'ms'];
+    db[team.root].settings = { units: [{ name: '甲' }, { name: '乙' }] };
+    const body = JSON.stringify({ events: [{ type: 'message', replyToken: 'r', webhookEventId: String(Math.random()), source: { type: 'user', userId: 'A' }, message: { type: 'text', text } }] });
+    sent = [];
+    await worker.fetch(new Request(`https://w.test${path}`, { method: 'POST', body, headers: { 'x-line-signature': createHmac('sha256', secret).update(body).digest('base64') } }), env);
+    return JSON.stringify(sent[0]);
+  };
+  assert.ok(TEAM.noUnit);
+  for (const t of ['綁定', '怎麼用', '修改資料', '修改單位']) assert.doesNotMatch(await say(TEAM, t), /單位/, t);
+  assert.match(await say(TEAM, '修改單位'), /要修改哪一項/);
+  assert.match(await say(HOME, '綁定'), /單位/);
+  assert.match(await say(HOME, '修改單位'), /正確的單位是哪一個/);
+});

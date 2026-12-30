@@ -49,6 +49,8 @@
     return null;
   }
 
+  const NO_UNIT = TEAM.noUnit; // 全團隊同一個單位：不顯示、也不用選
+  const LEAD = NO_UNIT ? '負責人' : '單位負責人';
   function unitsList() {
     const E = global.VowEngine;
     const list = E && E.activeUnits ? E.activeUnits() : [];
@@ -166,7 +168,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
       clearTimeout(slow);
       if (r && r.ok === false) {
         const code = (r.error && r.error.code) || '';
-        showToast(code === 'PERMISSION_DENIED' ? '這次沒有存到：沒有權限，請洽單位負責人' : '這次沒有存到雲端，請檢查網路後再按一次');
+        showToast(code === 'PERMISSION_DENIED' ? `這次沒有存到：沒有權限，請洽${LEAD}` : '這次沒有存到雲端，請檢查網路後再按一次');
       }
       return r;
     });
@@ -328,7 +330,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
     const what = diff
       ? [diff.goals && `${diff.goals} 個目標`, diff.krs && `${diff.krs} 項關鍵成果`, diff.months && `${diff.months} 筆月度回報`].filter(Boolean).join('、')
       : `${(lec.goals || []).length} 個目標、${krs} 項關鍵成果`;
-    const badUnit = !diff && !unitsList().includes(lec.unit);
+    const badUnit = !NO_UNIT && !diff && !unitsList().includes(lec.unit);
     return `
       <div class="v2-card v2-login-help no-print">
         <b>這支手機有還沒上傳的資料</b>
@@ -358,7 +360,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
     const unitEl = document.getElementById('importUnit');
     const rec = mine
       ? global.VowEngine.mergeLecturer(mine, lec).merged
-      : { ...lec, unit: unitEl ? unitEl.value : lec.unit, lineUid: state.cloudUid, lineBound: true, status: 'active' };
+      : { ...lec, unit: NO_UNIT ? unitsList()[0] : unitEl ? unitEl.value : lec.unit, lineUid: state.cloudUid, lineBound: true, status: 'active' };
     const before = mine ? JSON.parse(JSON.stringify(mine)) : null;
     importing = true;
     saveMine(rec).then((r) => {
@@ -424,7 +426,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
                 <span class="v2-iconbtn" aria-hidden="true">${icon('plus')}</span>
                 <span style="flex:1;display:flex;flex-direction:column;gap:2px;">
                   <b style="font-size:15px;">第一次使用，直接建立</b>
-                  <span class="v2-mute" style="font-size:13px;">填姓名、單位與年度愿景，約 1 分鐘</span>
+                  <span class="v2-mute" style="font-size:13px;">填姓名${NO_UNIT ? '' : '、單位'}與年度愿景，約 1 分鐘</span>
                 </span>
                 <span class="chev">${icon('right')}</span>
               </summary>
@@ -432,9 +434,9 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
                 <label class="v2-q" style="display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:700;">講師姓名
                   <input id="selfName" class="v2-input" type="text" required placeholder="請輸入您的姓名" />
                 </label>
-                <label style="display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:700;">所屬單位
+                ${NO_UNIT ? '' : `<label style="display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:700;">所屬單位
                   <select id="selfUnit" class="v2-input">${unitsList().map((u) => `<option value="${esc(u)}">${esc(u)}</option>`).join('')}</select>
-                </label>
+                </label>`}
                 <label style="display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:700;">${YEAR} 年度核心精進愿景
                   <input id="selfVision" class="v2-input" type="text" required placeholder="例如：讓自己的道學更精進" />
                 </label>
@@ -464,7 +466,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
     if (state.bindHit.error) return simplePage('連線不穩，查不到綁定碼', '請確認網路後再試一次。', '<button type="button" class="v2-btn v2-btn-primary" data-action="bind-retry">再試一次</button>');
     const found = state.bindHit.found;
     const problem = !found ? `找不到綁定碼「${esc(state.bindCode)}」，請核對後再輸入一次。`
-      : found.lineUid ? '這組綁定碼已被其他 LINE 帳號使用，請洽單位負責人。' : '';
+      : found.lineUid ? `這組綁定碼已被其他 LINE 帳號使用，請洽${LEAD}。` : '';
     return `
       <div class="v2 v2-onb">
         <section class="v2-onb-hero"><div class="v2-onb-hero-in">
@@ -474,7 +476,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
         </div></section>
         <div class="v2-onb-body"><div class="v2-onb-body-in">
           <div class="v2-card" style="padding:18px;line-height:1.8;">
-            ${problem || `<div style="font-size:22px;font-weight:700;">${esc(found.name)} 講師</div><div class="v2-mute">${esc(found.unit)}</div>`}
+            ${problem || `<div style="font-size:22px;font-weight:700;">${esc(found.name)} 講師</div>${NO_UNIT ? '' : `<div class="v2-mute">${esc(found.unit)}</div>`}`}
           </div>
           ${problem ? '' : '<button type="button" class="v2-btn v2-btn-primary" style="height:56px;font-size:17px;" data-action="bind-yes">這是我，送出綁定</button>'}
           <button type="button" class="v2-btn v2-btn-line" data-action="bind-no">${problem ? '重新輸入綁定碼' : '不是我，重新輸入'}</button>
@@ -552,7 +554,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
         <section class="v2-onb-hero"><div class="v2-onb-hero-in">
           <div class="v2-logo">愿</div>
           <h1>綁定申請已送出</h1>
-          <p>已請 ${esc(pb.lec.unit)} 的負責人確認「${esc(pb.lec.name)}」是您本人。確認後這個畫面會自動進入您的愿力表，通常一兩天內完成。</p>
+          <p>已請${NO_UNIT ? '' : ` ${esc(pb.lec.unit)} 的`}負責人確認「${esc(pb.lec.name)}」是您本人。確認後這個畫面會自動進入您的愿力表，通常一兩天內完成。</p>
         </div></section>
         <div class="v2-onb-body"><div class="v2-onb-body-in">
           <div class="v2-card" style="padding:16px;line-height:1.8;font-size:15px;">
@@ -632,7 +634,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
         </section>`).join('')}
       ${note ? `
       <section class="v2-card v2-encourage">
-        <div class="v2-label" style="font-size:16px;">${note.m} 月 · ${esc(note.by || '單位負責人')} 給您的勉勵</div>
+        <div class="v2-label" style="font-size:16px;">${note.m} 月 · ${esc(note.by || LEAD)} 給您的勉勵</div>
         <div class="v2-encourage-t">${esc(note.text)}</div>
       </section>` : ''}`;
   }
@@ -785,7 +787,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
   function accountFoot(lec) {
     const g = isSynced() && global.VowStore.googleEmail();
     return `${g ? `<p class="vh-foot">已綁定 Google：${esc(g)}</p>` : ''}
-      <p class="vh-foot">${esc(lec.name)} 講師 · ${esc(lec.unit)}<br>${isSynced() ? '資料已存到雲端' : '資料只存在這支手機'}</p>
+      <p class="vh-foot">${esc(lec.name)} 講師${NO_UNIT ? '' : ` · ${esc(lec.unit)}`}<br>${isSynced() ? '資料已存到雲端' : '資料只存在這支手機'}</p>
       ${isSynced() ? `<p class="vh-foot">${lec.profileReq ? '您申請的資料修改，管理員處理中。' : lec.profileResult ? (lec.profileResult.ok ? '您申請的資料修改已經處理好了。' : `您申請的資料修改沒有通過。${lec.profileResult.reason ? `原因：${esc(lec.profileResult.reason)}` : ''}`) : '姓名或單位要更正，請在 LINE 傳「修改資料」給我們。'}</p>` : ''}`;
   }
   function renderMonths(lec) {
@@ -907,7 +909,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
       </section>
       ${note ? `
       <section class="vk-card vk-note">
-        <div class="vk-label">${esc(note.by || '單位負責人')}對您說</div>
+        <div class="vk-label">${esc(note.by || LEAD)}對您說</div>
         <p>${esc(note.text)}</p>
         ${canSpeak ? `<button type="button" class="vh-second" data-action="speak" data-text="${esc(note.text)}">${icon('chat', '')}唸給我聽</button>` : ''}
       </section>` : ''}`;
@@ -1047,7 +1049,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
       <section class="vk-main vk-ask-lead">
         <h2>不會用，可以問人</h2>
         <ol class="vk-ask">
-          <li><b>問單位的負責人</b><span>${esc(lec.unit)}${lead ? ` ${esc(lead)}` : ''}</span></li>
+          <li><b>問${NO_UNIT ? '' : '單位的'}負責人</b><span>${NO_UNIT ? esc(lead) : `${esc(lec.unit)}${lead ? ` ${esc(lead)}` : ''}`}</span></li>
           <li><b>問 LINE 小幫手</b><span>在 LINE 傳「怎麼用」三個字給小幫手，它會告訴您可以怎麼做</span></li>
         </ol>
       </section>
@@ -1114,7 +1116,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
     return `
       <header class="vg-top no-print">
         <div class="v2-logo" aria-hidden="true">愿</div>
-        <div class="vg-id"><b>${esc(lec.name)} 講師</b><span>${esc(lec.unit)} · ${isSynced() ? '雲端已同步' : '資料在這支手機'}</span></div>
+        <div class="vg-id"><b>${esc(lec.name)} 講師</b><span>${NO_UNIT ? '' : `${esc(lec.unit)} · `}${isSynced() ? '雲端已同步' : '資料在這支手機'}</span></div>
         <button type="button" class="vg-mode" data-action="set-mode" data-mode="home" aria-label="換成家常版">家常版</button>
       </header>
       ${has ? `
@@ -1337,7 +1339,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
     document.body.classList.remove('elder-mode');
     if (state.teamPick) { root.innerHTML = renderTeamPick(); bindEvents(); return; }
     if (global.VowStore.isTeamMissing()) {
-      root.innerHTML = simplePage('這個團隊還沒開放', `「${esc(TEAM.current.name)}」的愿力表還在準備中，請洽您的單位負責人。`, `<button type="button" class="v2-btn v2-btn-line" data-action="team" data-id="${esc(TEAM.home.id)}">到${esc(TEAM.home.name)}</button>`);
+      root.innerHTML = simplePage('這個團隊還沒開放', `「${esc(TEAM.current.name)}」的愿力表還在準備中，請洽您的${LEAD}。`, `<button type="button" class="v2-btn v2-btn-line" data-action="team" data-id="${esc(TEAM.home.id)}">到${esc(TEAM.home.name)}</button>`);
       bindEvents();
       return;
     }
@@ -1373,7 +1375,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
     if (state.bindCode && state.cloudUid && global.VowStore.isLecturersLoaded()) {
       const mineToo = global.VowEngine.normalizeBindCode(lec.bindCode) === state.bindCode;
       setBind('');
-      showToast(mineToo ? '您已完成綁定' : `這個 LINE 已綁定「${lec.name}」，要換人請洽單位負責人`);
+      showToast(mineToo ? '您已完成綁定' : `這個 LINE 已綁定「${lec.name}」，要換人請洽${LEAD}`);
     }
     // 別的裝置刪掉了正在看的那一項
     if (state.tab === 'fill' && !(state.fill && findKr(lec, state.fill.goalId, state.fill.krId))) state.tab = 'overview';
@@ -1419,14 +1421,14 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
       const policy = (E.getSettings().lateEditPolicy) || 'reason';
       const dl = E.deadlineOf(YEAR, m);
       if (policy === 'lock') {
-        refuse(`${m} 月已於 ${dl.getMonth() + 1}/${dl.getDate()} 截止，需要修改請洽單位負責人`);
+        refuse(`${m} 月已於 ${dl.getMonth() + 1}/${dl.getDate()} 截止，需要修改請洽${LEAD}`);
         return;
       }
       if (policy === 'reason') {
         state.lateReason = state.lateReason || {};
         let reason = state.lateReason[m];
         if (!reason) {
-          reason = (global.prompt(`${m} 月的回報已於 ${dl.getMonth() + 1}/${dl.getDate()} 截止。\n請簡單寫下補登或修改的原因（單位負責人會看到）：`) || '').trim();
+          reason = (global.prompt(`${m} 月的回報已於 ${dl.getMonth() + 1}/${dl.getDate()} 截止。\n請簡單寫下補登或修改的原因（${LEAD}會看到）：`) || '').trim();
           if (!reason) { refuse(keepText ? '沒有填原因，還沒有存。填的內容還在，可以再按一次「存好」' : '沒有填原因，這次修改未儲存'); return; }
           state.lateReason[m] = reason;
           if (!lec.lateEdits || typeof lec.lateEdits !== 'object') lec.lateEdits = {};
@@ -1619,11 +1621,13 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
           if (!global.VowStore.isLecturersLoaded()) { showToast('正在讀取雲端資料，請稍候幾秒再按一次'); return; }
           if (getMyLecturer()) { render(); showToast('已找到您原本的愿力表，不需要重新建立'); return; }
         }
+        // 團隊的單位還沒讀到就建立，會填成別團隊的預設單位
+        if (NO_UNIT && HAS_CLOUD && !global.VowStore.get('settings')) { showToast('正在讀取雲端資料，請稍候幾秒再按一次'); return; }
         const newId = 'L_' + (global.VowStore.newId ? global.VowStore.newId() : Date.now().toString(36));
         const newLec = {
           id: newId,
           name,
-          unit: document.getElementById('selfUnit').value,
+          unit: NO_UNIT ? unitsList()[0] : document.getElementById('selfUnit').value,
           role: 'lecturer',
           inputMode: 'digital',
           lineBound: Boolean(state.cloudUid),

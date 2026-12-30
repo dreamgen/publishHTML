@@ -18,12 +18,13 @@
   const DRAFT_KEY = TEAM.key('vow_paper_draft_v3');
   const INVITE_KEY = TEAM.key('vow_pending_invite');
 
+  const NO_UNIT = TEAM.noUnit; // 全團隊同一個單位：不顯示單位，管轄範圍自動帶入
   const ROLES = {
     sys: { label: '系統管理員', desc: '帳號權限、後台參數、年度結轉' },
-    super: { label: '總管理員', desc: '跨單位檢閱與作業，不能改系統參數' },
-    unit: { label: '單位負責人', desc: '檢閱、簽核、提醒本單位講師' },
+    super: { label: '總管理員', desc: NO_UNIT ? '檢閱與作業，不能改系統參數' : '跨單位檢閱與作業，不能改系統參數' },
+    unit: { label: NO_UNIT ? '負責人' : '單位負責人', desc: NO_UNIT ? '檢閱、簽核、提醒講師' : '檢閱、簽核、提醒本單位講師' },
     paper: { label: '代登服務員', desc: '只做紙本建檔、月度代登與列印' },
-    viewer: { label: '檢閱者', desc: '看單位檢閱與呈表，可留勉勵' }
+    viewer: { label: '檢閱者', desc: NO_UNIT ? '看檢閱與呈表，可留勉勵' : '看單位檢閱與呈表，可留勉勵' }
   };
   const DEMO_USERS = {
     sys: { uid: 'demo-sys', name: '黃秀琴', role: 'sys', units: {}, status: 'active' },
@@ -132,6 +133,10 @@
   function unitsAll() {
     return settings().units.filter((u) => u.active !== false).map((u) => u.name);
   }
+  /** 不分單位的團隊：管轄範圍就是全部 */
+  const allUnits = () => Object.fromEntries(unitsAll().map((u) => [u, true]));
+  const HIDE = NO_UNIT ? 'style="display:none;"' : '';
+  const unitTag = (l) => (NO_UNIT || !l.unit ? '' : ` · ${esc(l.unit)}`);
   function role() {
     return state.me ? state.me.role : null;
   }
@@ -172,7 +177,7 @@
     state.lect.unit = 'ALL';
     if (!canView(state.view)) state.view = 'home';
     render();
-    showToast(u ? `已切換為單位負責人版面（${u}）` : '已切回系統管理版面');
+    showToast(u ? `已切換為${ROLES.unit.label}版面${NO_UNIT ? '' : `（${u}）`}` : '已切回系統管理版面');
   }
   /** 參數裡寫的負責人是自己的單位，排在前面 */
   function myLeadUnits() {
@@ -315,7 +320,7 @@
     if (g.kind === 'login') {
       body = `
         <h1>管理端登入</h1>
-        <p>請用 LINE 登入。登入後依你的角色顯示可管理的單位與功能。</p>
+        <p>請用 LINE 登入。登入後依你的角色顯示可以使用的功能。</p>
         <a class="v2-btn v2-btn-primary" style="height:52px;" data-action="gate-login" href="${esc(S.lineLoginUrl())}">${ic('line')} 使用 LINE 登入</a>
         ${S.hasGoogleLogin() ? `
         <button type="button" class="v2-btn v2-btn-line a3-gbtn" style="height:52px;" data-action="gate-google">${GOOGLE_G} 使用 Google 帳號登入</button>
@@ -336,7 +341,7 @@
       const inv = g.invite;
       body = `
         <h1>接受邀請</h1>
-        <p>${esc(inv.createdByName || '系統管理員')} 邀請「${esc(inv.name)}」擔任 <strong>${esc(ROLES[inv.role] ? ROLES[inv.role].label : inv.role)}</strong>${Object.keys(inv.units || {}).length ? `，管轄：${esc(Object.keys(inv.units).join('、'))}` : ''}。</p>
+        <p>${esc(inv.createdByName || '系統管理員')} 邀請「${esc(inv.name)}」擔任 <strong>${esc(ROLES[inv.role] ? ROLES[inv.role].label : inv.role)}</strong>${Object.keys(inv.units || {}).length && !NO_UNIT ? `，管轄：${esc(Object.keys(inv.units).join('、'))}` : ''}。</p>
         <button type="button" class="v2-btn v2-btn-primary" data-action="gate-accept">接受邀請</button>`;
     } else if (g.kind === 'invalid-invite') {
       body = `<h1>邀請連結無法使用</h1><p>${esc(g.reason)}請向系統管理員索取新的邀請連結。</p><button type="button" class="v2-btn v2-btn-line" data-action="gate-clear-invite">回到登入狀態</button>`;
@@ -419,7 +424,7 @@
     const pendingAdmins = objVals(S.get('admins')).filter((a) => a.status === 'pending').length;
     const groups = [
       ['總覽', [['home', '首頁・今日待辦', 'home', badges]]],
-      ['檢閱', [['review', '單位檢閱', 'grid', pendingUnits ? pendingUnits.n : 0], ['lecturers', '講師名冊', 'users', 0]]],
+      ['檢閱', [['review', NO_UNIT ? '每月檢閱' : '單位檢閱', 'grid', pendingUnits ? pendingUnits.n : 0], ['lecturers', '講師名冊', 'users', 0]]],
       ['作業', [['paper', '紙本代登', 'paper', 0], ['print', '呈表列印', 'print', 0], ['remind', 'LINE 提醒', 'chat', 0]]],
       ['系統', [['users', '使用者與權限', 'shield', pendingAdmins], ['settings', '後台參數', 'gear', 0], ['audit', '操作紀錄', 'clock', 0]]]
     ];
@@ -446,18 +451,18 @@
             <select id="demoRole">${Object.keys(DEMO_USERS).map((k) => `<option value="${k}" ${state.demoRole === k ? 'selected' : ''}>${ROLES[k].label}（${DEMO_USERS[k].name}）</option>`).join('')}</select>` : ''}
           ${canSwitchView() ? (() => {
             const lead = myLeadUnits();
-            const rest = unitsAll().filter((u) => !lead.includes(u));
-            const opt = (u, tag) => `<option value="${esc(u)}" ${me.viewAs === u ? 'selected' : ''}>單位負責人：${esc(u)}${tag || ''}</option>`;
+            const rest = unitsAll().filter((u) => NO_UNIT || !lead.includes(u));
+            const opt = (u, tag) => `<option value="${esc(u)}" ${me.viewAs === u ? 'selected' : ''}>${NO_UNIT ? ROLES.unit.label : `單位負責人：${esc(u)}${tag || ''}`}</option>`;
             return `
             <label for="viewAs">版面</label>
             <select id="viewAs">
               <option value="" ${me.viewAs ? '' : 'selected'}>${esc(ROLES[state.realMe.role].label)}（全部功能）</option>
-              ${lead.length ? `<optgroup label="您負責的單位">${lead.map((u) => opt(u)).join('')}</optgroup><optgroup label="其他單位">${rest.map((u) => opt(u)).join('')}</optgroup>` : rest.map((u) => opt(u)).join('')}
+              ${lead.length && !NO_UNIT ? `<optgroup label="您負責的單位">${lead.map((u) => opt(u)).join('')}</optgroup><optgroup label="其他單位">${rest.map((u) => opt(u)).join('')}</optgroup>` : rest.map((u) => opt(u)).join('')}
             </select>`;
           })() : ''}
           <div class="a3-me">
             <div class="a3-avatar">${esc((me.name || '?').slice(0, 1))}</div>
-            <div style="min-width:0;"><div style="font-size:13px;font-weight:700;">${esc(me.name)}</div><div style="font-size:11px;color:#D8D3C6;">${esc(ROLES[me.role].label)} · ${esc(unitText || '未指派單位')}</div></div>
+            <div style="min-width:0;"><div style="font-size:13px;font-weight:700;">${esc(me.name)}</div><div style="font-size:11px;color:#D8D3C6;">${esc(ROLES[me.role].label)}${NO_UNIT ? '' : ` · ${esc(unitText || '未指派單位')}`}</div></div>
           </div>
           ${simpleAvailable() ? '<button type="button" class="v2-btn a3-simplebtn" data-action="simple-on">切換到簡易模式</button>' : ''}
           ${state.mode === 'firebase' && S.hasGoogleLogin() ? (S.googleEmail()
@@ -484,7 +489,7 @@
     }
     if (can('lect:manage')) {
       const n = profileRequestsInScope().length;
-      if (n) todos.push({ key: 'profile', n, title: '資料修改申請', d: '講師在 LINE 提出要更正姓名、單位等資料。', cta: '逐一處理', view: 'lecturers', tab: 'pending' });
+      if (n) todos.push({ key: 'profile', n, title: '資料修改申請', d: '講師在 LINE 提出要更正資料。', cta: '逐一處理', view: 'lecturers', tab: 'pending' });
     }
     if (NOW_M > 1 && can('view:review')) {
       const prev = LAST_M - 1;
@@ -493,7 +498,7 @@
     }
     if (NOW_M > 1 && can('view:review') && E.isMonthLocked(YEAR, LAST_M)) {
       const units = scopeUnits().filter((u) => !review(u, LAST_M).signedAt && lecs.some((l) => l.unit === u));
-      if (units.length) todos.push({ key: 'review', n: units.length, title: '待檢閱單位', d: `${LAST_M} 月已截止，${units.join('、')} 尚未簽核。`, cta: '開始檢閱', view: 'review', unit: units[0] });
+      if (units.length) todos.push({ key: 'review', n: units.length, title: NO_UNIT ? '待檢閱' : '待檢閱單位', d: `${LAST_M} 月已截止，${NO_UNIT ? '' : `${units.join('、')} `}尚未簽核。`, cta: '開始檢閱', view: 'review', unit: units[0] });
     }
     if (can('view:review')) {
       const since = Date.now() - 14 * DAY;
@@ -546,7 +551,7 @@
         <section class="v2-card a3-chart" style="flex:1 1 520px;">
           <div class="v2-row" style="flex-wrap:wrap;">
             <h2 class="a3-h2">全年回報率 <small>至少回報一項的講師比例</small></h2>
-            <div class="v2-chips">${['ALL', ...unitsChips].map((u) => `<button type="button" class="${state.homeUnit === u ? 'on' : ''}" data-action="home-unit" data-unit="${esc(u)}">${u === 'ALL' ? '全部' : esc(u)}</button>`).join('')}</div>
+            <div class="v2-chips">${(NO_UNIT ? [] : ['ALL', ...unitsChips]).map((u) => `<button type="button" class="${state.homeUnit === u ? 'on' : ''}" data-action="home-unit" data-unit="${esc(u)}">${u === 'ALL' ? '全部' : esc(u)}</button>`).join('')}</div>
           </div>
           <div class="a3-bars" role="img" aria-label="1 到 ${NOW_M} 月回報率">
             ${bars.map((b) => `<div class="a3-bar"><span>${b.r === null ? '' : `${b.r}%`}</span><i class="${b.r === null ? 'future' : (b.m === NOW_M ? 'cur' : (b.r < 70 ? 'low' : ''))}" style="height:${b.r === null ? 4 : Math.max(4, Math.round(b.r * 1.3))}px"></i><small>${b.m} 月</small></div>`).join('')}
@@ -559,7 +564,7 @@
         </section>` : ''}
       </div>
 
-      <section class="v2-card v2-tablecard">
+      <section class="v2-card v2-tablecard" ${NO_UNIT ? 'style="display:none;"' : ''}>
         <div class="a3-thead a3-grid-units"><span>單位</span><span>負責人</span><span>講師</span><span>${LAST_M} 月回報率</span><span>${LAST_M} 月檢閱</span><span></span></div>
         ${unitsChips.map((u) => {
           const inU = lecs.filter((l) => l.unit === u);
@@ -607,7 +612,7 @@
       </div>`;
     }).join('');
 
-    let panel = '<div class="v2-card v2-mute">這個單位還沒有講師。</div>';
+    let panel = `<div class="v2-card v2-mute">${NO_UNIT ? '' : '這個單位'}還沒有講師。</div>`;
     if (sel) {
       const st = computeLecturerStats(sel);
       const refl = [];
@@ -640,8 +645,8 @@
     }
 
     return `
-      ${head(`單位檢閱 · ${isWide() ? '全部單位' : '只顯示你負責的單位'}`, `${esc(unit)} · ${m} 月`, `
-        <select id="rvUnit" class="a3-select" aria-label="單位">${units.map((u) => `<option ${u === unit ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>
+      ${head(NO_UNIT ? '每月檢閱' : `單位檢閱 · ${isWide() ? '全部單位' : '只顯示你負責的單位'}`, `${NO_UNIT ? '' : `${esc(unit)} · `}${m} 月`, `
+        <select id="rvUnit" ${HIDE} class="a3-select" aria-label="單位">${units.map((u) => `<option ${u === unit ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>
         <select id="rvMonth" class="a3-select" aria-label="月份">${Array.from({ length: NOW_M }, (_, i) => i + 1).map((mm) => `<option value="${mm}" ${mm === m ? 'selected' : ''}>${mm} 月${E.isMonthLocked(YEAR, mm) ? '（已截止）' : '（進行中）'}</option>`).join('')}</select>
         ${can('view:remind') && unreported.some((l) => l.lineUid) ? `<button type="button" class="v2-btn v2-btn-line" style="height:40px;border-color:#5F6F58;" data-action="rv-remind">提醒 ${unreported.filter((l) => l.lineUid).length} 位未完成</button>` : ''}`)}
       <div class="a3-cols">
@@ -659,7 +664,7 @@
         <aside style="flex:1 1 340px;min-width:300px;display:flex;flex-direction:column;gap:12px;">
           ${panel}
           <section class="v2-card a3-panel">
-            <div style="font-size:15px;font-weight:700;">${m} 月單位簽核</div>
+            <div style="font-size:15px;font-weight:700;">${m} 月${NO_UNIT ? '' : '單位'}簽核</div>
             ${rv.signedAt ? `
               <div class="a3-okbox">已由 ${esc(rv.signedByName || '')} 於 ${fmtTime(rv.signedAt)} 簽核</div>
               ${can('review:unsign', unit) ? '<button type="button" class="v2-btn v2-btn-line" data-action="rv-unsign">撤回簽核</button>' : ''}` : `
@@ -727,7 +732,7 @@
         <div style="font-size:14px;font-weight:700;">待審核綁定 ${reqs.length} 位 <span style="font-weight:400;font-size:13px;color:#5A5751;">請核對 LINE 名稱與名冊姓名是否同一人，避免有人認領別人的愿力表</span></div>
         ${reqs.map((r) => `
           <div class="a3-pendrow">
-            <span><strong>${esc(r.lec.name)}</strong><br><small>${esc(r.lec.bindCode || r.lec.id)} · ${esc(r.lec.unit)}</small></span>
+            <span><strong>${esc(r.lec.name)}</strong><br><small>${esc(r.lec.bindCode || r.lec.id)}${unitTag(r.lec)}</small></span>
             <span style="font-size:13px;">LINE 名稱：<strong>${esc(r.name || '（未提供）')}</strong></span>
             <span style="font-size:12px;color:#6B6862;">${fmtTime(r.at)}</span>
             <span style="display:flex;gap:6px;">
@@ -743,7 +748,7 @@
         <div class="v2-filters">
           <div class="v2-search">${ic('search')}<input id="lectSearch" type="search" placeholder="搜尋姓名、綁定碼或電話" aria-label="搜尋講師" value="${esc(f.q)}"></div>
           <div class="v2-filters-r">
-            <select id="lectUnit" aria-label="單位"><option value="ALL">全部單位</option>${scopeUnits().map((u) => `<option ${f.unit === u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>
+            <select id="lectUnit" ${HIDE} aria-label="單位"><option value="ALL">全部單位</option>${scopeUnits().map((u) => `<option ${f.unit === u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>
             <select id="lectLine" aria-label="LINE 綁定"><option value="ALL">LINE：全部</option><option value="bound" ${f.line === 'bound' ? 'selected' : ''}>已綁定</option><option value="unbound" ${f.line === 'unbound' ? 'selected' : ''}>未綁定</option></select>
             <select id="lectCare" aria-label="需要關心"><option value="ALL">狀況：全部</option><option value="nogoal" ${f.care === 'nogoal' ? 'selected' : ''}>未填目標</option><option value="month" ${f.care === 'month' ? 'selected' : ''}>本月未達成（${NOW_M} 月）</option><option value="waiting" ${f.care === 'waiting' ? 'selected' : ''}>申請或提問未答</option></select>
           </div>
@@ -756,13 +761,13 @@
               <button type="button" class="v2-btn v2-btn-primary" data-action="bulk-print">${ic('print')} 列印呈表</button>
             </div></div>` : ''}
         <div class="v2-tscroll"><div style="min-width:780px;">
-          <div class="a3-thead a3-grid-lect"><span><input type="checkbox" class="v2-check" id="lectAll" ${allChecked ? 'checked' : ''} aria-label="全選"></span>${th('name', '講師')}${th('unit', '單位')}${th('mode', '立愿方式')}${th('line', 'LINE')}${th('rate', '年度達成率')}${th('status', '狀態')}</div>
+          <div class="a3-thead a3-grid-lect${NO_UNIT ? ' nounit' : ''}"><span><input type="checkbox" class="v2-check" id="lectAll" ${allChecked ? 'checked' : ''} aria-label="全選"></span>${th('name', '講師')}${NO_UNIT ? '' : th('unit', '單位')}${th('mode', '立愿方式')}${th('line', 'LINE')}${th('rate', '年度達成率')}${th('status', '狀態')}</div>
           ${list.map((l) => {
             const st = { rate: rateOf[l.id] };
-            return `<div class="a3-trow a3-grid-lect clickable ${state.drawer && state.drawer.id === l.id ? 'sel' : ''} ${l.status === 'disabled' ? 'off' : ''}" data-action="open-lecturer" data-id="${esc(l.id)}">
+            return `<div class="a3-trow a3-grid-lect${NO_UNIT ? ' nounit' : ''} clickable ${state.drawer && state.drawer.id === l.id ? 'sel' : ''} ${l.status === 'disabled' ? 'off' : ''}" data-action="open-lecturer" data-id="${esc(l.id)}">
               <span><input type="checkbox" class="v2-check" data-select-id="${esc(l.id)}" ${state.selected[l.id] ? 'checked' : ''} aria-label="選取 ${esc(l.name)}"></span>
               <span class="v2-tname"><b>${esc(l.name)}</b><small>${esc(l.bindCode || l.id)}</small></span>
-              <span>${esc(l.unit)}</span>
+              ${NO_UNIT ? '' : `<span>${esc(l.unit)}</span>`}
               <span><span class="v2-tag ${l.inputMode === 'paper' ? 'tg-paper' : 'tg-digital'}">${l.inputMode === 'paper' ? '紙本組' : '電子自填'}</span></span>
               <span style="font-size:13px;color:${l.lineUid ? '#3F4D39' : '#8F3F22'};">${l.lineUid ? '✓ 已綁定' : '未綁定'}</span>
               <span class="v2-trate"><span class="v2-bar"><i style="width:${st.rate}%"></i></span><b>${st.rate}%</b></span>
@@ -774,7 +779,7 @@
       </div>`;
 
     return `
-      ${head(`講師名冊 · ${YEAR} 年度${isWide() ? '' : ` · ${esc(Object.keys(state.me.units).join('、'))}`}`, `${all.filter((l) => l.status !== 'disabled').length} 位講師`, `
+      ${head(`講師名冊 · ${YEAR} 年度${isWide() || NO_UNIT ? '' : ` · ${esc(Object.keys(state.me.units).join('、'))}`}`, `${all.filter((l) => l.status !== 'disabled').length} 位講師`, `
         ${can('export:csv') ? `<button type="button" class="v2-btn v2-btn-line" data-action="export-csv">${ic('down')} 匯出 CSV</button>` : ''}
         ${can('lect:edit') ? `<button type="button" class="v2-btn v2-btn-primary" data-action="new-lecturer">${ic('plus')} 新增講師</button>` : ''}`)}
       <div class="a3-tabs" role="tablist" aria-label="名冊分類">${tabs.map(([k, t, n]) => `<button type="button" role="tab" aria-selected="${f.tab === k}" class="${f.tab === k ? 'on' : ''}" data-action="lect-tab" data-tab="${k}">${t} <em class="${k === 'pending' && n ? 'hot' : ''}">${n}</em></button>`).join('')}</div>
@@ -794,7 +799,7 @@
           const badUnit = r.unit && !unitsAll().includes(r.unit);
           return `
           <div class="a3-pendrow">
-            <span><strong>${esc(l.name)}</strong><br><small>${esc(l.bindCode || l.id)} · ${esc(l.unit)}</small></span>
+            <span><strong>${esc(l.name)}</strong><br><small>${esc(l.bindCode || l.id)}${unitTag(l)}</small></span>
             <span style="font-size:14px;line-height:1.7;min-width:0;overflow-wrap:anywhere;">
               ${diffs.map(([k, n]) => `${n}：${esc(l[k] || '未填')} → <strong>${esc(r[k])}</strong>`).join('<br>')}
               ${r.note ? `${diffs.length ? '<br>' : ''}其他：<strong>${esc(r.note)}</strong>` : ''}
@@ -827,7 +832,7 @@
           <button type="button" class="v2-iconbtn" aria-label="關閉" data-action="close-drawer">${ic('x')}</button>
         </div>
         <label class="v2-field">姓名<input id="dName" class="v2-input" value="${esc(lec.name)}" required></label>
-        <label class="v2-field">所屬單位
+        <label class="v2-field" ${unitOpts.length < 2 ? HIDE : ''}>所屬單位
           <select id="dUnit" class="v2-input">${allUnitsForTransfer.map((u) => `<option ${u === lec.unit ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>
           ${isNew ? '' : '<span class="a3-hint">轉單位後，原單位負責人就看不到這位講師；歷史回報會一起移過去。</span>'}
         </label>
@@ -873,6 +878,7 @@
     if (state.paper.draft) return state.paper.draft;
     try { state.paper.draft = JSON.parse(localStorage.getItem(DRAFT_KEY)) || null; } catch { state.paper.draft = null; }
     if (!state.paper.draft) state.paper.draft = emptyDraft();
+    if (NO_UNIT) state.paper.draft.unit = scopeUnits()[0] || ''; // 畫面上沒得選，草稿存的可能是改名前的
     return state.paper.draft;
   }
   function saveDraft() {
@@ -899,7 +905,7 @@
       if (!d.name.trim()) errs.push('請填講師姓名');
       if (!d.unit) errs.push('請選單位');
       const dup = allLecturers().find((l) => l.name === d.name.trim() && l.unit === d.unit);
-      if (dup) errs.push(`${d.unit} 已有「${d.name.trim()}」，若是同一人請到名冊編修`);
+      if (dup) errs.push(`${NO_UNIT ? '名冊' : d.unit} 已有「${d.name.trim()}」，若是同一人請到名冊編修`);
     }
     if (step >= 2) {
       const goals = d.goals.filter((g) => g.title.trim());
@@ -940,7 +946,7 @@
       body = `
         <div class="a3-form2">
           <label class="v2-field">講師姓名<input class="v2-input" data-pf="name" value="${esc(d.name)}" placeholder="照紙本上的簽名填寫"></label>
-          <label class="v2-field">所屬單位<select class="v2-input" data-pf="unit">${scopeUnits().map((u) => `<option ${u === d.unit ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></label>
+          <label class="v2-field" ${HIDE}>所屬單位<select class="v2-input" data-pf="unit">${scopeUnits().map((u) => `<option ${u === d.unit ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></label>
           <label class="v2-field" style="grid-column:1/-1;">年度核心精進愿景<input class="v2-input" data-pf="vision" value="${esc(d.vision)}" placeholder="紙本第一欄"></label>
           <label class="v2-field">聯絡電話（選填）<input class="v2-input" data-pf="phone" value="${esc(d.phone)}" inputmode="tel"></label>
         </div>`;
@@ -972,7 +978,7 @@
     } else {
       body = `
         <div class="a3-softbox" style="gap:6px;">
-          <div><strong>${esc(d.name)}</strong> · ${esc(d.unit)}${d.phone ? ` · ${esc(d.phone)}` : ''}</div>
+          <div><strong>${esc(d.name)}</strong>${unitTag(d)}${d.phone ? ` · ${esc(d.phone)}` : ''}</div>
           <div class="v2-mute">愿景：${esc(d.vision || '（未填）')}</div>
         </div>
         ${d.goals.filter((g) => g.title.trim()).map((g, gi) => `
@@ -1028,14 +1034,14 @@
         <div class="v2-filters">
           <div class="v2-filters-r">
             <select id="pmMonth" aria-label="月份">${Array.from({ length: NOW_M }, (_, i) => i + 1).map((mm) => `<option value="${mm}" ${mm === m ? 'selected' : ''}>${mm} 月</option>`).join('')}</select>
-            <select id="pmUnit" aria-label="單位"><option value="ALL">全部單位</option>${scopeUnits().map((u) => `<option ${unit === u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>
+            <select id="pmUnit" ${HIDE} aria-label="單位"><option value="ALL">全部單位</option>${scopeUnits().map((u) => `<option ${unit === u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>
           </div>
           <span style="font-size:13px;">已完成 ${done} / ${lecs.length} 位${locked ? ' · <span class="v2-tag st-part">已過截止日，代登會記錄為補登</span>' : ''}</span>
         </div>
         <div class="a3-hint" style="padding:0 16px 8px;">照紙本逐格輸入；跳到下一格用 Tab。紙本上沒寫的請留空，不要填 0。</div>
         ${lecs.length ? lecs.map((l) => `
           <div class="a3-pmlec">
-            <div class="a3-pmname"><strong>${esc(l.name)}</strong><small>${esc(l.unit)} · <span class="${STATUS[E.reportStatus(l, m)][1]}">${STATUS[E.reportStatus(l, m)][0]}</span></small></div>
+            <div class="a3-pmname"><strong>${esc(l.name)}</strong><small>${NO_UNIT ? '' : `${esc(l.unit)} · `}<span class="${STATUS[E.reportStatus(l, m)][1]}">${STATUS[E.reportStatus(l, m)][0]}</span></small></div>
             <div class="a3-pmkrs">${(l.goals || []).flatMap((g) => (g.krs || []).map((k) => `
               <label class="a3-pmkr"><span><span class="a3-code sm">${(TYPE_CODES.find((t) => t[1] === k.type) || ['?'])[0]}</span> ${esc(k.title)}</span>${monthInput(l, k, m)}</label>`)).join('') || '<span class="v2-mute">尚未設定小目標</span>'}</div>
           </div>`).join('') : '<div class="v2-mute" style="padding:24px;text-align:center;">沒有紙本組講師。到「講師名冊」把立愿方式改為紙本組，或先在「新講師建檔」建立。</div>'}
@@ -1048,7 +1054,7 @@
     const p = state.print;
     let list;
     if (p.mode === 'selected') list = scopeLecturers(true).filter((l) => state.selected[l.id]);
-    else if (p.mode === 'units') list = scopeLecturers(true).filter((l) => p.units[l.unit]);
+    else if (p.mode === 'units') list = scopeLecturers(true).filter((l) => NO_UNIT || p.units[l.unit]);
     else list = [];
     if (p.skipDisabled) list = list.filter((l) => l.status !== 'disabled');
     return list;
@@ -1077,11 +1083,11 @@
         <section class="v2-card a3-panel" style="flex:1 1 420px;">
           <div class="v2-field">要印什麼
             <div class="a3-radiocards">
-              ${[['units', '依單位', '整個單位一起印，法會前最常用'], ['selected', '名冊勾選', `在講師名冊勾選的 ${selCount} 位`], ['blank', '空白表', '給還沒建檔的講師手寫']].filter(([k]) => k !== 'blank' || can('print:blank')).map(([k, t, d]) => `
+              ${[NO_UNIT ? ['units', '全部講師', '整份名冊一起印，法會前最常用'] : ['units', '依單位', '整個單位一起印，法會前最常用'], ['selected', '名冊勾選', `在講師名冊勾選的 ${selCount} 位`], ['blank', '空白表', '給還沒建檔的講師手寫']].filter(([k]) => k !== 'blank' || can('print:blank')).map(([k, t, d]) => `
                 <button type="button" class="${p.mode === k ? 'on' : ''}" data-action="pr-mode" data-mode="${k}"><b>${t}</b><small>${d}</small></button>`).join('')}
             </div>
           </div>
-          ${p.mode === 'units' ? `<div class="v2-field">單位<div class="a3-checks">${units.map((u) => `<label><input type="checkbox" class="v2-check" data-pr-unit="${esc(u)}" ${p.units[u] ? 'checked' : ''}> ${esc(u)} <small>${scopeLecturers().filter((l) => l.unit === u).length} 位</small></label>`).join('')}</div></div>` : ''}
+          ${p.mode === 'units' && !NO_UNIT ? `<div class="v2-field">單位<div class="a3-checks">${units.map((u) => `<label><input type="checkbox" class="v2-check" data-pr-unit="${esc(u)}" ${p.units[u] ? 'checked' : ''}> ${esc(u)} <small>${scopeLecturers().filter((l) => l.unit === u).length} 位</small></label>`).join('')}</div></div>` : ''}
           ${p.mode === 'selected' && !selCount ? '<div class="a3-warnbox">還沒勾選講師。到「講師名冊」勾選後按「列印呈表」。</div>' : ''}
           ${p.mode === 'blank' ? `<label class="v2-field">份數<input id="prCopies" class="v2-input" type="number" min="1" max="200" value="${p.copies}"></label>` : ''}
           <div class="v2-field">版型
@@ -1089,17 +1095,17 @@
               <button type="button" class="${p.layout === 'single' ? 'on' : ''}" data-action="pr-layout" data-layout="single">單聯 · A4 橫式</button>
               <button type="button" class="${p.layout === 'dual' ? 'on' : ''}" data-action="pr-layout" data-layout="dual">雙聯 · A4 直式</button>
             </div>
-            <span class="a3-hint">${p.layout === 'dual' ? '上聯呈單位、下聯講師留存（含綁定碼），沿虛線裁開。' : '一人一張，適合呈表與歸檔。'}</span>
+            <span class="a3-hint">${p.layout === 'dual' ? `上聯呈${NO_UNIT ? '母堂' : '單位'}、下聯講師留存（含綁定碼），沿虛線裁開。` : '一人一張，適合呈表與歸檔。'}</span>
           </div>
           ${p.mode !== 'blank' ? `
           <div class="v2-field">選項
             <div class="a3-checks col">
-              <label><input type="checkbox" class="v2-check" data-pr-opt="summary" ${p.summary ? 'checked' : ''}> 每個單位前加一頁彙總（人數、回報率、星級分布）</label>
+              <label><input type="checkbox" class="v2-check" data-pr-opt="summary" ${p.summary ? 'checked' : ''}> ${NO_UNIT ? '前面' : '每個單位前'}加一頁彙總（人數、回報率、星級分布）</label>
               ${can('view:reflections') ? `<label><input type="checkbox" class="v2-check" data-pr-opt="notes" ${p.notes ? 'checked' : ''}> 印上檢閱者給的勉勵</label>` : ''}
               <label><input type="checkbox" class="v2-check" data-pr-opt="skipDisabled" ${p.skipDisabled ? 'checked' : ''}> 略過已停用講師</label>
             </div>
           </div>
-          <label class="v2-field">排序<select id="prSort" class="v2-input"><option value="unit" ${p.sort === 'unit' ? 'selected' : ''}>單位 → 姓名</option><option value="name" ${p.sort === 'name' ? 'selected' : ''}>姓名筆畫</option><option value="rate" ${p.sort === 'rate' ? 'selected' : ''}>達成率高到低</option></select></label>` : ''}
+          <label class="v2-field">排序<select id="prSort" class="v2-input">${NO_UNIT ? '' : `<option value="unit" ${p.sort === 'unit' ? 'selected' : ''}>單位 → 姓名</option>`}<option value="name" ${p.sort === 'name' ? 'selected' : ''}>姓名筆畫</option><option value="rate" ${p.sort === 'rate' ? 'selected' : ''}>達成率高到低</option></select></label>` : ''}
           <div class="a3-printsum"><span>共 <strong>${pages}</strong> 頁${p.mode !== 'blank' ? ` · ${list.length} 位講師` : ''}</span>
             <button type="button" class="v2-btn v2-btn-primary" ${pages ? '' : 'disabled'} data-action="pr-go">${ic('print')} 預覽並列印</button></div>
           <div class="a3-hint">列印對話框請選「無邊界／邊界：無」、縮放 100%。</div>
@@ -1166,7 +1172,7 @@
         <section class="v2-card a3-panel" style="flex:1 1 440px;">
           <h2 class="a3-h2">1. 誰要收到</h2>
           <div class="a3-form2">
-            <label class="v2-field">單位<select id="rmUnit" class="v2-input"><option value="ALL">我負責的全部單位</option>${scopeUnits().map((u) => `<option ${r.unit === u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></label>
+            <label class="v2-field" ${HIDE}>單位<select id="rmUnit" class="v2-input"><option value="ALL">我負責的全部單位</option>${scopeUnits().map((u) => `<option ${r.unit === u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></label>
             <label class="v2-field">條件<select id="rmStatus" class="v2-input">
               ${[['pending', `${NOW_M} 月尚未完成（含部分）`], ['todo', `${NOW_M} 月完全未回報`], ['care', '連續兩個月沒回報（需要關心）'], ['selected', '名冊勾選的講師'], ['all', '全部講師']].map(([k, t]) => `<option value="${k}" ${r.status === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
           </div>
@@ -1181,7 +1187,7 @@
             <button type="button" class="${r.kind === 'reminder' ? 'on' : ''}" data-action="rm-kind" data-kind="reminder">回報提醒卡</button>
             <button type="button" class="${r.kind === 'stars' ? 'on' : ''}" data-action="rm-kind" data-kind="stars">星級鼓勵卡</button>
           </div>
-          <label class="v2-field">卡片上方的文字（可用 {姓名}{單位}{月份}{未回報數}{截止日}）<textarea id="rmText" class="v2-input" rows="3">${esc(text)}</textarea></label>
+          <label class="v2-field">卡片上方的文字（可用 {姓名}${NO_UNIT ? '' : '{單位}'}{月份}{未回報數}{截止日}）<textarea id="rmText" class="v2-input" rows="3">${esc(text)}</textarea></label>
           <div class="a3-bubble"><small>預覽（${esc(sample.name)}）</small>${esc(fillTpl(text, sample, NOW_M)).replace(/\n/g, '<br>')}<div class="a3-bubble-card">${r.kind === 'stars' ? '★ 年度星級卡' : `${NOW_M} 月回報卡 · 一鍵開啟回報`}</div></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             ${state.mode === 'firebase' ? '<button type="button" class="v2-btn v2-btn-line" data-action="rm-test">先傳給自己看</button>' : ''}
@@ -1235,8 +1241,8 @@
       return `<div class="a3-useredit">
         <label class="v2-field">姓名<input id="ueName" class="v2-input" value="${esc(e.name)}"></label>
         <label class="v2-field">角色<select id="ueRole" class="v2-input">${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${e.role === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
-        ${['unit', 'paper', 'viewer'].includes(e.role) ? `<div class="v2-field" style="grid-column:1/-1;">管轄單位<div class="a3-checks">${unitsAll().map((n) => `<label><input type="checkbox" class="v2-check" data-ue-unit="${esc(n)}" ${e.units[n] ? 'checked' : ''}> ${esc(n)}</label>`).join('')}</div></div>` : ''}
-        ${e.role === 'unit' ? `<label class="a3-checks" style="grid-column:1/-1;"><span><input type="checkbox" class="v2-check" id="ueRemind" ${e.remind ? 'checked' : ''}> 提醒負責人：簡易模式多一頁「記錄與提醒」，可以看誰還沒記、用 LINE 提醒（單位沒有提醒負責人時，由總管理員提醒）</span></label>` : ''}
+        ${['unit', 'paper', 'viewer'].includes(e.role) && !NO_UNIT ? `<div class="v2-field" style="grid-column:1/-1;">管轄單位<div class="a3-checks">${unitsAll().map((n) => `<label><input type="checkbox" class="v2-check" data-ue-unit="${esc(n)}" ${e.units[n] ? 'checked' : ''}> ${esc(n)}</label>`).join('')}</div></div>` : ''}
+        ${e.role === 'unit' ? `<label class="a3-checks" style="grid-column:1/-1;"><span><input type="checkbox" class="v2-check" id="ueRemind" ${e.remind ? 'checked' : ''}> 提醒負責人：簡易模式多一頁「記錄與提醒」，可以看誰還沒記、用 LINE 提醒（沒有提醒負責人時，由總管理員提醒）</span></label>` : ''}
         <label class="v2-field">狀態<select id="ueStatus" class="v2-input">${[['active', '啟用'], ['pending', '待啟用'], ['disabled', '停用']].map(([k, t]) => `<option value="${k}" ${e.status === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         <div style="display:flex;gap:6px;align-items:flex-end;justify-content:flex-end;">
           <button type="button" class="v2-tbtn" data-action="ue-cancel">取消</button>
@@ -1248,12 +1254,12 @@
       ${sysActive < 2 ? '<div class="a3-warnbox">目前只有 1 位系統管理員。建議再邀請一位，避免帳號遺失時無人能管理。</div>' : ''}
       <div class="a3-cols">
         <section class="v2-card v2-tablecard" style="flex:999 1 560px;">
-          <div class="a3-thead a3-grid-users"><span>姓名</span><span>角色</span><span>管轄單位</span><span>狀態</span><span>最近登入</span><span></span></div>
+          <div class="a3-thead a3-grid-users${NO_UNIT ? ' nounit' : ''}"><span>姓名</span><span>角色</span>${NO_UNIT ? '' : '<span>管轄單位</span>'}<span>狀態</span><span>最近登入</span><span></span></div>
           ${admins.map((a) => `
-            <div class="a3-trow a3-grid-users ${a.status === 'pending' ? 'hl' : ''} ${a.status === 'disabled' ? 'off' : ''}">
+            <div class="a3-trow a3-grid-users${NO_UNIT ? ' nounit' : ''} ${a.status === 'pending' ? 'hl' : ''} ${a.status === 'disabled' ? 'off' : ''}">
               <span class="v2-tname"><b>${esc(a.name)}${a.id === state.me.uid ? '（你）' : ''}</b><small>${esc(a.lineName || '')}</small></span>
               <span>${esc(ROLES[a.role] ? ROLES[a.role].label : a.role)}</span>
-              <span style="font-size:13px;">${['sys', 'super'].includes(a.role) ? '全部' : esc(Object.keys(a.units || {}).join('、') || '—')}</span>
+              ${NO_UNIT ? '' : `<span style="font-size:13px;">${['sys', 'super'].includes(a.role) ? '全部' : esc(Object.keys(a.units || {}).join('、') || '—')}</span>`}
               <span><span class="v2-tag ${a.status === 'active' ? 'st-done' : a.status === 'pending' ? 'st-part' : 'st-none'}">${{ active: '啟用', pending: '待啟用', disabled: '停用' }[a.status] || a.status}</span></span>
               <span style="font-size:12px;color:#6B6862;">${fmtTime(a.lastLogin)}</span>
               <span style="display:flex;gap:6px;justify-content:flex-end;">
@@ -1268,7 +1274,7 @@
             <h2 class="a3-h2">邀請新的管理者</h2>
             <label class="v2-field">對方姓名<input id="ivName" class="v2-input" value="${esc(inv.name)}" placeholder="例：林志成"></label>
             <label class="v2-field">角色<select id="ivRole" class="v2-input">${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${inv.role === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select><span class="a3-hint">${esc(ROLES[inv.role].desc)}</span></label>
-            ${['unit', 'paper', 'viewer'].includes(inv.role) ? `<div class="v2-field">管轄單位<div class="a3-checks">${unitsAll().map((n) => `<label><input type="checkbox" class="v2-check" data-iv-unit="${esc(n)}" ${inv.units[n] ? 'checked' : ''}> ${esc(n)}</label>`).join('')}</div></div>` : ''}
+            ${['unit', 'paper', 'viewer'].includes(inv.role) && !NO_UNIT ? `<div class="v2-field">管轄單位<div class="a3-checks">${unitsAll().map((n) => `<label><input type="checkbox" class="v2-check" data-iv-unit="${esc(n)}" ${inv.units[n] ? 'checked' : ''}> ${esc(n)}</label>`).join('')}</div></div>` : ''}
             <button type="button" class="v2-btn v2-btn-primary" data-action="iv-create">產生邀請連結</button>
             ${u.inviteResult ? `<div class="a3-okbox" style="word-break:break-all;">邀請連結（7 天內有效、限用一次）：<br><strong>${esc(u.inviteResult)}</strong><br><button type="button" class="v2-tbtn" data-action="iv-copy">複製連結</button></div>` : ''}
             <div class="a3-hint">對方用 LINE 開啟連結並登入後，會出現在左側清單的「待啟用」，你按「啟用」才生效。</div>
@@ -1279,8 +1285,8 @@
           </section>
           <section class="v2-card a3-panel">
             <h2 class="a3-h2">角色能做什麼</h2>
-            <table class="a3-matrix"><thead><tr><th></th><th>系統</th><th>總管</th><th>單位</th><th>代登</th><th>檢閱</th></tr></thead><tbody>
-              ${[['帳號與參數', 1, 0, 0, 0, 0], ['跨單位檢閱', 1, 1, 0, 0, 0], ['檢閱、簽核', 1, 1, 1, 0, 0], ['看心得、留勉勵', 1, 1, 1, 0, 1], ['名冊編修', 1, 1, 1, 1, 0], ['紙本代登', 1, 1, 1, 1, 0], ['LINE 提醒', 1, 1, 1, 0, 0], ['列印呈表', 1, 1, 1, 1, 1]].map(([t, ...v]) => `<tr><th>${t}</th>${v.map((x) => `<td>${x ? '●' : ''}</td>`).join('')}</tr>`).join('')}
+            <table class="a3-matrix"><thead><tr><th></th><th>系統</th><th>總管</th><th>${NO_UNIT ? '負責' : '單位'}</th><th>代登</th><th>檢閱</th></tr></thead><tbody>
+              ${[['帳號與參數', 1, 0, 0, 0, 0], ...(NO_UNIT ? [] : [['跨單位檢閱', 1, 1, 0, 0, 0]]), ['檢閱、簽核', 1, 1, 1, 0, 0], ['看心得、留勉勵', 1, 1, 1, 0, 1], ['名冊編修', 1, 1, 1, 1, 0], ['紙本代登', 1, 1, 1, 1, 0], ['LINE 提醒', 1, 1, 1, 0, 0], ['列印呈表', 1, 1, 1, 1, 1]].map(([t, ...v]) => `<tr><th>${t}</th>${v.map((x) => `<td>${x ? '●' : ''}</td>`).join('')}</tr>`).join('')}
             </tbody></table>
           </section>
         </aside>
@@ -1306,14 +1312,14 @@
             ${d.deadlineMode === 'next' ? `<label class="v2-field">次月截止日<input class="v2-input" type="number" min="1" max="28" data-sf="deadlineDay" value="${esc(d.deadlineDay)}" ${dis}></label>` : ''}
           </div>
           <label class="v2-field">截止後講師修改<select class="v2-input" data-sf="lateEditPolicy" ${dis}>
-            <option value="reason" ${d.lateEditPolicy === 'reason' ? 'selected' : ''}>可以改，但要填理由（會通知單位負責人）</option>
+            <option value="reason" ${d.lateEditPolicy === 'reason' ? 'selected' : ''}>可以改，但要填理由（會通知${ROLES.unit.label}）</option>
             <option value="lock" ${d.lateEditPolicy === 'lock' ? 'selected' : ''}>鎖定，只能由管理端代改</option>
             <option value="free" ${d.lateEditPolicy === 'free' ? 'selected' : ''}>不限制</option></select></label>
           <div class="a3-hint">例：11 月的回報從 11/${esc(d.openDay)} 開放，${d.deadlineMode === 'next' ? `12/${esc(d.deadlineDay)}` : '11/30'} 23:59 截止。</div>
         </section>
 
         <section class="v2-card a3-panel">
-          <div class="v2-row"><h2 class="a3-h2">單位</h2>${ro ? '' : '<button type="button" class="v2-tbtn" data-action="sf-add-unit">新增單位</button>'}</div>
+          <div class="v2-row"><h2 class="a3-h2">單位</h2>${ro || NO_UNIT ? '' : '<button type="button" class="v2-tbtn" data-action="sf-add-unit">新增單位</button>'}</div>
           <div class="a3-thead a3-grid-unitset"><span>單位名稱</span><span>負責人（顯示用）</span><span>講師</span><span>啟用</span></div>
           ${d.units.map((un, i) => `<div class="a3-trow a3-grid-unitset">
             <input class="v2-input" data-sf="units.${i}.name" value="${esc(un.name)}" ${dis} aria-label="單位名稱">
@@ -1321,7 +1327,7 @@
             <span style="font-size:13px;">${allLecturers().filter((l) => l.unit === (settings().units[i] || {}).name).length} 位</span>
             <button type="button" role="switch" aria-checked="${un.active !== false}" class="a3-switch ${un.active !== false ? 'on' : ''}" ${dis} data-action="sf-unit-active" data-i="${i}" aria-label="啟用 ${esc(un.name)}"><i></i></button>
           </div>`).join('')}
-          <div class="a3-hint">改名會同步更新講師與管理者的單位；停用的單位不會出現在新增選單，但舊資料保留。</div>
+          <div class="a3-hint">${NO_UNIT ? '這個團隊設定為不分單位，其他畫面、呈表和機器人都不會顯示單位。' : ''}改名會同步更新講師與管理者的單位；停用的單位不會出現在新增選單，但舊資料保留。</div>
         </section>
 
         <section class="v2-card a3-panel">
@@ -1352,7 +1358,7 @@
           <h2 class="a3-h2">LINE 提醒文字</h2>
           <label class="v2-field">開頭問候<input class="v2-input" data-sf="line.greeting" value="${esc(d.line.greeting)}" ${dis}></label>
           <label class="v2-field">內容<textarea class="v2-input" rows="3" data-sf="line.body" ${dis}>${esc(d.line.body)}</textarea></label>
-          <div class="a3-hint">可用變數：{姓名}{單位}{月份}{未回報數}{截止日}</div>
+          <div class="a3-hint">可用變數：{姓名}${NO_UNIT ? '' : '{單位}'}{月份}{未回報數}{截止日}</div>
           <div class="a3-bubble"><small>預覽</small>${esc(fillTpl(`${d.line.greeting}\n${d.line.body}`, sample, NOW_M)).replace(/\n/g, '<br>')}</div>
         </section>
       </div>
@@ -1437,7 +1443,7 @@
     app.innerHTML = `
       <div class="v2 v2-adm a3">
         ${renderSidebar()}
-        <main class="v2-adm-main" id="main">${state.me.viewAs ? `<div class="a3-viewas no-print" role="status"><span>目前是<strong>單位負責人版面</strong>（${esc(state.me.viewAs)}）：只看到這個單位，功能和單位負責人一樣。</span><button type="button" class="v2-tbtn" data-action="view-reset">切回${esc(ROLES[state.realMe.role].label)}版面</button></div>` : ''}${views[state.view]()}</main>
+        <main class="v2-adm-main" id="main">${state.me.viewAs ? `<div class="a3-viewas no-print" role="status"><span>目前是<strong>${ROLES.unit.label}版面</strong>${NO_UNIT ? '' : `（${esc(state.me.viewAs)}）：只看到這個單位`}，功能和${ROLES.unit.label}一樣。</span><button type="button" class="v2-tbtn" data-action="view-reset">切回${esc(ROLES[state.realMe.role].label)}版面</button></div>` : ''}${views[state.view]()}</main>
       </div>`;
     if (focusId) {
       const el = document.getElementById(focusId);
@@ -1624,10 +1630,10 @@
       case 'bulk-print': state.print.mode = 'selected'; go('print'); return;
       case 'bulk-remind': state.remind.status = 'selected'; state.remind.unit = 'ALL'; go('remind'); return;
       case 'export-csv': {
-        const rows = [['姓名', '單位', '綁定碼', '立愿方式', 'LINE', '年度達成率', '星級', '狀態', ...Array.from({ length: NOW_M }, (_, i) => `${i + 1}月`)]];
+        const rows = [['姓名', ...(NO_UNIT ? [] : ['單位']), '綁定碼', '立愿方式', 'LINE', '年度達成率', '星級', '狀態', ...Array.from({ length: NOW_M }, (_, i) => `${i + 1}月`)]];
         scopeLecturers(true).forEach((l) => {
           const st = computeLecturerStats(l);
-          rows.push([l.name, l.unit, l.bindCode || '', l.inputMode === 'paper' ? '紙本組' : '電子自填', l.lineUid ? '已綁定' : '未綁定', `${st.rate}%`, st.stars, l.status === 'disabled' ? '停用' : '啟用', ...Array.from({ length: NOW_M }, (_, i) => STATUS[E.reportStatus(l, i + 1)][0])]);
+          rows.push([l.name, ...(NO_UNIT ? [] : [l.unit]), l.bindCode || '', l.inputMode === 'paper' ? '紙本組' : '電子自填', l.lineUid ? '已綁定' : '未綁定', `${st.rate}%`, st.stars, l.status === 'disabled' ? '停用' : '啟用', ...Array.from({ length: NOW_M }, (_, i) => STATUS[E.reportStatus(l, i + 1)][0])]);
         });
         download(`講師名冊_${YEAR}_${stamp()}.csv`, csv(rows), 'text/csv;charset=utf-8');
         await audit('匯出', `匯出講師名冊 CSV（${rows.length - 1} 位）`);
@@ -1773,8 +1779,8 @@
       /* ---- remind ---- */
       case 'rm-kind': state.remind.kind = ds.kind; break;
       case 'rm-unbound-csv': {
-        const rows = [['姓名', '單位', '電話', '綁定碼', `${NOW_M}月狀態`]];
-        remindTargets().filter((l) => !l.lineUid).forEach((l) => rows.push([l.name, l.unit, l.phone || '', l.bindCode || '', STATUS[E.reportStatus(l, NOW_M)][0]]));
+        const rows = [['姓名', ...(NO_UNIT ? [] : ['單位']), '電話', '綁定碼', `${NOW_M}月狀態`]];
+        remindTargets().filter((l) => !l.lineUid).forEach((l) => rows.push([l.name, ...(NO_UNIT ? [] : [l.unit]), l.phone || '', l.bindCode || '', STATUS[E.reportStatus(l, NOW_M)][0]]));
         download(`未綁定LINE名單_${stamp()}.csv`, csv(rows), 'text/csv;charset=utf-8');
         return;
       }
@@ -1828,6 +1834,7 @@
         inv.name = (document.getElementById('ivName').value || '').trim();
         if (!inv.name) { showToast('請填對方姓名'); return; }
         const scoped = ['unit', 'paper', 'viewer'].includes(inv.role);
+        if (scoped && NO_UNIT) inv.units = allUnits();
         if (scoped && !Object.keys(inv.units).some((k) => inv.units[k])) { showToast('請勾選管轄單位'); return; }
         const cs = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
         let code = '';
@@ -1897,7 +1904,7 @@
     const MODE_NAME = { '': '講師自己選', home: '家常版', general: '一般版' };
     if (!name) { showToast('請填姓名'); return; }
     if (d.mode === 'new') {
-      if (allLecturers().some((l) => l.name === name && l.unit === unit)) { showToast(`${unit} 已有 ${name}`); return; }
+      if (allLecturers().some((l) => l.name === name && l.unit === unit)) { showToast(`${NO_UNIT ? '名冊' : unit} 已有 ${name}`); return; }
       const vision = (document.getElementById('dVision') || {}).value || '';
       const lec = { id: `L_${Date.now().toString(36)}`, name, unit, role: 'lecturer', inputMode: mode, lineBound: false, bindCode: genCode('V'), coreVision: vision.trim(), phone, note, status: 'active', goals: [], createdAt: Date.now() };
       if (uiMode) lec.uiMode = uiMode;
@@ -1992,7 +1999,7 @@
       if (res.simulated) simulated = true;
       if (res.ok || res.simulated) ok += 1; else fail += 1;
     }
-    await S.push('reminderLogs', { t: Date.now(), uid: state.me.uid, who: state.me.name, what: `${r.kind === 'stars' ? '星級卡' : '回報提醒'} · ${r.unit === 'ALL' ? '全部單位' : r.unit}`, unit: r.unit === 'ALL' ? '' : r.unit, ok, fail, ids: list.map((l) => l.id).join(','), kind: r.kind, manual: true });
+    await S.push('reminderLogs', { t: Date.now(), uid: state.me.uid, who: state.me.name, what: `${r.kind === 'stars' ? '星級卡' : '回報提醒'} · ${r.unit === 'ALL' ? (NO_UNIT ? '全部講師' : '全部單位') : r.unit}`, unit: r.unit === 'ALL' ? '' : r.unit, ok, fail, ids: list.map((l) => l.id).join(','), kind: r.kind, manual: true });
     await audit('提醒', `手動傳送${r.kind === 'stars' ? '星級卡' : '提醒'}給 ${list.length} 位`, '', `成功 ${ok}${fail ? `，失敗 ${fail}` : ''}`);
     showToast(simulated ? `試用模式：模擬傳送 ${ok} 位（未設定 LINE Worker）` : `已傳送 ${ok} 位${fail ? `，${fail} 位失敗` : ''}`);
   }
@@ -2019,7 +2026,7 @@
     const sysLeft = admins.filter((a) => a.role === 'sys' && a.status === 'active' && a.id !== uid).length + (e.role === 'sys' && e.status === 'active' ? 1 : 0);
     if (sysLeft < 1) { showToast('至少要保留一位啟用中的系統管理員'); return; }
     if (uid === state.me.uid && (e.role !== 'sys' || e.status !== 'active') && !global.confirm('你正在移除自己的系統管理員權限，確定？')) return;
-    const units = ['unit', 'paper', 'viewer'].includes(e.role) ? Object.fromEntries(Object.entries(e.units).filter(([, v]) => v)) : {};
+    const units = ['unit', 'paper', 'viewer'].includes(e.role) ? NO_UNIT ? allUnits() : Object.fromEntries(Object.entries(e.units).filter(([, v]) => v)) : {};
     if (['unit', 'paper', 'viewer'].includes(e.role) && !Object.keys(units).length) { showToast('請勾選管轄單位'); return; }
     const remindBox = document.getElementById('ueRemind');
     const remind = e.role === 'unit' && Boolean(remindBox ? remindBox.checked : e.remind);
@@ -2050,8 +2057,11 @@
       const map = {};
       objVals(S.get('admins')).forEach((a) => { if (a.units && a.units[from]) { map[`admins/${a.id}/units/${from}`] = null; map[`admins/${a.id}/units/${to}`] = true; } });
       const rv = S.get(`reviews/${from}`);
-      if (rv) { map[`reviews/${to}`] = rv; map[`reviews/${from}`] = null; }
-      if (Object.keys(map).length) await S.update(map);
+      // 規則只開放到月份這一層，要逐月搬，整包寫會被拒絕
+      Object.entries(rv || {}).forEach(([m, v]) => { map[`reviews/${to}/${m}`] = v; map[`reviews/${from}/${m}`] = null; });
+      const meta = S.get(`unitMeta/${from}`);
+      if (meta) { map[`unitMeta/${to}`] = meta; map[`unitMeta/${from}`] = null; }
+      if (Object.keys(map).length && (await S.update(map)).ok === false) showToast('單位已改名，但管理者或檢閱紀錄沒有一起更新，請再檢查');
       await audit('參數', '單位改名', from, to);
     }
     const changed = ['openDay', 'deadlineMode', 'deadlineDay', 'lateEditPolicy', 'zeroBadge'].filter((k) => String(old[k]) !== String(d[k]));
@@ -2132,7 +2142,7 @@
     const ms = recentMonths();
     if (ms.length === 3 && ms.every((m) => ['done', 'part'].includes(E.reportStatus(l, m)))) return '連續 3 個月都有記錄';
     const rate = computeLecturerStats(l).rate;
-    if (rate > 0 && rate >= topCut) return `達成率 ${rate}%，單位前 25%`;
+    if (rate > 0 && rate >= topCut) return `達成率 ${rate}%，${NO_UNIT ? '' : '單位'}前 25%`;
     return '';
   }
   function topCutOf(lecs) {
@@ -2201,7 +2211,7 @@
     return `
       <div class="v2 sm ${f.sel && f.tab === 'vows' ? 'sm-has-sel' : ''}" style="${z !== 1 ? `zoom:${z}` : ''}">
         <header class="sm-head no-print">
-          <div class="sm-brand"><div class="v2-logo" aria-hidden="true">愿</div><div><b>講師愿力表</b><span>${units.length > 1 ? `<select id="smUnit" aria-label="單位">${units.map((u) => `<option ${u === unit ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>` : esc(unit)} · 單位負責人</span></div></div>
+          <div class="sm-brand"><div class="v2-logo" aria-hidden="true">愿</div><div><b>講師愿力表</b><span>${units.length > 1 ? `<select id="smUnit" aria-label="單位">${units.map((u) => `<option ${u === unit ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>` : NO_UNIT ? '' : `${esc(unit)} · `}${ROLES.unit.label}</span></div></div>
           <nav class="sm-tabs" aria-label="簡易模式">${tabs.map(([k, t]) => `<button type="button" class="${f.tab === k ? 'on' : ''}" ${f.tab === k ? 'aria-current="page"' : ''} data-action="sm-tab" data-tab="${k}">${t}</button>`).join('')}</nav>
           <div class="sm-tools">
             <div class="sm-zoom" role="group" aria-label="字的大小">${[[1, '字'], [1.12, '字'], [1.25, '字']].map(([v, t], i) => `<button type="button" class="${z === v ? 'on' : ''}" aria-pressed="${z === v}" data-action="sm-zoom" data-z="${v}" style="font-size:${15 + i * 3}px" aria-label="${['標準', '大', '特大'][i]}">${t}</button>`).join('')}</div>
@@ -2209,7 +2219,7 @@
             <button type="button" class="sm-full" data-action="sm-full">完整管理端</button>
           </div>
         </header>
-        ${state.me.viewAs ? `<div class="a3-viewas sm-viewas no-print" role="status"><span>目前是<strong>單位負責人版面</strong>（${esc(state.me.viewAs)}）</span><button type="button" class="v2-tbtn" data-action="view-reset">切回${esc(ROLES[state.realMe.role].label)}版面</button></div>` : ''}
+        ${state.me.viewAs ? `<div class="a3-viewas sm-viewas no-print" role="status"><span>目前是<strong>${ROLES.unit.label}版面</strong>${NO_UNIT ? '' : `（${esc(state.me.viewAs)}）`}</span><button type="button" class="v2-tbtn" data-action="view-reset">切回${esc(ROLES[state.realMe.role].label)}版面</button></div>` : ''}
         <main class="sm-main" id="main">${body}</main>
       </div>`;
   }
@@ -2304,7 +2314,7 @@
       <div class="sm-dhead">
         <button type="button" class="sm-back" data-action="sm-sel" data-id="">${ic('chev')}回到大家的愿心</button>
         <h2>${esc(l.name)}</h2>
-        <div class="sm-dsub">${esc(l.unit)}${areaName ? ` · ${esc(areaName)}` : ''} · ${l.lineUid ? 'LINE 已綁定' : 'LINE 未綁定'}</div>
+        <div class="sm-dsub">${NO_UNIT ? '' : `${esc(l.unit)} · `}${areaName ? `${esc(areaName)} · ` : ''}${l.lineUid ? 'LINE 已綁定' : 'LINE 未綁定'}</div>
         <div class="sm-tags">${tags.map((t) => `<i>#${esc(t)}</i>`).join('')}${manage ? `<button type="button" class="sm-addtag" data-action="sm-edit-tags" data-id="${esc(l.id)}">${editing ? '收起' : '＋ 標籤與區域'}</button>` : ''}</div>
       </div>
       ${editing ? `

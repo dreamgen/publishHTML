@@ -1036,3 +1036,6 @@ body:has(.vh) .toast { left: 50% !important; right: auto !important; transform: 
 .a3-teamsel select { width: 100%; min-height: 40px; border-radius: 8px; padding: 0 8px; font: inherit; }
 .sm-tools .a3-teamsel { padding: 0; }
 .sm-tools .a3-teamsel label { display: none; }
+/* 不分單位的團隊：少一欄 */
+.a3-grid-lect.nounit { grid-template-columns: 34px minmax(140px, 1.4fr) 100px 84px minmax(130px, 1.2fr) 72px; }
+.a3-grid-users.nounit { grid-template-columns: minmax(130px, 1.2fr) 110px 76px 96px 130px; }

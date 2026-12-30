@@ -79,7 +79,7 @@
         <div class="vp-head-r"><span class="vp-tag">${esc(tag)}</span></div>
       </div>
       <div class="vp-info">
-        <div><span>單位</span><strong>${blank ? line('22mm') : esc(lec.unit)}</strong></div>
+        ${global.VowTeam.noUnit ? '' : `<div><span>單位</span><strong>${blank ? line('22mm') : esc(lec.unit)}</strong></div>`}
         <div><span>講師</span><strong>${blank ? line('22mm') : esc(lec.name)}</strong></div>
         <div class="vp-info-wide"><span>核心精進愿景</span><strong class="vp-serif">${blank ? line('60mm') : esc(lec.coreVision)}</strong></div>
         ${overall ? `<div><span>年度總評</span><strong>${starStr(overall.stars)} ${overall.stars.toFixed(1)} 星 · ${overall.rate}%</strong></div>` : ''}
@@ -163,7 +163,7 @@
             <strong>平時回報</strong>
             <div>加入 LINE 官方帳號「${esc(global.VowTeam.current.oaName)}」，輸入綁定碼 <b>${code}</b>，每月即可自行更新進度與心得。</div>
           </div>
-          <div class="vp-box"><strong>點傳師／單位負責人勉勵</strong>${noteHtml(lec, blank)}</div>
+          <div class="vp-box"><strong>點傳師／${global.VowTeam.noUnit ? '' : '單位'}負責人勉勵</strong>${noteHtml(lec, blank)}</div>
           <div class="vp-box vp-sign">
             <strong>立愿講師親筆簽名（呈上母堂）</strong>
             <div class="vp-sign-row"><span class="vp-sign-line"></span><span>${YEAR} 年 ＿＿ 月 ＿＿ 日</span></div>
@@ -205,7 +205,7 @@
     const qr = which === 1 ? '' : qrHtml(lec, blank);
     const foot = which === 1
       ? `<div class="vp-foot vp-foot-2">
-           <div class="vp-box"><strong>點傳師／單位負責人勉勵</strong>${noteHtml(lec, blank)}</div>
+           <div class="vp-box"><strong>點傳師／${global.VowTeam.noUnit ? '' : '單位'}負責人勉勵</strong>${noteHtml(lec, blank)}</div>
            <div class="vp-box vp-sign"><strong>立愿講師親筆簽名</strong><div class="vp-sign-row"><span class="vp-sign-line"></span><span>${YEAR} 年 ＿ 月 ＿ 日</span></div></div>
          </div>`
       : `<div class="vp-foot vp-box vp-keep">
@@ -256,7 +256,7 @@
       <section class="vp-sheet vp-${layout === 'dual' ? 'dual' : 'single'} vp-summary">
         <div class="vp-head">
           <div class="vp-head-l">${esc(subtitleText())}</div>
-          <h1 class="vp-title">${esc(unit)} · 單位彙總</h1>
+          <h1 class="vp-title">${global.VowTeam.noUnit ? esc(global.VowTeam.current.name) : `${esc(unit)} · 單位彙總`}</h1>
           <div class="vp-head-r"><span class="vp-tag">彙總頁</span></div>
         </div>
         <div class="vp-sum-kpis">

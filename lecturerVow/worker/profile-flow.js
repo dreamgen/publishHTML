@@ -9,6 +9,8 @@ import { btn, card, compact, cut, eg, note, text, T, C, RE_MENU, isStart } from 
 
 const LIVE_MS = 30 * 60 * 1000; // 只有兩三題，擱太久就不再把訊息當成答案
 export const FIELDS = [['name', '姓名'], ['unit', '單位'], ['phone', '電話'], ['note', '其他']];
+/** 不分單位的團隊沒有「單位」這一項 */
+const fieldsOf = (d) => FIELDS.filter(([f]) => f !== 'unit' || !d.noUnit);
 const label = (f) => FIELDS.find((x) => x[0] === f)[1];
 
 const VERB = '修改|更改|更正|變更|改|換|轉';
@@ -63,8 +65,8 @@ export function question(d) {
   if (d.step === 'menu') {
     return card({
       tag: '修改資料', title: '要修改哪一項？',
-      lines: [row('姓名', d.cur.name), row('單位', d.cur.unit), eg('也可以直接傳，例如「單位改成天仁」。')],
-      buttons: FIELDS.map(([f, n]) => btn(pb(d, f, f === 'note' ? '其他要更正的事' : n))), quick: cancel(d),
+      lines: [row('姓名', d.cur.name), ...(d.noUnit ? [] : [row('單位', d.cur.unit)]), eg(d.noUnit ? '也可以直接傳，例如「電話改成 0912345678」。' : '也可以直接傳，例如「單位改成天仁」。')],
+      buttons: fieldsOf(d).map(([f, n]) => btn(pb(d, f, f === 'note' ? '其他要更正的事' : n))), quick: cancel(d),
     });
   }
   if (d.step === 'name') return card({ tag: '修改姓名', title: '正確的姓名是？', lines: [note(`現在是：${d.cur.name}`)], quick: cancel(d) });
@@ -115,15 +117,15 @@ export async function handleProfile(io, { text: raw, data, eventId }, goalActive
   if (want || (p && ['start', 'again', 'withdraw'].includes(p[1]))) {
     const lec = await io.getLecturer();
     if (!lec) return { unbound: true };
-    if (lec.status === 'disabled') return [text('您的愿力表目前是停用狀態，請洽所屬單位負責人。')];
+    if (lec.status === 'disabled') return [text('您的愿力表目前是停用狀態，請洽負責人。')];
     if (p && p[1] === 'withdraw') {
       await io.withdraw(lec.id);
       return [text('已撤回修改申請，名冊維持原本的資料。')];
     }
     if (lec.profileReq && !(want && want.field) && !(p && p[1] === 'again')) return [pendingCard(lec)];
-    const field = want ? want.field : '';
+    const field = want && !(io.noUnit && want.field === 'unit') ? want.field : ''; // 不分單位時，提到單位就給選單
     const units = field === 'unit' || !field ? (await io.getUnits()).filter((u) => u !== lec.unit) : [];
-    d = { id: `${now}${Math.random().toString(36).slice(2, 6)}`, lecId: lec.id, cur: { name: lec.name || '', unit: lec.unit || '', phone: lec.phone || '' }, units, req: {}, step: field || 'menu', updatedAt: now };
+    d = { id: `${now}${Math.random().toString(36).slice(2, 6)}`, lecId: lec.id, cur: { name: lec.name || '', unit: lec.unit || '', phone: lec.phone || '' }, units, req: {}, step: field || 'menu', updatedAt: now, ...(io.noUnit ? { noUnit: true } : {}) };
     if (eventId) d.lastEvent = eventId;
     const say = field && want.value ? setValue(d, field, want.value) : '';
     await io.putDraft(d);
@@ -139,8 +141,8 @@ export async function handleProfile(io, { text: raw, data, eventId }, goalActive
   }
   let say = '';
   if (d.step === 'menu') {
-    const f = p ? value : (FIELDS[Number(s) - 1] || [fieldOf(s) || (s === '其他' ? 'note' : '')])[0];
-    if (FIELDS.some((x) => x[0] === f)) d.step = f; else say = '請點選要修改的項目。';
+    const f = p ? value : (fieldsOf(d)[Number(s) - 1] || [fieldOf(s) || (s === '其他' ? 'note' : '')])[0];
+    if (fieldsOf(d).some((x) => x[0] === f)) d.step = f; else say = '請點選要修改的項目。';
     if (d.step === 'unit' && !d.units.length) d.units = (await io.getUnits()).filter((u) => u !== d.cur.unit);
   } else if (d.step === 'confirm') {
     if (p ? value === 'send' : /^(確認|送出|送出申請|好|好的|可以|是|ok)$/i.test(s)) {

@@ -529,11 +529,11 @@ function welcomeCard(env, lec) {
       type: 'box', layout: 'vertical', spacing: 'md', paddingAll: '18px',
       contents: [
         row('講師', lec.name || ''),
-        row('單位', lec.unit || ''),
+        ...(env.TEAM.noUnit ? [] : [row('單位', lec.unit || '')]),
         row('綁定碼', lec.bindCode || lec.id),
         { type: 'separator', margin: 'md' },
         ...(modeOf(env) === 'on'
-          ? [T('像平常傳訊息一樣打字就可以，例如（點一下也可以）：', { size: 'sm', color: C.ink2, margin: 'md' }), sayBox(['add', 'report', 'stars'])]
+          ? [T('像平常傳訊息一樣打字就可以，例如（點一下也可以）：', { size: 'sm', color: C.ink2, margin: 'md' }), sayBox(['add', 'report', 'stars'], env)]
           : [T('點下方「功能選單」的「本月回報」，或直接傳「回報」兩個字給我。', { size: 'sm', color: C.ink2, margin: 'md' })]),
       ],
     },
@@ -557,6 +557,7 @@ function unboundCard(env) {
   });
 }
 
+const leadOf = (env) => (env.TEAM && env.TEAM.noUnit ? '負責人' : '所屬單位負責人');
 /** 示範說法：點一下就會照樣傳出，看過就知道可以怎麼說。這幾句不需要意圖判斷也能處理 */
 const EXAMPLES = {
   add: '我想新增一個目標',
@@ -566,14 +567,17 @@ const EXAMPLES = {
   profile: '我的單位要更正',
   print: '我要列印呈表',
 };
-const sayBox = (keys) => ({
+const sayBox = (keys, env) => {
+  const say = { ...EXAMPLES, ...(env.TEAM.noUnit ? { profile: '我的姓名要更正' } : {}) };
+  return ({
   type: 'box', layout: 'vertical', spacing: 'sm', margin: 'md',
   contents: keys.map((k) => ({
     type: 'box', layout: 'vertical', backgroundColor: C.soft, cornerRadius: '8px', paddingAll: '12px',
-    action: { type: 'message', label: EXAMPLES[k], text: EXAMPLES[k] },
-    contents: [T(`「${EXAMPLES[k]}」`, { size: 'md', color: C.ink })],
+    action: { type: 'message', label: say[k], text: say[k] },
+    contents: [T(`「${say[k]}」`, { size: 'md', color: C.ink })],
   })),
-});
+  });
+};
 
 /** missed：剛才那句沒聽懂；直接對話沒開啟時，維持關鍵字說明 */
 function helpCard(env = {}, missed = false) {
@@ -585,8 +589,8 @@ function helpCard(env = {}, missed = false) {
         contents: [
           T('需要什麼幫忙呢？', { size: 'lg', weight: 'bold', color: C.ink }),
           T('點選下面的按鈕，或傳關鍵字「新增目標」「回報」「星級」「呈表」「修改資料」給我。', { size: 'sm', color: C.ink2, margin: 'sm' }),
-          { type: 'box', layout: 'vertical', spacing: 'sm', margin: 'lg', contents: [msgBtn('新增目標（一問一答）', '新增目標'), msgBtn('本月回報', '回報'), msgBtn('修改姓名或單位', '修改資料'), msgBtn('我的星級', '星級'), msgBtn('呈表列印', '呈表')] },
-          T('有問題請洽所屬單位負責人', { size: 'xs', color: C.mute, margin: 'lg' }),
+          { type: 'box', layout: 'vertical', spacing: 'sm', margin: 'lg', contents: [msgBtn('新增目標（一問一答）', '新增目標'), msgBtn('本月回報', '回報'), msgBtn(env.TEAM.noUnit ? '修改我的資料' : '修改姓名或單位', '修改資料'), msgBtn('我的星級', '星級'), msgBtn('呈表列印', '呈表')] },
+          T(`有問題請洽${leadOf(env)}`, { size: 'xs', color: C.mute, margin: 'lg' }),
         ],
       },
     });
@@ -599,10 +603,10 @@ function helpCard(env = {}, missed = false) {
       contents: [
         T(title, { size: 'lg', weight: 'bold', color: C.ink }),
         T(missed ? '請換個說法再傳一次，或點下面的句子：' : '像平常傳訊息一樣打字就可以，不用記指令。例如（點一下也可以）：', { size: 'sm', color: C.ink2, margin: 'sm' }),
-        sayBox(Object.keys(EXAMPLES)),
+        sayBox(Object.keys(EXAMPLES), env),
         ...(missed ? [] : [T('填寫目標時，看不懂可以直接問「這題要寫什麼」；想休息就說「晚點再填」，填好的會幫您留著。', { size: 'sm', color: C.ink2, margin: 'lg' })]),
         T('不方便打字，可以按手機鍵盤上的麥克風，用說的變成文字。', { size: 'sm', color: C.ink2, margin: 'md' }),
-        T('其他問題請洽所屬單位負責人', { size: 'xs', color: C.mute, margin: 'lg' }),
+        T(`其他問題請洽${leadOf(env)}`, { size: 'xs', color: C.mute, margin: 'lg' }),
       ],
     },
   });
@@ -638,13 +642,13 @@ async function bindReply(env, userId, rawText) {
   if (bare) return [unboundCard(env)];
   const code = normCode(hit[3]);
   const lec = list.find((l) => normCode(l.bindCode) === code);
-  if (!lec) return hit[1] || hit[2] || /\d/.test(code) ? [{ type: 'text', text: `找不到綁定碼「${code}」，請核對呈表上的綁定碼，或洽所屬單位負責人。` }] : null;
-  if (lec.lineUid) return [{ type: 'text', text: '這組綁定碼已被其他 LINE 帳號使用，請洽所屬單位負責人。' }];
+  if (!lec) return hit[1] || hit[2] || /\d/.test(code) ? [{ type: 'text', text: `找不到綁定碼「${code}」，請核對呈表上的綁定碼，或洽${leadOf(env)}。` }] : null;
+  if (lec.lineUid) return [{ type: 'text', text: `這組綁定碼已被其他 LINE 帳號使用，請洽${leadOf(env)}。` }];
   return [flex(`收到綁定碼 ${code}，請按「一鍵綁定」`, {
     type: 'bubble',
     body: {
       type: 'box', layout: 'vertical', paddingAll: '18px', spacing: 'sm',
-      contents: [T(`收到綁定碼 ${code}`, { size: 'lg', weight: 'bold', color: C.ink }), T('按下方按鈕，確認姓名和單位後送出。單位負責人確認後就完成綁定。', { size: 'sm', color: C.ink2, margin: 'md' })],
+      contents: [T(`收到綁定碼 ${code}`, { size: 'lg', weight: 'bold', color: C.ink }), T(`按下方按鈕，確認${env.TEAM.noUnit ? '姓名' : '姓名和單位'}後送出。負責人確認後就完成綁定。`, { size: 'sm', color: C.ink2, margin: 'md' })],
     },
     footer: { type: 'box', layout: 'vertical', contents: [uriBtn('一鍵綁定', appUrl(env, '', code))] },
   })];
@@ -691,7 +695,7 @@ function resultMessage(x) {
   const lines = Object.values(x.changes || {});
   return { type: 'text', text: (x.ok
     ? ['您申請的資料修改，管理員已經處理好了。', ...lines]
-    : ['您申請的資料修改沒有通過。', ...lines, ...(x.reason ? [`原因：${x.reason}`] : []), '有疑問請洽單位負責人，或傳「修改資料」重新申請。']).join('\n').slice(0, 1000) };
+    : ['您申請的資料修改沒有通過。', ...lines, ...(x.reason ? [`原因：${x.reason}`] : []), '有疑問請洽負責人，或傳「修改資料」重新申請。']).join('\n').slice(0, 1000) };
 }
 
 /** 1 對 1 問答填寫；與填寫無關時回傳 null，由關鍵字回覆接手 */
@@ -707,7 +711,7 @@ async function chatReply(env, ev) {
   }
   // 問答會寫入資料，沒有簽章驗證就無法確認訊息真的來自本人
   if (!env.LINE_MESSAGING_SECRET) {
-    if (isPro) return [{ type: 'text', text: '線上申請尚未啟用，請洽所屬單位負責人修改資料。' }];
+    if (isPro) return [{ type: 'text', text: `線上申請尚未啟用，請洽${leadOf(env)}修改資料。` }];
     return isStart(text) || data.startsWith('vow|') ? [{ type: 'text', text: '問答填寫尚未啟用，請先從愿力表網頁新增目標。' }] : null;
   }
   const draftPath = `chatDrafts/${userId}`;
@@ -736,6 +740,7 @@ async function chatReply(env, ev) {
   let proEnded = false;
   const proPath = `profileDrafts/${userId}`;
   const proIo = {
+    noUnit: env.TEAM.noUnit === true,
     getDraft: () => dbGet(env, proPath),
     putDraft: async (d) => { if (!(await dbPut(env, proPath, d))) throw new Error('draft write failed'); proEnded = !d; },
     getLecturer: io.getLecturer,
@@ -766,7 +771,7 @@ async function chatReply(env, ev) {
  * 平時的一般訊息：關鍵字對不上時，用意圖判斷決定要給哪一張卡片。
  * 回傳 null 表示照原本的關鍵字規則（未開啟、試跑、連不上、群組、本來就是明確關鍵字）
  */
-const IDLE_CMD = { add_goal: ['新增目標', '新增目標'], edit_goal: ['修改立好的目標', '修改目標'], report: ['回報本月進度', '回報'], stars: ['看我的星級', '星級'], print: ['列印呈表', '呈表'], profile: ['修改姓名或單位', '修改資料'], bind: ['綁定愿力表', '綁定'] };
+const IDLE_CMD = { add_goal: ['新增目標', '新增目標'], edit_goal: ['修改立好的目標', '修改目標'], report: ['回報本月進度', '回報'], stars: ['看我的星級', '星級'], print: ['列印呈表', '呈表'], profile: ['修改我的資料', '修改資料'], bind: ['綁定愿力表', '綁定'] };
 const RE_EDIT_GOAL = /^(我要|我想)?(修改|更改|改)(我的|之前寫的)?(目標|關鍵成果)$/;
 function editGoalCard(env) {
   return flex('修改立好的目標：請打開愿力表', {
@@ -781,7 +786,7 @@ async function smartReply(env, ev) {
   if (!s || Array.from(s).length > MAX_LEN || RE_MENU.test(s)) return null;
   const on = modeOf(env) === 'on';
   if (on && RE_EDIT_GOAL.test(s)) return [editGoalCard(env)];
-  if (Object.values(EXAMPLES).includes(s)) return null; // 示範句照關鍵字規則就能處理
+  if ([...Object.values(EXAMPLES), '我的姓名要更正'].includes(s)) return null; // 示範句照關鍵字規則就能處理
   const r = await judge(env, { kind: 'idle' }, ev.message.text);
   if (!r) return null;
   const level = levelOf(env, r);

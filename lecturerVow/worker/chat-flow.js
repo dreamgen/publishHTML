@@ -349,7 +349,7 @@ function act(d, intent) {
       return [question(d)];
     case 'menu': return [card({
       tag: '填到一半的內容會留著', title: '想先做哪一件事？',
-      buttons: [btn(msgAction('本月回報', '回報')), btn(msgAction('我的星級', '星級')), btn(msgAction('呈表列印', '呈表')), btn(msgAction('修改姓名或單位', '修改資料')), btn(RESUME, true)],
+      buttons: [btn(msgAction('本月回報', '回報')), btn(msgAction('我的星級', '星級')), btn(msgAction('呈表列印', '呈表')), btn(msgAction('修改我的資料', '修改資料')), btn(RESUME, true)],
     })];
     default: return [text('收到，我們接著填這一題。'), question(d)];
   }
@@ -450,7 +450,7 @@ function answer(d, raw, viaButton) {
 async function begin(io, goalId, now) {
   const lec = await io.getLecturer();
   if (!lec) return null; // 尚未綁定
-  if (lec.status === 'disabled') return [text('您的愿力表目前是停用狀態，請洽所屬單位負責人。')];
+  if (lec.status === 'disabled') return [text('您的愿力表目前是停用狀態，請洽負責人。')];
   const list = (Array.isArray(lec.goals) ? lec.goals : Object.values(lec.goals || {})).filter((g) => g && g.id && g.title);
   const goals = list.slice(0, 20).map((g) => ({ id: g.id, title: g.title }));
   const types = await io.getTypes();

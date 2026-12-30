@@ -40,6 +40,7 @@
     chosen,
     isHome: current === home,
     many: list.length > 1,
+    noUnit: current.noUnit === true,
     /** 這支手機或電腦的暫存資料依團隊分開；原本的團隊沿用舊名稱，資料不會不見 */
     key: (name) => (current === home ? name : `${name}@${current.id}`),
     url: (page, id, extra) => `./${page}?${new URLSearchParams({ team: id, ...(extra || {}) })}`,
