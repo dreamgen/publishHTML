@@ -259,7 +259,8 @@ async function runSchedules(env, budget) {
   const rules = Object.entries((await dbGet(env, 'reminderRules')) || {}).filter(([, r]) => r && r.active && now.hour >= Number(r.hour || 19));
   if (!rules.length) return 0;
   const st = await loadSettings(env);
-  const greeting = (st.line && st.line.greeting) || '{姓名} 講師吉祥';
+  const saved = st.line && st.line.greeting;
+  const greeting = saved && saved !== '{姓名} 講師吉祥' ? saved : '{姓名} 講師道安'; // 存過舊版預設問候語的，一起換新
   const body = (st.line && st.line.body) || '這個月還有 {未回報數} 項尚未回報，花一分鐘記錄一下吧。';
   let lecturers = null;
   let used = 0;
@@ -511,7 +512,7 @@ function reportCard(env, lec, month, isReminder) {
     type: 'bubble',
     body: {
       type: 'box', layout: 'vertical', paddingAll: '18px',
-      contents: [T(head, { size: 'xs', color: C.mute }), T(`${lec.name} 講師吉祥`, { size: 'lg', weight: 'bold', color: C.ink, margin: 'xs' }), ...body],
+      contents: [T(head, { size: 'xs', color: C.mute }), T(`${lec.name} 講師道安`, { size: 'lg', weight: 'bold', color: C.ink, margin: 'xs' }), ...body],
     },
     footer: { type: 'box', layout: 'vertical', contents: [uriBtn(done ? '看看我的愿力表' : '前往回報', appUrl(env, done ? 'overview' : 'monthly'))] },
   });

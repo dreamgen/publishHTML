@@ -104,7 +104,7 @@
     zeroBadge: '尚未啟動',
     types: { PERCENT: true, COUNT: true, PERIODIC: true, MILESTONE: true, QUALITATIVE: true },
     print: { title: '講師精進愿力表', subtitle: '{年度} 年度 · 法會呈表', defaultLayout: 'single' },
-    line: { greeting: '{姓名} 講師吉祥', body: '這個月還有 {未回報數} 項尚未回報，花一分鐘記錄一下吧。' }
+    line: { greeting: '{姓名} 講師道安', body: '這個月還有 {未回報數} 項尚未回報，花一分鐘記錄一下吧。' }
   };
 
   let settings = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
@@ -117,6 +117,7 @@
     out.types = { ...base.types, ...(raw.types || {}) };
     out.print = { ...base.print, ...(raw.print || {}) };
     out.line = { ...base.line, ...(raw.line || {}) };
+    if (out.line.greeting === '{姓名} 講師吉祥') out.line.greeting = base.line.greeting; // 存過舊版預設問候語的，一起換新
     const toArr = (v) => (Array.isArray(v) ? v : (v && typeof v === 'object' ? Object.values(v) : null));
     out.units = (toArr(raw.units) || base.units).filter(Boolean);
     out.stars = (toArr(raw.stars) || base.stars).filter(Boolean).map((r) => ({ from: Number(r.from) || 0, stars: Number(r.stars) || 0, badge: String(r.badge || '') }))

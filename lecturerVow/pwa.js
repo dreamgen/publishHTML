@@ -857,7 +857,7 @@ tab: ['new', 'print'].includes(urlTab) ? urlTab : 'overview', // 舊連結 ?tab=
   function renderKHome(lec) {
     const d = new Date();
     const hello = `
-      <div class="vk-hello"><span>${d.getMonth() + 1} 月 ${d.getDate()} 日 星期${WEEK[d.getDay()]}</span><h1>${esc(lec.name)} 講師，吉祥</h1></div>`;
+      <div class="vk-hello"><span>${d.getMonth() + 1} 月 ${d.getDate()} 日 星期${WEEK[d.getDay()]}</span><h1>${esc(lec.name)} 講師，道安</h1></div>`;
     if (!allKrs(lec).length) {
       return `${kTop()}${hello}
         <section class="vk-main">
