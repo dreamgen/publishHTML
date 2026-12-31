@@ -449,3 +449,20 @@ manifest 每張照片多 `tags:{集合名稱:[值名稱]}`、`tag_ids`、`free_t
 - 範圍只有 `openid email drive.file`；回呼共用 `/oauth/gphotos/callback`（`state.e='_udrive'`），結果以 `#ud=ok|denied|err&why=` 帶回管理頁。
 - `GET /api/admin/{id}/udrive`、`POST …/udrive/connect` → `{auth_url}`、`POST …/udrive/sync {limit≤10, retry_failed?}` → `{added, failed_now, saved, remaining, …}`（前端重複呼叫到 `remaining` 為 0）、`POST …/udrive/disconnect`。
 - 錯誤：409 `udrive_not_connected`、`udrive_reconnect`、`udrive_busy`、`udrive_full`（對方空間不足）、429 `udrive_rate_limited`。
+
+## 16. 字幕請人校對（v11，app 1.12.0）
+
+R2：`proof/c/{code}/meta.json`、`proof/c/{code}/audio`、`proof/c/{code}/r/{hash}.json`、名額 `proof/u/{sub}.json`。`PROOF_SHARE="0"` 只擋新建立。
+
+| 方法與路徑 | 身分 | 說明 |
+|---|---|---|
+| `POST /api/proof` | 登入＋同源 | multipart：`data`（JSON：`title`、`note`、`dur`、`lines`、`project`）、`audio`（≤20 MB，由內容判斷 MP3／M4A／AAC／WAV）→ 201 `{code,url,title,expires_at}`。409 `proof_limit`（每帳號 3 個）、`proof_full`（全站 100 個）、413 `too_large` |
+| `GET /api/proof/mine` | 登入 | 我還有效的連結 |
+| `GET /api/proof/{code}` | 公開 | `{title,note,expires_at,dur,lines:[{id,text,start,end,src,head?}]}` |
+| `GET /api/proof/{code}/audio` | 公開 | 支援 `Range` |
+| `POST /api/proof/{code}/review` | 公開 | `{rid,name,edits:[{id,text?,start?,end?,note?}]}`；`rid` 是瀏覽器產生的 22 字元識別碼，同一個 `rid` 會覆蓋。每 IP 每分鐘 20 次 |
+| `GET /api/proof/{code}/reviews` | 建立者 | 收到的修改與建立當時的句子 |
+| `GET /api/proof/{code}/project` | 建立者 | 取回整份字幕 |
+| `DELETE /api/proof/{code}` | 建立者＋同源 | 關閉並刪除全部檔案 |
+
+`end: null` 表示接續到下一句。到期、關閉、亂打的連結一律 404 `proof_gone`。每小時排程清除到期與上傳中斷超過 1 小時的檔案。頁面：`/proof/{code}`（嚴格 CSP）、`/subtitle/`（有 Google 登入時用含 Google 網域的 CSP）。

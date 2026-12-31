@@ -1,7 +1,8 @@
 // 字幕工具畫面（/subtitle/）：放入歌曲歌詞 → 跟著唱按一下對時 → 微調與下載
-// 歌曲、歌詞、進度都只留在這個瀏覽器（IndexedDB），沒有任何上傳
+// 歌曲、歌詞、進度都只留在這個瀏覽器（IndexedDB）；只有按「請人校對」時才會上傳字幕與聲音（subtitle-proof.js）
 import * as S from './subtitle-core.js';
 import { burnPrompt } from './tools-prompts.js';
+import { mountProof } from './subtitle-proof.js';
 
 const $ = (id) => document.getElementById(id);
 // script／sections：歌詞稿（每句一份）。lines：依演唱順序的字幕，重複的段落會有多份
@@ -10,6 +11,7 @@ const st = {
   step: 1, name: '', media: null, dur: 0, script: [], sections: [], lines: [], ktv: false,
   next: 0, at: 0, stop: null, started: false, taps: [],
   history: [], open: -1, word: -1, char: 0, insert: false, note: null,
+  proof: null, reviewing: false, // 請人校對：{ code, title, expires_at, done }
 };
 
 // ---------- 提示 ----------
@@ -51,8 +53,8 @@ async function saveNow() {
   clearTimeout(saveTimer);
   saveTimer = 0;
   if (!st.script.length) return;
-  const { name, script, sections, lines, ktv, next, at, stop, step } = st;
-  const ok = await put('project', { v: 2, name, script, sections, lines, ktv, next, at, stop, step, saved: Date.now() });
+  const { name, script, sections, lines, ktv, next, at, stop, step, proof } = st;
+  const ok = await put('project', { v: 2, name, script, sections, lines, ktv, next, at, stop, step, proof, saved: Date.now() });
   if (!ok && !saveWarned) { saveWarned = true; toast('這個瀏覽器無法保存進度，請做完再關閉頁面', 5000); }
 }
 const save = () => { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 400); };
@@ -101,6 +103,7 @@ async function keepAwake(on) {
 
 // ---------- 步驟切換 ----------
 function go(step, from = null) {
+  if (st.reviewing) proof.closeReview();
   player.pause();
   st.step = step;
   document.body.dataset.step = String(step);
@@ -112,10 +115,10 @@ function go(step, from = null) {
   keepAwake(step === 2);
   if (step === 1) { if (st.script.length) lyricsBox.value = S.scriptText(st); drawStep1(); }
   if (step === 2) { st.started = false; st.taps = []; buildJump(); seekTo(from ?? resumePoint()); drawTap(); tick2(); }
-  if (step === 3) drawEdit();
+  if (step === 3) { drawEdit(); proof.enter(); }
   scrollTo(0, 0);
 }
-$('nav-back').addEventListener('click', () => { if (st.step === 3 && st.media) { continueTap(); go(2); } else go(1); save(); });
+$('nav-back').addEventListener('click', () => { if (st.reviewing) { proof.closeReview(); return; } if (st.step === 3 && st.media) { continueTap(); go(2); } else go(1); save(); });
 
 // ---------- 步驟 1 ----------
 const lyricsBox = $('lyrics');
@@ -189,7 +192,7 @@ async function okToReplace() {
 function start(doc, step) {
   saved = null;
   $('resume').hidden = true;
-  Object.assign(st, { lines: [], ktv: false, next: 0, at: 0, stop: null, history: [], open: -1, word: -1, note: null }, doc);
+  Object.assign(st, { lines: [], ktv: false, next: 0, at: 0, stop: null, history: [], open: -1, word: -1, note: null, proof: null }, doc);
   go(step);
   saveNow();
   if (st.media) put('media', st.media); else kv('readwrite', (s) => s.delete('media')).catch(() => {});
@@ -219,7 +222,7 @@ $('resume-go').addEventListener('click', async () => {
   const p = saved;
   const f = await load('media');
   if (f) { try { await setMedia(f); } catch { /* 檔案壞了就當沒有 */ } }
-  Object.assign(st, { name: p.name, history: [], open: -1, word: -1, note: null }, p.v === 2
+  Object.assign(st, { name: p.name, history: [], open: -1, word: -1, note: null, proof: p.proof || null }, p.v === 2
     ? { script: p.script, sections: p.sections, lines: p.lines, ktv: !!p.ktv, next: p.next, at: p.at, stop: p.stop ?? null }
     : fromV1(p));
   lyricsBox.value = S.scriptText(st);
@@ -406,7 +409,7 @@ let ends = [];
 let rowEls = [];
 let nowIdx = -2;
 
-const snap = () => ({ lines: st.lines, script: st.script });
+const snap = () => ({ lines: st.lines, script: st.script, done: st.proof && st.proof.done });
 function edit(fn, { redraw = true, script = st.script, note = null } = {}) {
   const before = snap();
   const next = fn(before.lines);
@@ -416,13 +419,17 @@ function edit(fn, { redraw = true, script = st.script, note = null } = {}) {
   Object.assign(st, { lines: next, script, note });
   $('undo').disabled = false;
   if (redraw) drawRows(); else refreshTimes();
+  proof.changed();
   save();
 }
 $('undo').addEventListener('click', () => {
   if (!st.history.length) return;
-  Object.assign(st, st.history.pop(), { open: -1, note: null });
+  const { done, ...back } = st.history.pop();
+  Object.assign(st, back, { open: -1, note: null });
+  if (st.proof && done) st.proof = { ...st.proof, done }; // 採用過的校對也一起退回
   $('undo').disabled = !st.history.length;
   drawRows();
+  proof.changed();
   save();
 });
 $('all-minus').addEventListener('click', () => edit((L) => S.shiftAll(L, -0.1), { redraw: false }));
@@ -594,7 +601,7 @@ function calibrate() {
   }
 }
 document.addEventListener('keydown', (e) => {
-  if (st.step !== 3 || e.code !== 'KeyW' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+  if (st.step !== 3 || st.reviewing || e.code !== 'KeyW' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
   if (e.target.closest?.('input:not([type="range"]), textarea') || !st.ktv || st.word < 0) return; // 正在打字時不觸發
   e.preventDefault();
   calibrate();
@@ -754,6 +761,21 @@ $('s3').addEventListener('click', (e) => {
 });
 $('copy-burn').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(burnPrompt()); toast('已複製，請貼給你的 AI'); } catch { toast('無法自動複製，請換一個瀏覽器再試'); }
+});
+
+// ---------- 請人校對 ----------
+const proof = mountProof({
+  st, $, el, toast, player, SVG, edit, save, saveNow, seekTo, play,
+  redraw: () => { drawEdit(); },
+  // 從校對連結拿回字幕與聲音，換掉現在這份
+  async adopt(p, blob) {
+    const file = new File([blob], `${p.name || '字幕'}.${{ 'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/aac': 'aac' }[blob.type] || 'm4a'}`, { type: blob.type });
+    await setMedia(file);
+    Object.assign(st, { name: p.name, script: p.script, sections: p.sections, lines: p.lines, ktv: !!p.ktv, proof: p.proof, next: p.script.length, at: p.lines.length, stop: null, history: [], open: -1, word: -1, note: null });
+    await saveNow();
+    await put('media', file);
+    go(3);
+  },
 });
 
 // ---------- 啟動 ----------

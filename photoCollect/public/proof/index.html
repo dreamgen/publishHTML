@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>幫忙校對字幕</title>
+<meta name="description" content="邊聽邊看，改錯字、調時間或留言。不用登入。">
+<meta property="og:title" content="幫忙校對字幕">
+<meta property="og:description" content="邊聽邊看，改錯字、調時間或留言。不用登入。">
+<link rel="icon" href="/assets/icon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/base.css">
+<link rel="stylesheet" href="/assets/proof.css">
+</head>
+<body>
+<main id="gone" class="pr-gone" hidden><h1 id="gone-h">這個校對連結已經到期或關閉</h1><p id="gone-p">請聯絡傳連結給你的人，再要一個新的。</p><button id="retry" class="btn btn-primary" type="button" hidden>再試一次</button></main>
+<div id="app" hidden>
+  <header class="pr-top"><div class="pr-in"><h1 id="title"></h1><p id="note"></p></div></header>
+  <div class="pr-play"><div class="pr-in">
+    <div id="cap" class="pr-cap"></div>
+    <div class="pr-ctl"><button id="play" class="pr-ic" type="button" aria-label="播放"></button><input id="seek" type="range" min="0" max="1000" value="0" aria-label="播放位置"><span id="time" class="mono"></span></div>
+  </div></div>
+  <main class="pr-in pr-body">
+    <p class="pr-tip">按播放聽那一句。字錯了直接改，時間不準或有疑問，按「時間、留言」。</p>
+    <section id="rows" class="pr-list" aria-label="字幕清單"></section>
+  </main>
+  <footer class="pr-foot"><div class="pr-in">
+    <div id="sum" class="pr-sum" role="status"></div>
+    <div class="pr-who"><label for="who">你的稱呼</label><input id="who" class="input" maxlength="20" autocomplete="nickname"></div>
+    <div id="err" class="pr-err" role="alert" hidden></div>
+    <button id="send" class="btn btn-primary" type="button"></button>
+    <p class="pr-small" id="until"></p>
+  </div></footer>
+</div>
+<noscript>請開啟瀏覽器的 JavaScript。</noscript>
+<script type="module" src="/assets/proof.js"></script>
+</body>
+</html>

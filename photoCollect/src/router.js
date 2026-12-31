@@ -13,6 +13,7 @@ import * as album from './album.js';
 import * as gphotos from './gphotos.js';
 import * as gdrive from './gdrive.js';
 import * as userdrive from './userdrive.js';
+import * as proof from './proof.js';
 import { guestEnabled, makeGuest, plans, releaseSeat, takeSeat } from './plan.js';
 import { assertSameOrigin, getSession, loginEnabled } from './session.js';
 
@@ -85,6 +86,23 @@ export async function handleApi(req, env, url) {
   if (a === 'plans' && parts.length === 2) {
     if (m !== 'GET') throw methodNotAllowed();
     return plans(env, loginEnabled(env));
+  }
+
+  // /api/proof[/mine|/{code}[/audio|review|reviews|project]]：字幕請人校對
+  if (a === 'proof') {
+    if (parts.length === 2) { if (m !== 'POST') throw methodNotAllowed(); return proof.create(env, req, url); }
+    if (parts.length === 3 && b === 'mine') { if (m !== 'GET') throw methodNotAllowed(); return proof.mine(env, req); }
+    if (parts.length === 3) {
+      if (m === 'GET') return proof.info(env, b);
+      if (m === 'DELETE') return proof.close(env, req, b);
+      throw methodNotAllowed();
+    }
+    if (parts.length === 4) {
+      if (c === 'review') { if (m !== 'POST') throw methodNotAllowed(); return proof.submit(env, req, b); }
+      const get = { audio: proof.audio, reviews: proof.reviews, project: proof.project };
+      if (get[c]) { if (m !== 'GET') throw methodNotAllowed(); return get[c](env, req, b); }
+    }
+    throw notFound();
   }
 
   // Google 帳號（§8）

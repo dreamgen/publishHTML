@@ -3,6 +3,7 @@ import { CSP, LOGIN_CSP, HttpError, errorResponse } from './util.js';
 import { googleClientId } from './session.js';
 import { handleApi } from './router.js';
 import { runPurge } from './schedule.js';
+import { purgeProofs } from './proof.js';
 import { callback as gphotosCallback, runAutoSync } from './gphotos.js';
 import { callback as gdriveCallback } from './gdrive.js';
 import { callback as udriveCallback, UDRIVE } from './userdrive.js';
@@ -132,7 +133,8 @@ export default {
       if (p === '/admin' || p === '/admin/') return servePage(env, req, '/admin.html', !!googleClientId(env));
       if (p === '/download' || p === '/download/') return servePage(env, req, '/download/index.html');
       if (p === '/tools' || p === '/tools/') return servePage(env, req, '/tools/index.html');
-      if (p === '/subtitle' || p === '/subtitle/') return servePage(env, req, '/subtitle/index.html');
+      if (p === '/subtitle' || p === '/subtitle/') return servePage(env, req, '/subtitle/index.html', !!googleClientId(env));
+      if (/^\/proof\/([^/]+\/?)?$/.test(p)) return servePage(env, req, '/proof/index.html');
 
       // 其他交給靜態資源；HTML 同樣加 CSP
       const r = await env.ASSETS.fetch(req);
@@ -147,9 +149,11 @@ export default {
     }
   },
 
-  // 每天 03:17 UTC：清除過期活動；每小時 :47：Google 相簿自動同步
+  // 每天 03:17 UTC：清除過期活動；每小時 :47：清除到期的校對連結、Google 相簿自動同步
   async scheduled(event, env, _ctx) {
-    if (event && event.cron === GPHOTOS_CRON) await runAutoSync(env);
-    else await runPurge(env);
+    if (event && event.cron === GPHOTOS_CRON) {
+      try { await purgeProofs(env); } catch (e) { console.error('proof purge failed', e && e.message); }
+      await runAutoSync(env);
+    } else await runPurge(env);
   },
 };

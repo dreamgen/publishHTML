@@ -5,11 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>字幕工具</title>
-<meta name="description" content="放入歌曲和歌詞，邊聽邊按一下對時，下載字幕檔。歌曲不會上傳。">
+<meta name="description" content="放入歌曲和歌詞，邊聽邊按一下對時，下載字幕檔。歌曲只在你的裝置處理。">
 <link rel="icon" href="/assets/icon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/base.css">
+<link rel="stylesheet" href="/assets/auth.css">
 <link rel="stylesheet" href="/assets/subtitle.css">
 </head>
 <body data-step="1">
@@ -25,7 +26,7 @@
 <main id="s1" class="sb-main">
   <div>
     <h1 class="sb-h1">放入歌曲和歌詞</h1>
-    <p class="sb-lead">檔案只在你的手機或電腦裡處理，不會上傳。</p>
+    <p class="sb-lead">檔案只在你的手機或電腦裡處理。只有之後按了「請人校對」，才會上傳聲音。</p>
   </div>
   <div id="resume" class="sb-resume" hidden>
     <div><b id="resume-name"></b><div class="small" id="resume-info"></div></div>
@@ -110,6 +111,7 @@
       </div>
       <p id="mode-tip" class="sb-modetip"></p>
       <div id="nomedia" class="note" hidden>還沒有放入歌曲，可以先改文字和時間。<button class="sb-link" id="add-media" type="button">放入歌曲</button></div>
+      <section id="proof" class="card pf-card" aria-label="請人校對" hidden></section>
       <div class="card sb-dl">
         <h2 class="sb-h2">下載字幕檔</h2>
         <div id="dl-warn" class="warn" hidden></div>
@@ -126,6 +128,8 @@
     <section class="sb-list" aria-label="字幕清單"><div id="rows"></div></section>
   </div>
 </main>
+
+<main id="proof-review" class="sb-main pf-review" hidden></main>
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <script type="module" src="/assets/subtitle.js"></script>

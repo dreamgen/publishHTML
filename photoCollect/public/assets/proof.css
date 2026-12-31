@@ -1,0 +1,35 @@
+/* 校對頁（/proof/{code}）：手機優先 */
+[hidden] { display: none !important; }
+body { background: var(--c-bg); font-size: 16px; }
+.pr-in { max-width: 760px; margin: 0 auto; padding: 0 16px; }
+.pr-top { background: var(--c-accent); color: #fff; padding: 18px 0; }
+.pr-top h1 { font-size: 23px; line-height: 1.4; font-weight: 900; overflow-wrap: anywhere; }
+.pr-top p { margin: 4px 0 0; line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; }
+.pr-play { position: sticky; top: 0; z-index: 5; background: #1C2321; color: #fff; padding: 12px 0; }
+.pr-cap { font-size: 22px; line-height: 1.4; font-weight: 900; text-align: center; min-height: 31px; overflow-wrap: anywhere; }
+.pr-ctl { display: flex; gap: 12px; align-items: center; margin-top: 8px; font-size: 14px; }
+.pr-ctl input { flex: 1; min-width: 0; height: 44px; accent-color: #7FD6CC; }
+.pr-ic { flex: none; width: 44px; height: 44px; border-radius: 10px; border: 1px solid var(--c-line-strong); background: #fff; color: var(--c-accent-ink); font: inherit; font-size: 19px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; touch-action: manipulation; }
+.pr-ic:disabled { color: #8A9592; cursor: not-allowed; }
+button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px solid #7FC4BD; outline-offset: 2px; }
+.pr-tip { margin: 0; padding: 14px 0 10px; font-size: 15px; line-height: 1.7; color: var(--c-ink-2); }
+.pr-list { background: #fff; border: 1px solid var(--c-line); border-radius: 12px; overflow: hidden; }
+.pr-sec { font-size: 14px; padding: 8px 14px; background: #EDF1F0; border-bottom: 1px solid var(--c-line); color: var(--c-ink-2); }
+.pr-row { padding: 10px 12px; border-bottom: 1px solid var(--c-line); display: flex; flex-direction: column; gap: 6px; scroll-margin-top: 130px; }
+.pr-row:last-child { border-bottom: 0; }
+.pr-row.now { background: var(--c-accent-soft); }
+.pr-row.now > .pr-line .pr-ic { background: var(--c-accent); border-color: var(--c-accent); color: #fff; }
+.pr-line { display: flex; gap: 8px; align-items: flex-start; }
+.pr-line textarea { flex: 1; min-width: 0; min-height: 44px; border: 1px solid var(--c-line-strong); border-radius: 8px; padding: 9px 12px; font: inherit; font-size: 16px; line-height: 1.5; color: var(--c-ink); background: #fff; resize: none; overflow: hidden; }
+.pr-sub { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 10px; font-size: 14px; color: var(--c-ink-2); }
+.pr-was { font-size: 14px; line-height: 1.6; color: var(--c-warn-text); display: flex; justify-content: space-between; align-items: center; gap: 8px; } .pr-was span { min-width: 0; overflow-wrap: anywhere; }
+.pr-row .btn { font-size: 15px; white-space: nowrap; }
+.pr-row .btn.on { border-color: var(--c-accent); color: var(--c-accent-ink); font-weight: 700; }
+.pr-more { display: flex; flex-direction: column; gap: 10px; padding: 4px 0; }
+.pr-num { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 15px; } .pr-num .mono { min-width: 58px; text-align: center; }
+.pr-foot { background: #fff; border-top: 1px solid var(--c-line-strong); margin-top: 18px; padding: 16px 0 28px; }
+.pr-foot .pr-in { display: flex; flex-direction: column; gap: 10px; }
+.pr-sum { font-weight: 700; } .pr-who { display: flex; align-items: center; gap: 10px; } .pr-who label { white-space: nowrap; font-size: 15px; } .pr-who .input { font-size: 16px; }
+#send { min-height: 54px; font-size: 18px; }
+.pr-err { color: var(--c-danger); font-size: 15px; } .pr-small { margin: 0; font-size: 14px; line-height: 1.6; color: var(--c-muted); }
+.pr-gone { max-width: 520px; margin: 0 auto; padding: 80px 20px; text-align: center; display: flex; flex-direction: column; gap: 14px; align-items: center; } .pr-gone h1 { font-size: 24px; } .pr-gone p { margin: 0; line-height: 1.7; color: var(--c-ink-2); }

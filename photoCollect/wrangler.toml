@@ -16,10 +16,10 @@ binding = "PHOTOS"
 bucket_name = "mv-photo-collect"
 
 [triggers]
-crons = ["17 3 * * *", "47 * * * *"]  # 每日清除過期活動；每小時 Google 相簿自動同步
+crons = ["17 3 * * *", "47 * * * *"]  # 每日清除過期活動；每小時清除到期的校對連結、Google 相簿自動同步
 
 [vars]
-APP_VERSION = "1.11.0"
+APP_VERSION = "1.12.0"
 GOOGLE_DRIVE_FOLDER_ID = "1JVE139tWgdCi7jBb5NV3tIW5CSTxoERr"
 
 # ---- Google 帳號登入（選填）----
@@ -37,6 +37,8 @@ CREATOR_EMAILS = ""
 SITE_ADMIN_EMAILS = ""
 # 訪客模式（Google 登入就能建立一場 100 張的小活動）："1" 開放、"0" 關閉（只擋新建立，已有的活動照常）
 GUEST_MODE = "1"
+# 字幕工具「請人校對」（Google 登入就能建立 7 天有效的連結，會上傳字幕與聲音）："1" 開放、"0" 只擋新建立
+PROOF_SHARE = "1"
 # 訪客活動能不能「存回自己的 Google 相簿」：Google 審核通過前建議維持 "0"（未審核的專案累計只能授權 100 人，用完不能重設）
 GUEST_GPHOTOS = "0"
 # 第三階段預留：獨立影片 Google Drive OAuth Client ID（留空則沿用 GOOGLE_CLIENT_ID 與 /oauth/gphotos/callback；
@@ -64,11 +66,12 @@ bucket_name = "mv-photo-collect-staging"
 crons = []
 
 [env.staging.vars]
-APP_VERSION = "1.11.0"
+APP_VERSION = "1.12.0"
 GOOGLE_DRIVE_FOLDER_ID = ""
 GOOGLE_CLIENT_ID = ""
 CREATOR_EMAILS = ""
 SITE_ADMIN_EMAILS = ""
 GUEST_MODE = "1"
+PROOF_SHARE = "1"
 GUEST_GPHOTOS = "0"
 GOOGLE_DRIVE_CLIENT_ID = ""

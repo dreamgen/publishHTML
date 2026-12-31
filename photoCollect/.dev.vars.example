@@ -17,3 +17,5 @@ DEV_TEST_JWKS='{"keys":[{"kty":"RSA","kid":"test-key-1","use":"sig","alg":"RS256
 GUEST_MODE=1
 GUEST_GPHOTOS=0
 DEV_MODE=1
+# 請人校對
+PROOF_SHARE=1
